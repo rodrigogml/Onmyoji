@@ -199,7 +199,7 @@ import { initializeDaemon } from './daemon-controls.js';
         for (const previous of current.querySelectorAll(controls)) {
             const key = fieldKey(previous);
             const replacement = previous.id ? [...next.querySelectorAll('[id]')].find((field) => field.id === previous.id) : fields.get(key);
-            if (replacement && !previous.matches('input[type="password"], [data-portal-secret]')
+            if (replacement && !previous.matches('input[type="password"], input[type="file"], [data-portal-secret]')
                 && previous.form !== submittedForm && dirty.has(previous)) {
                 if (['radio', 'checkbox'].includes(previous.type)) replacement.checked = previous.checked;
                 else if (!(replacement instanceof HTMLSelectElement) || [...replacement.options].some((option) => option.value === previous.value)) {
@@ -728,13 +728,17 @@ import { initializeDaemon } from './daemon-controls.js';
         if (running) return;
         const url = new URL(form.getAttribute('action') || location.href, location.href);
         if (url.origin !== location.origin) return;
-        const fileInput = form.querySelector('input[data-portal-json-file]');
-        const file = fileInput?.files[0];
-        if (fileInput && (!file || file.size === 0 || file.size > Number(fileInput.dataset.maxBytes))) {
-            fileInput.setCustomValidity('Selecione um arquivo dentro do limite indicado.');
-            fileInput.reportValidity();
-            fileInput.setCustomValidity('');
-            return;
+        const uploads = [];
+        for (const input of form.querySelectorAll('input[data-portal-json-file]:enabled')) {
+            const file = input.files[0];
+            if (!file && !input.required) continue;
+            if (!file || file.size === 0 || file.size > Number(input.dataset.maxBytes)) {
+                input.setCustomValidity('Selecione um arquivo dentro do limite indicado.');
+                input.reportValidity();
+                input.setCustomValidity('');
+                return;
+            }
+            uploads.push([input, file]);
         }
         const section = currentSection();
         const destination = currentDestination();
@@ -829,11 +833,13 @@ import { initializeDaemon } from './daemon-controls.js';
                 main.querySelector('[data-update-progress]:not([hidden])')?.focus();
             }
             const request = { method: 'POST', body };
-            if (fileInput) {
-                fileInput.value = '';
-                const bytes = new Uint8Array(await file.arrayBuffer());
+            if (uploads.length) {
                 const upload = Object.fromEntries(body);
-                upload[fileInput.dataset.portalJsonFile] = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''));
+                for (const [input, file] of uploads) {
+                    const bytes = new Uint8Array(await file.arrayBuffer());
+                    upload[input.dataset.portalJsonFile] = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''));
+                    if (!input.hasAttribute('data-portal-retain-upload')) input.value = '';
+                }
                 request.body = JSON.stringify(upload);
                 request.headers = { 'Content-Type': 'application/json' };
             }

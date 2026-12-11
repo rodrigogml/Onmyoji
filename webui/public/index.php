@@ -203,9 +203,14 @@ $csrf = $_SESSION['csrf'];
 $requestError = null;
 $skinEditor = null;
 if ($method === 'POST') {
-    $nfseJson = $section === 'mcp-nfse' && ($_SERVER['CONTENT_TYPE'] ?? '') === 'application/json';
+    $isJson = ($_SERVER['CONTENT_TYPE'] ?? '') === 'application/json';
+    $nfseJson = $section === 'mcp-nfse' && $isJson;
     try {
-        $post = $nfseJson ? mcpNfseReadImport() : $_POST;
+        $post = match (true) {
+            $nfseJson => mcpNfseReadImport(),
+            $section === 'mcp-ssh' && $isJson => mcpSshReadJson(),
+            default => $_POST,
+        };
     } catch (RuntimeException $error) {
         http_response_code($error->getCode());
         $requestError = ['kind' => 'error', 'text' => $error->getMessage()];
@@ -388,12 +393,15 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $submittedKind = $emailResult['kind'];
         } elseif ($section === 'mcp-ssh' && str_starts_with($action, 'mcp-ssh:')) {
             $operation = substr($action, strlen('mcp-ssh:'));
-            $sshResult = submitMcpSsh($root, readInstance($root), $operation, $_POST);
+            try {
+                $sshResult = submitMcpSsh($root, readInstance($root), $operation, $post);
+            } finally {
+                unset($post);
+            }
             $success = $sshResult['message'];
             $mcpSshHostPreview = $sshResult['host_preview'] ?? null;
-            $mcpSshPasswordEditor = $sshResult['password_editor'] ?? null;
-            if (!$isPortalRequest && ($mcpSshHostPreview !== null || $mcpSshPasswordEditor !== null)) {
-                $_SESSION['mcp_ssh_dialog'] = ['host' => $mcpSshHostPreview, 'password' => $mcpSshPasswordEditor];
+            if (!$isPortalRequest && $mcpSshHostPreview !== null && $operation === 'verify_host') {
+                $_SESSION['mcp_ssh_dialog'] = ['host' => $mcpSshHostPreview];
             }
         } elseif ($section === 'mcp-vintem' && str_starts_with($action, 'mcp-vintem:')) {
             $operation = substr($action, strlen('mcp-vintem:'));
@@ -530,6 +538,12 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         if (in_array($section, ['mcp-email', 'mcp-ssh', 'mcp-vintem'], true)) {
             // Preserve a edição em caso de conflito e só substitua o catálogo após uma gravação.
             $portalResponse['fragments'] = $portalResponse['ok'] && $operation !== 'test' ? ['portal-view'] : [];
+        }
+        if ($section === 'mcp-ssh' && $operation === 'probe_host') {
+            $portalResponse['fragments'] = [];
+            if ($portalResponse['ok']) {
+                $portalResponse['sshHostPreview'] = $mcpSshHostPreview;
+            }
         }
         if ($section === 'mcp-nfse' && $portalResponse['ok'] && $operation === 'save') {
             $portalResponse['fragments'] = ['portal-view'];
@@ -729,7 +743,6 @@ switch ($section) {
         $mcpSshDialog = $_SESSION['mcp_ssh_dialog'] ?? [];
         unset($_SESSION['mcp_ssh_dialog']);
         $mcpSshHostPreview ??= $mcpSshDialog['host'] ?? null;
-        $mcpSshPasswordEditor ??= $mcpSshDialog['password'] ?? null;
         try {
             if ($portalResponse === null || $portalResponse['fragments'] !== []) {
                 $mcpSshState = mcpSshCall($root, $instance, 'status');

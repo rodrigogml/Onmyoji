@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 import hashlib
 import json
 from math import isfinite
@@ -9,7 +10,7 @@ import os
 from pathlib import Path
 import tempfile
 import tomllib
-from typing import Any
+from typing import Any, ContextManager
 
 from ..config_publication import publish_instance_file
 from .credentials import mcp_credentials_path
@@ -415,21 +416,22 @@ class McpConfiguration:
         McpReconciliation(self.root).mark_pending()
 
     def save_ssh(self, data: dict[str, Any], *, expected_revision: str | None = None,
-                 host_key: KnownHostsUpdate | None = None) -> None:
+                 host_key: KnownHostsUpdate | None = None, credential_update: ContextManager | None = None) -> None:
         """Publica o catálogo SSH e, quando fornecida, a confiança aprovada para o servidor."""
         self.validate_ssh(data)
         with McpReconciliation(self.root).configuration_update() as mark_pending:
             if expected_revision is not None and ssh_revision(self.ssh()) != expected_revision:
                 raise SshError("stale_revision", "Os perfis SSH mudaram. Reabra a lista e revise as alterações.")
             mark_pending()
-            if host_key is not None:
-                host_key.publish(self.root)
-            try:
-                self._save(self.ssh_path, self._render_ssh(data))
-            except Exception:
+            with credential_update if credential_update is not None else nullcontext():
                 if host_key is not None:
-                    host_key.restore(self.root)
-                raise
+                    host_key.publish(self.root)
+                try:
+                    self._save(self.ssh_path, self._render_ssh(data))
+                except Exception:
+                    if host_key is not None:
+                        host_key.restore(self.root)
+                    raise
 
     def save_bis2cmd(self, data: dict[str, Any]) -> None:
         self._validate_bis2cmd(data); self._save(self.bis2cmd_path, self._render_bis2cmd(data)); McpReconciliation(self.root).mark_pending()

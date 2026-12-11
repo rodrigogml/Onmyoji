@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import hmac
 import ipaddress
 import json
 from pathlib import Path
@@ -10,15 +9,16 @@ import re
 import sys
 
 from ..configuration import McpConfiguration, McpConfigurationError, ssh_revision
-from ..credentials import CredentialError, KeePassCredentialResolver
-from ..reconciliation import McpReconciliation, McpReconciliationError
+from ..credentials import CredentialError
+from ..reconciliation import McpReconciliationError
 from .service import SshError, SshService, fetch_host_key, prepare_host_key
+from .vault import SshCredentialUpdate
 
 
-ACTIONS = ("status", "create", "edit", "verify_host", "test", "enable", "disable", "remove", "password_check", "password_save")
+ACTIONS = ("status", "create", "edit", "probe_host", "verify_host", "test", "enable", "disable", "remove")
 CONNECTION_FIELDS = ("host", "port", "username", "auth_mode", "credential_profile", "credential_entry_path",
                      "password_field", "key_attachment", "certificate_attachment", "passphrase_field")
-KEEPASS_FIELDS = {"username": "UserName", "password": "Password", "url": "URL", "notes": "Notes"}
+ENTRY_PREFIX = "MCP/SSH/"
 
 
 def _host(value: str) -> str:
@@ -49,11 +49,26 @@ def _profile(config: McpConfiguration, form: dict, previous: dict | None) -> dic
     profile = {key: form.get(key, "").strip() for key in CONNECTION_FIELDS}
     profile.update(host=_host(profile["host"]), port=int(profile["port"]), description=form.get("description", "").strip(),
                    enabled=bool(previous and previous["enabled"]))
-    if profile["auth_mode"] == "key":
+    if form.get("customize_credential_entry_path") != "1":
+        profile["credential_entry_path"] = ENTRY_PREFIX + form["name"]
+    else:
+        entry = profile["credential_entry_path"].replace("\\", "/").strip("/")
+        if not entry or any(not part.strip() or part in {".", ".."} or any(c in part for c in "\n\r\x00")
+                            for part in entry.split("/")):
+            raise SshError("invalid_entry", "Informe o caminho completo da entrada KeePass.")
+        profile["credential_entry_path"] = entry
+    mode = profile["auth_mode"]
+    if mode in {"key", "certificate"}:
+        profile["auth_mode"] = "key"
         profile["password_field"] = "password"
+        profile["key_attachment"] = profile["key_attachment"] or "id_ssh"
+        profile["certificate_attachment"] = (profile["certificate_attachment"] or "id_ssh-cert.pub") if mode == "certificate" else ""
+        if form.get("passphrase") and not profile["passphrase_field"]:
+            profile["passphrase_field"] = "password"
         if any(character in profile["key_attachment"] for character in "/\\\x00\r\n"):
             raise SshError("invalid_attachment", "Informe somente o nome do anexo da chave privada.")
     else:
+        profile["password_field"] = profile["password_field"] or "password"
         profile.update(key_attachment="", certificate_attachment="", passphrase_field="")
     if profile["credential_profile"] not in config.vault_profile_names():
         raise SshError("credential_required", "Selecione um perfil KeePass disponível.")
@@ -63,36 +78,10 @@ def _profile(config: McpConfiguration, form: dict, previous: dict | None) -> dic
     return profile
 
 
-def _password(config: McpConfiguration, service: SshService, action: str, form: dict, profile: dict,
-              document: dict, revision: str) -> dict:
-    if profile["auth_mode"] != "password":
-        raise SshError("invalid_auth_mode", "O perfil usa uma chave privada. Gerencie os anexos no KeePass.")
-    name = form["name"]
-    vault, entry = profile["credential_profile"], profile["credential_entry_path"]
-    field = KEEPASS_FIELDS[profile["password_field"]]
-    resolver = KeePassCredentialResolver(config.root)
-    exists, current, vault_revision = resolver.inspect_managed_field(vault, entry, field)
-    ticket = ssh_revision({"profile": name, "configuration": revision, "vault": vault_revision})
-    if action == "password_check":
-        return {"message": "Entrada consultada no KeePass.", "password_editor": {
-            "name": name, "entry": entry, "vault": vault, "field": field, "ticket": ticket,
-            "exists": exists, "has_password": bool(current),
-        }}
-    password = form.get("password", "")
-    if not password or "\r" in password or "\n" in password:
-        raise SshError("password_required", "Informe a senha SSH.")
-    supplied = form.get("password_ticket", "")
-    if not re.fullmatch(r"[a-f0-9]{64}", supplied) or not hmac.compare_digest(supplied, ticket):
-        raise SshError("credential_changed", "O cofre mudou. Reabra Gerenciar senha e confira a entrada.")
-    if current and form.get("replace_password") != "1":
-        raise SshError("confirmation_required", "Confirme a substituição da senha no KeePass.")
-    if profile["enabled"] and current != password:
-        service.test_profile(profile, document["defaults"], password=password)
-    with McpReconciliation(config.root).configuration_update():
-        if ssh_revision(config.ssh()) != revision:
-            raise SshError("stale_revision", "Os perfis SSH mudaram. Reabra a lista e revise as alterações.")
-        resolver.save_managed_field(vault, entry, field, password, expected_revision=vault_revision)
-    return {"message": "Senha salva no KeePass."}
+def _probe(known_hosts: str, host: str, port: int) -> tuple:
+    key, fingerprint = fetch_host_key(host, port)
+    candidate = prepare_host_key(Path(known_hosts), host, port, key)
+    return candidate, {"host": host, "port": port, "algorithm": key.get_name(), "fingerprint": fingerprint}
 
 
 def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
@@ -105,7 +94,7 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
     revision = ssh_revision(document)
     if action == "status":
         vaults = config.vault_profile_names()
-        return {"revision": revision, "vaults": vaults, "profiles": [
+        return {"revision": revision, "vaults": vaults, "entry_prefix": ENTRY_PREFIX, "profiles": [
             {"name": name, "enabled": profile["enabled"], "description": profile["description"],
              "readable_roots": profile["readable_roots"], "writable_roots": profile["writable_roots"],
              "vault_missing": profile["credential_profile"] not in vaults,
@@ -115,7 +104,7 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
         raise SshError("stale_revision", "Os perfis SSH mudaram. Reabra a lista e revise as alterações.")
     name = form.get("name", "")
     previous = profiles.get(name)
-    if action == "create":
+    if action == "create" or (action == "probe_host" and form.get("editor_action") == "create"):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
             raise SshError("invalid_name", "Informe um nome interno de até 64 letras, números, hífens ou sublinhados.")
         if any(key.casefold() == name.casefold() for key in profiles):
@@ -123,14 +112,20 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
     elif previous is None:
         raise SshError("profile_unavailable", "O perfil SSH não existe mais. Reabra a lista.")
 
+    if action == "probe_host":
+        host, port = _host(form.get("host", "")), form.get("port", "")
+        if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+            raise SshError("invalid_port", "Informe uma porta SSH de 1 a 65535.")
+        known_hosts = previous["known_hosts"] if previous else str(config.ssh_path.parent / "ssh" / "known_hosts")
+        _, preview = _probe(known_hosts, host, int(port))
+        return {"message": "Confira a chave pública do servidor SSH.", "host_preview": preview}
+
     service = SshService(config.root)
     if action == "test":
         service.test_profile(previous, document["defaults"])
         return {"message": "Conexão e autenticação SSH confirmadas."}
-    if action in {"password_check", "password_save"}:
-        return _password(config, service, action, form, previous, document, revision)
-
     host_key = None
+    credential_update = None
     if action == "remove":
         if form.get("confirm") != "1":
             raise SshError("confirmation_required", "Confirme a remoção do perfil SSH.")
@@ -141,17 +136,23 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
         profiles[name] = profile
         config.validate_ssh(document)
         if action in {"create", "verify_host"} or any(profile[key] != previous[key] for key in ("host", "port")):
-            host, port = profile["host"], profile["port"]
-            key, fingerprint = fetch_host_key(host, port)
-            host_key = prepare_host_key(Path(profile["known_hosts"]), host, port, key)
             confirmed = form.get("confirmed_fingerprint", "")
+            if not confirmed and action != "verify_host":
+                raise SshError("host_confirmation_required", "Consulte e confirme a chave do servidor SSH antes de salvar.")
+            host_key, preview = _probe(profile["known_hosts"], profile["host"], profile["port"])
             if not confirmed:
-                return {"message": "Confira a chave pública do servidor SSH.", "host_preview": {
-                    "host": host, "port": port, "algorithm": key.get_name(), "fingerprint": fingerprint}}
-            if confirmed != fingerprint:
+                return {"message": "Confira a chave pública do servidor SSH.", "host_preview": preview}
+            if confirmed != preview["fingerprint"]:
                 raise SshError("host_key_changed", "A chave do servidor mudou após a consulta. Confira a identidade novamente.")
-        if action == "edit" and profile["enabled"] and any(profile.get(key, "") != previous.get(key, "") for key in CONNECTION_FIELDS):
-            service.test_profile(profile, document["defaults"], host_key=host_key)
+        if action != "verify_host":
+            credentials = SshCredentialUpdate(config.root, profile, form)
+            if credentials.has_changes():
+                credential_update = credentials.publish()
+                service = SshService(config.root, credentials=credentials)
+            if action == "edit" and profile["enabled"] and (
+                credential_update is not None or any(profile.get(key, "") != previous.get(key, "") for key in CONNECTION_FIELDS)
+            ):
+                service.test_profile(profile, document["defaults"], host_key=host_key)
         message = {"create": "Perfil cadastrado como inativo.", "edit": "Perfil atualizado.",
                    "verify_host": "Chave SSH confirmada."}[action]
     else:
@@ -160,7 +161,7 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
             service.test_profile(previous, document["defaults"])
         profiles[name] = {**previous, "enabled": enable}
         message = "Perfil ativado." if enable else "Perfil inativado."
-    config.save_ssh(document, expected_revision=revision, host_key=host_key)
+    config.save_ssh(document, expected_revision=revision, host_key=host_key, credential_update=credential_update)
     return {"message": message}
 
 

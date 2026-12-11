@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import tempfile
 import tomllib
-from typing import Any, Mapping
+from typing import Any, Mapping, Protocol
 import uuid
 
 from ..credentials import CredentialError, KeePassCredentialResolver
@@ -22,6 +22,12 @@ CERTIFICATE_SUFFIX = "-cert.pub"
 
 class SshError(ValueError):
     def __init__(self, code: str, message: str): super().__init__(message); self.code = code
+
+
+class SshCredentials(Protocol):
+    def resolve(self, vault: str, entry: str, field: str, /) -> str: ...
+
+    def export_attachment(self, vault: str, entry: str, name: str, destination: Path, /) -> None: ...
 
 
 def host_key_name(host: str, port: int) -> str:
@@ -116,7 +122,7 @@ def save_host_key(path: Path, host: str, port: int, key: Any) -> None:
 class SshService:
     """Executa comandos e transferências sem expor senha, chave ou passphrase."""
 
-    def __init__(self, onmyoji_root: Path, credentials: KeePassCredentialResolver | None = None):
+    def __init__(self, onmyoji_root: Path, credentials: SshCredentials | None = None):
         self.root = onmyoji_root.resolve(); self.path = self.root / "configs" / "mcp" / "ssh.toml"; self.credentials = credentials or KeePassCredentialResolver(self.root)
 
     def test_connection(self, profile_name: str) -> dict[str, Any]:
@@ -125,14 +131,14 @@ class SshService:
         return {"profile": profile_name, "authenticated": True, "host": profile["host"], "port": profile["port"]}
 
     def test_profile(self, profile: Mapping[str, Any], defaults: Mapping[str, Any], *,
-                     host_key: KnownHostsUpdate | None = None, password: str | None = None) -> None:
+                     host_key: KnownHostsUpdate | None = None) -> None:
         """Autentica um perfil em edição ou salvo e encerra a sessão."""
         with ExitStack() as cleanup:
             if host_key is not None:
                 candidate = Path(cleanup.enter_context(self._temporary_directory())) / "known_hosts"
                 candidate.write_bytes(host_key.updated)
                 profile = {**profile, "known_hosts": str(candidate)}
-            cleanup.enter_context(self._session(profile, defaults, password=password))
+            cleanup.enter_context(self._session(profile, defaults))
 
     def invoke(self, profile_name: str, operation: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         if operation not in OPERATIONS: raise SshError("unsupported_operation", "Operação SSH não suportada.")
@@ -181,8 +187,7 @@ class SshService:
         if not known_hosts.is_file(): raise SshError("known_hosts_missing", "O arquivo known_hosts do perfil SSH não existe.")
         return profile, defaults
 
-    def _connect(self, profile: Mapping[str, Any], defaults: Mapping[str, Any], key_path: Path | None, *,
-                 password: str | None = None):
+    def _connect(self, profile: Mapping[str, Any], defaults: Mapping[str, Any], key_path: Path | None):
         import paramiko
         known_hosts = Path(profile["known_hosts"]).expanduser().resolve()
         if not known_hosts.is_file():
@@ -192,7 +197,7 @@ class SshService:
             client.load_host_keys(str(known_hosts)); client.set_missing_host_key_policy(paramiko.RejectPolicy())
             options: dict[str, Any] = {"hostname": profile["host"], "port": profile["port"], "username": profile["username"], "timeout": defaults["timeout_seconds"], "allow_agent": False, "look_for_keys": False}
             if profile["auth_mode"] == "password":
-                options["password"] = self._secret(profile, profile["password_field"]) if password is None else password
+                options["password"] = self._secret(profile, profile["password_field"])
             else:
                 options["key_filename"] = str(key_path)
                 if profile.get("passphrase_field"): options["passphrase"] = self._secret(profile, profile["passphrase_field"])
@@ -208,7 +213,7 @@ class SshService:
         return tempfile.TemporaryDirectory(prefix="onmyoji-ssh-", dir=path)
 
     @contextmanager
-    def _session(self, profile: Mapping[str, Any], defaults: Mapping[str, Any], *, password: str | None = None):
+    def _session(self, profile: Mapping[str, Any], defaults: Mapping[str, Any]):
         with ExitStack() as cleanup:
             key_path = None
             if profile["auth_mode"] == "key":
@@ -229,8 +234,7 @@ class SshService:
                     raise SshError("credential_" + error.code, "Não foi possível obter os anexos SSH no KeePass.") from error
                 except (OSError, ValueError) as error:
                     raise SshError("invalid_certificate", "O anexo não contém um certificado de usuário OpenSSH válido.") from error
-            client = (self._connect(profile, defaults, key_path) if password is None
-                      else self._connect(profile, defaults, key_path, password=password))
+            client = self._connect(profile, defaults, key_path)
             cleanup.callback(client.close)
             yield client
 

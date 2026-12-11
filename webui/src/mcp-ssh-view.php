@@ -20,7 +20,7 @@ $button = static function (string $symbol, string $label, string $id, ?string $d
             <?php else : ?>data-portal-busy-button<?php endif; ?>><?= $icon($symbol) ?></button>
 <?php };
 $dialog = static function (string $id, string $title, string $submit, string $pending, callable $body,
-    ?string $trigger = null, bool $danger = false, bool $followup = false) use ($escape, $sshUrl, $mcpSshDialog): void { ?>
+    ?string $trigger = null, bool $danger = false, bool $followup = false, ?array $endpoint = null) use ($escape, $sshUrl, $mcpSshDialog): void { ?>
     <dialog id="<?= $escape($id) ?>" data-portal-dialog aria-labelledby="<?= $escape($id . '-title') ?>"
             <?php if ($trigger !== null) : ?>data-portal-fallback-focus="<?= $escape($trigger) ?>"<?php endif; ?>
             <?php if ($followup) : ?>data-portal-open-on-refresh="<?= $escape($trigger ?? '') ?>" <?= $mcpSshDialog ? 'open' : '' ?><?php endif; ?>>
@@ -28,6 +28,9 @@ $dialog = static function (string $id, string $title, string $submit, string $pe
         <div class="portal-dialog-body">
             <form id="<?= $escape($id . '-form') ?>" method="post" action="<?= $escape($sshUrl) ?>" autocomplete="off"
                   data-portal-form data-portal-refresh-dialog data-portal-pending="<?= $escape($pending) ?>"
+                  <?php if ($endpoint !== null) : ?>
+                      data-mcp-ssh-editor data-mcp-ssh-host="<?= $escape($endpoint[0]) ?>" data-mcp-ssh-port="<?= $escape($endpoint[1]) ?>"
+                  <?php endif; ?>
                   <?= !$danger && !$followup ? 'data-portal-guard-unsaved' : '' ?>>
                 <div class="form-fields"><?php $body(); ?></div>
             </form>
@@ -40,66 +43,118 @@ $dialog = static function (string $id, string $title, string $submit, string $pe
     </dialog>
 <?php };
 
-$editor = static function (?array $profile = null) use ($dialog, $fields, $escape, $vaults, $fieldLabels): void {
+$editor = static function (?array $profile = null) use ($dialog, $fields, $escape, $vaults, $fieldLabels, $mcpSshState): void {
     $name = $profile['name'] ?? '';
-    $mode = $profile['auth_mode'] ?? 'key';
-    $selectedVault = $profile['credential_profile'] ?? ($vaults[0] ?? '');
-    $dialog($name === '' ? 'mcp-ssh-create' : 'mcp-ssh-editor-' . $name, $name === '' ? 'Adicionar perfil SSH' : 'Editar perfil SSH · ' . $name,
-        'Salvar perfil', 'Verificando perfil…', static function () use ($name, $mode, $profile, $selectedVault, $vaults, $fields, $escape, $fieldLabels): void {
+    $mode = ($profile['certificate_attachment'] ?? '') !== '' ? 'certificate' : ($profile['auth_mode'] ?? 'password');
+    $selectedVault = $profile['credential_profile'] ?? '';
+    $id = $name === '' ? 'mcp-ssh-create' : 'mcp-ssh-editor-' . $name;
+    $prefix = $mcpSshState['entry_prefix'];
+    $entry = $profile['credential_entry_path'] ?? '';
+    $custom = $entry !== '' && $entry !== $prefix . $name;
+    $dialog($id, $name === '' ? 'Adicionar perfil' : 'Editar perfil · ' . $name,
+        $name === '' ? 'Salvar como inativo' : 'Salvar alterações', 'Salvando perfil…',
+        static function () use ($id, $name, $mode, $profile, $selectedVault, $vaults, $fields, $escape, $fieldLabels, $prefix, $entry, $custom): void {
             $fields($name === '' ? 'create' : 'edit', $name);
             if ($name === '') : ?>
-                <label class="form-field"><span>Nome do perfil</span><input name="name" maxlength="64" pattern="[A-Za-z0-9_\-]+" required></label>
+                <label class="form-field"><span>Nome do perfil</span>
+                    <input name="name" type="text" maxlength="64" pattern="[A-Za-z0-9_\-]+" data-keepass-entry-profile
+                           autocapitalize="none" spellcheck="false" placeholder="Ex. servidor-producao" required>
+                </label>
             <?php endif; ?>
-            <label class="form-field"><span>Quando usar este perfil</span><textarea name="description" rows="2" maxlength="240" required><?= $escape($profile['description'] ?? '') ?></textarea></label>
+            <input type="hidden" name="host_ticket" value="">
+            <label class="form-field"><span>Quando usar este perfil</span><input name="description" type="text" maxlength="240" value="<?= $escape($profile['description'] ?? '') ?>" required></label>
             <label class="form-field"><span>Host</span><input name="host" maxlength="253" value="<?= $escape($profile['host'] ?? '') ?>" required></label>
             <label class="form-field"><span>Porta</span><input name="port" type="number" min="1" max="65535" value="<?= $escape((string) ($profile['port'] ?? 22)) ?>" required></label>
             <label class="form-field"><span>Usuário SSH</span><input name="username" maxlength="128" value="<?= $escape($profile['username'] ?? '') ?>" required></label>
+            <small class="form-field-hint" data-mcp-ssh-status role="status"></small>
+            <div class="form-fields" data-mcp-ssh-preview hidden>
+                <p>Compare a impressão digital com a informada pelo administrador do servidor.</p>
+                <p><span data-mcp-ssh-algorithm></span> · <code style="overflow-wrap: anywhere" data-mcp-ssh-fingerprint></code></p>
+                <label class="switch-field"><span>Confirmar chave do servidor</span><input type="checkbox" data-mcp-ssh-accept></label>
+            </div>
             <label class="form-field"><span>Autenticação</span><select name="auth_mode">
-                <option value="key" <?= $mode === 'key' ? 'selected' : '' ?>>Chave privada ou certificado OpenSSH</option>
                 <option value="password" <?= $mode === 'password' ? 'selected' : '' ?>>Senha</option>
+                <option value="key" <?= $mode === 'key' ? 'selected' : '' ?>>Chave privada</option>
+                <option value="certificate" <?= $mode === 'certificate' ? 'selected' : '' ?>>Certificado OpenSSH</option>
             </select></label>
             <label class="form-field"><span>Perfil KeePass</span><select name="credential_profile" required>
-                <?php if ($selectedVault !== '' && !in_array($selectedVault, $vaults, true)) : ?>
-                    <option value="<?= $escape($selectedVault) ?>" selected disabled><?= $escape($selectedVault . ' · indisponível') ?></option>
-                <?php endif; ?>
+                <option value=""<?= in_array($selectedVault, $vaults, true) ? '' : ' selected' ?> disabled>Selecione o perfil KeePass</option>
                 <?php foreach ($vaults as $vault) : ?>
                     <option value="<?= $escape($vault) ?>" <?= $vault === $selectedVault ? 'selected' : '' ?>><?= $escape($vault) ?></option>
                 <?php endforeach; ?>
             </select></label>
-            <label class="form-field"><span>Entrada KeePass</span><input name="credential_entry_path" maxlength="1024" value="<?= $escape($profile['credential_entry_path'] ?? '') ?>" required></label>
-            <details <?= $mode === 'key' ? 'open' : '' ?>>
-                <summary>Opções de chave privada e certificado</summary>
-                <div class="form-fields">
-                    <label class="form-field"><span>Anexo da chave privada</span><input name="key_attachment" maxlength="255" value="<?= $escape(($profile['key_attachment'] ?? '') ?: 'id_ed25519') ?>"></label>
-                    <label class="form-field"><span>Anexo do certificado OpenSSH (opcional)</span><input name="certificate_attachment" maxlength="255" value="<?= $escape($profile['certificate_attachment'] ?? '') ?>"></label>
-                    <label class="form-field"><span>Campo da passphrase</span><select name="passphrase_field"><option value="">Chave sem passphrase</option>
-                        <?php foreach ($fieldLabels as $field => $label) : ?>
-                            <option value="<?= $escape($field) ?>" <?= $field === ($profile['passphrase_field'] ?? '') ? 'selected' : '' ?>><?= $escape($label) ?></option>
-                        <?php endforeach; ?>
-                    </select></label>
-                </div>
-            </details>
-            <details <?= $mode === 'password' ? 'open' : '' ?>>
-                <summary>Opções de senha</summary>
-                <div class="form-fields"><label class="form-field"><span>Campo da senha no KeePass</span><select name="password_field">
-                    <?php foreach ($fieldLabels as $field => $label) : ?>
-                        <option value="<?= $escape($field) ?>" <?= $field === ($profile['password_field'] ?? 'password') ? 'selected' : '' ?>><?= $escape($label) ?></option>
-                    <?php endforeach; ?>
-                </select></label></div>
-            </details>
+            <label class="switch-field"><span>Personalizar entrada KeePass</span>
+                <input type="checkbox" name="customize_credential_entry_path" value="1" data-keepass-entry-customize
+                       aria-controls="<?= $escape($id . '-entry') ?>"<?= $custom ? ' checked' : '' ?>>
+            </label>
+            <label class="form-field"><span>Caminho da entrada KeePass</span>
+                <input id="<?= $escape($id . '-entry') ?>" type="text" name="credential_entry_path"
+                       value="<?= $escape($entry) ?>" maxlength="1024" placeholder="Preencha o nome do perfil"
+                       data-keepass-entry-prefix="<?= $escape($prefix) ?>" data-keepass-entry-require-profile
+                       autocomplete="off" autocapitalize="none" spellcheck="false" required<?= $custom ? '' : ' disabled' ?>>
+            </label>
+            <fieldset class="form-fields" data-mcp-ssh-auth="password"<?= $mode === 'password' ? '' : ' hidden disabled' ?>>
+                <label class="form-field"><span>Senha SSH</span>
+                    <input type="password" name="password" maxlength="1024" autocomplete="new-password">
+                    <small class="form-field-hint">Deixe em branco para usar a senha já armazenada na entrada KeePass.</small>
+                </label>
+            </fieldset>
+            <fieldset class="form-fields" data-mcp-ssh-auth="key certificate"<?= $mode !== 'password' ? '' : ' hidden disabled' ?>>
+                <label class="form-field"><span>Arquivo da chave privada</span>
+                    <input type="file" data-portal-json-file="private_key_file" data-portal-retain-upload data-max-bytes="<?= MCP_SSH_UPLOAD_BYTES ?>">
+                    <small class="form-field-hint">Arquivo OpenSSH ou PEM de até 32 KiB. Deixe vazio para usar o anexo da entrada KeePass.</small>
+                </label>
+                <label class="form-field"><span>Passphrase da chave</span>
+                    <input type="password" name="passphrase" maxlength="1024" autocomplete="new-password">
+                    <small class="form-field-hint">Preencha se a chave tiver passphrase e quiser gravá-la nesta entrada.</small>
+                </label>
+            </fieldset>
+            <fieldset class="form-fields" data-mcp-ssh-auth="certificate"<?= $mode === 'certificate' ? '' : ' hidden disabled' ?>>
+                <label class="form-field"><span>Arquivo do certificado OpenSSH</span>
+                    <input type="file" accept=".pub" data-portal-json-file="certificate_file" data-portal-retain-upload data-max-bytes="<?= MCP_SSH_UPLOAD_BYTES ?>">
+                    <small class="form-field-hint">Certificado de usuário assinado, de até 32 KiB. Deixe vazio para usar o anexo da entrada KeePass.</small>
+                </label>
+            </fieldset>
+            <label class="switch-field"><span>Substituir dados existentes no KeePass</span>
+                <input type="checkbox" name="replace_credentials" value="1">
+            </label>
             <details>
-                <summary>Diretórios de transferência</summary>
+                <summary>Opções avançadas</summary>
                 <div class="form-fields">
+                    <fieldset class="form-fields" data-mcp-ssh-auth="password"<?= $mode === 'password' ? '' : ' hidden disabled' ?>>
+                        <label class="form-field"><span>Campo da senha no KeePass</span><select name="password_field">
+                            <?php foreach ($fieldLabels as $field => $label) : ?>
+                                <option value="<?= $escape($field) ?>"<?= $field === ($profile['password_field'] ?? 'password') ? ' selected' : '' ?>><?= $escape($label) ?></option>
+                            <?php endforeach; ?>
+                        </select></label>
+                    </fieldset>
+                    <fieldset class="form-fields" data-mcp-ssh-auth="key certificate"<?= $mode !== 'password' ? '' : ' hidden disabled' ?>>
+                        <label class="form-field"><span>Nome do anexo da chave privada</span>
+                            <input name="key_attachment" maxlength="255" value="<?= $escape(($profile['key_attachment'] ?? '') ?: 'id_ssh') ?>">
+                        </label>
+                        <label class="form-field"><span>Campo da passphrase no KeePass</span><select name="passphrase_field">
+                            <option value="">Automático ao informar a passphrase</option>
+                            <?php foreach ($fieldLabels as $field => $label) : ?>
+                                <option value="<?= $escape($field) ?>"<?= $field === ($profile['passphrase_field'] ?? '') ? ' selected' : '' ?>><?= $escape($label) ?></option>
+                            <?php endforeach; ?>
+                        </select></label>
+                    </fieldset>
+                    <fieldset class="form-fields" data-mcp-ssh-auth="certificate"<?= $mode === 'certificate' ? '' : ' hidden disabled' ?>>
+                        <label class="form-field"><span>Nome do anexo do certificado</span>
+                            <input name="certificate_attachment" maxlength="255" value="<?= $escape(($profile['certificate_attachment'] ?? '') ?: 'id_ssh-cert.pub') ?>">
+                        </label>
+                    </fieldset>
                     <label class="form-field"><span>Raízes locais de upload</span><textarea name="readable_roots" rows="3" maxlength="4096"><?= $escape(implode("\n", $profile['readable_roots'] ?? [])) ?></textarea></label>
                     <label class="form-field"><span>Raízes locais de download</span><textarea name="writable_roots" rows="3" maxlength="4096"><?= $escape(implode("\n", $profile['writable_roots'] ?? [])) ?></textarea></label>
                     <small class="form-field-hint">Informe um diretório da instância por linha. Uma lista vazia bloqueia transferências nessa direção.</small>
                 </div>
             </details>
-        <?php }, $name === '' ? 'mcp-ssh-add' : 'mcp-ssh-edit-' . $name);
+        <?php }, $name === '' ? 'mcp-ssh-add' : 'mcp-ssh-edit-' . $name,
+        endpoint: [$profile['host'] ?? '', (string) ($profile['port'] ?? '')]);
 };
 
 $renderContentPanel('mcp-ssh-profiles', 'terminal', 'Perfis SSH', static function () use ($mcpSshError, $profiles, $vaults, $sshUrl,
-    $renderCatalogTable, $escape, $sectionUrl, $editor, $dialog, $fields, $button, $mcpSshHostPreview, $mcpSshPasswordEditor): void {
+    $renderCatalogTable, $escape, $sectionUrl, $editor, $dialog, $fields, $button, $mcpSshHostPreview): void {
     if ($mcpSshError !== null) : ?>
         <div class="form-fields"><p role="alert"><?= $escape($mcpSshError) ?></p></div>
         <footer class="form-footer"><a class="primary-button secondary-button" href="<?= $escape($sshUrl) ?>">Tentar novamente</a></footer>
@@ -120,9 +175,6 @@ $renderContentPanel('mcp-ssh-profiles', 'terminal', 'Perfis SSH', static functio
             $name = $profile['name'];
             $button('edit', 'Editar · ' . $name, 'mcp-ssh-edit-' . $name, 'mcp-ssh-editor-' . $name);
             $actions = ['verify_host' => ['vault', 'Verificar chave do servidor', 'verify'], 'test' => ['test', 'Testar conexão', 'test']];
-            if ($profile['auth_mode'] === 'password') {
-                $actions = ['password_check' => ['key', 'Gerenciar senha no KeePass', 'password']] + $actions;
-            }
             foreach ($actions as $action => [$symbol, $label, $id]) : ?>
                 <form method="post" action="<?= $escape($sshUrl) ?>" data-portal-form>
                     <?php $fields($action, $name); $button($symbol, $label . ' · ' . $name, 'mcp-ssh-' . $id . '-' . $name); ?>
@@ -174,18 +226,5 @@ $renderContentPanel('mcp-ssh-profiles', 'terminal', 'Perfis SSH', static functio
                     <dt>Impressão digital</dt><dd><code style="overflow-wrap: anywhere"><?= $escape($preview['fingerprint']) ?></code></dd>
                 </dl>
             <?php }, $preview['trigger'], followup: true);
-    }
-    if ($mcpSshPasswordEditor !== null) {
-        $editor = $mcpSshPasswordEditor;
-        $dialog('mcp-ssh-password-editor', 'Gerenciar senha no KeePass · ' . $editor['name'], 'Salvar senha', 'Salvando senha…',
-            static function () use ($editor, $fields, $escape): void {
-                $fields('password_save', $editor['name']); ?>
-                <input type="hidden" name="password_ticket" value="<?= $escape($editor['ticket']) ?>">
-                <p><?= $escape($editor['vault'] . ' · ' . $editor['entry'] . ' · ' . $editor['field']) ?></p>
-                <?php if ($editor['has_password']) : ?>
-                    <label><input type="checkbox" name="replace_password" value="1" required> Substituir a senha existente</label>
-                <?php elseif (!$editor['exists']) : ?><p>A entrada será criada ao salvar.</p><?php endif; ?>
-                <label class="form-field"><span>Nova senha</span><input type="password" data-portal-secret="password" name="password" maxlength="1024" autocomplete="new-password" required></label>
-            <?php }, 'mcp-ssh-password-' . $editor['name'], followup: true);
     }
 }, classes: 'catalog-panel');

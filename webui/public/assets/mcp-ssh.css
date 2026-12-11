@@ -1,0 +1,14 @@
+[data-mcp-ssh-editor] fieldset {
+    border: 0;
+    margin: 0;
+    min-inline-size: 0;
+    padding: 0;
+}
+
+[data-mcp-ssh-editor] [hidden] {
+    display: none;
+}
+
+[data-mcp-ssh-status]:empty {
+    display: none;
+}

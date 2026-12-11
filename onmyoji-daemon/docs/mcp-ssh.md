@@ -8,7 +8,11 @@ Cada perfil define contexto de uso, host, porta, usuário, autenticação, entra
 
 Abra **Configurações → MCP: Ferramentas → SSH**. A tela e **MCP → SSH** no terminal usam os mesmos perfis de `configs/mcp/ssh.toml`. Ao cadastrar um perfil ou mudar host ou porta, confira a impressão digital SHA-256 com o administrador do servidor antes de confirmar a chave. Uma chave divergente interrompe a operação.
 
-O novo perfil começa inativo. Use **Testar conexão** para conferir a autenticação e **Ativar perfil** para liberar as ferramentas. Para senha, **Gerenciar senha no KeePass** permite preencher ou substituir o campo selecionado. Para chave privada, indique o anexo existente e, se aplicável, o campo da passphrase e o anexo do certificado OpenSSH. As listas de raízes locais controlam as duas direções do SFTP separadamente. Uma lista vazia bloqueia aquela direção. Remover um perfil preserva a credencial e as chaves públicas registradas.
+No próprio diálogo, selecione o perfil KeePass e informe a senha SSH ou envie a chave privada e, no modo **Certificado OpenSSH**, o certificado público correspondente. Cada arquivo pode ter até 32 KiB. A passphrase é opcional e pode ser gravada na mesma entrada. Campos de senha e arquivos deixados em branco reutilizam os dados existentes. Para trocá-los, informe os novos dados e marque **Substituir dados existentes no KeePass**.
+
+O caminho sugerido é `MCP/SSH/<nome-do-perfil>`. Use **Personalizar entrada KeePass** para escolher outro caminho. O editor já mostra como personalizados os caminhos existentes que diferem do padrão.
+
+O novo perfil começa inativo. Use **Testar conexão** para conferir a autenticação e **Ativar perfil** para liberar as ferramentas. As listas de raízes locais controlam as duas direções do SFTP separadamente. Uma lista vazia bloqueia aquela direção. Remover um perfil preserva a credencial e as chaves públicas registradas.
 
 ## Ferramentas
 

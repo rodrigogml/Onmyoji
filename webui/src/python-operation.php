@@ -47,7 +47,7 @@ function webOperationPython(string $root, array $instance): string
  */
 function webPythonOperation(
     string $root, array $instance, string $module, string $label, string $action,
-    int $timeout, array $input, array $sensitiveFields = [], int $maxInputBytes = 8192,
+    int $timeout, #[SensitiveParameter] array $input, array $sensitiveFields = [], int $maxInputBytes = 8192,
     int $maxOutputBytes = 262144
 ): array
 {
