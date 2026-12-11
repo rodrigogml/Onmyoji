@@ -27,7 +27,7 @@ from setupOnmyoji import Ui, alert, flow_choice, flow_heading, install_linux_pac
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError
+from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError, ssh_revision
 from onmyoji_daemon.config_publication import apply_shared_file_mode, operational_file_mode
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
 from onmyoji_daemon.mcp.credentials import profile_operations as keepass_profiles
@@ -46,7 +46,8 @@ from onmyoji_daemon.mcp.forward_email import ForwardEmailError, ForwardEmailServ
 from onmyoji_daemon.mcp.notion import NotionError, NotionService
 from onmyoji_daemon.mcp.aws import AwsError, AwsService
 from onmyoji_daemon.mcp.mysql import MySQLError, MySQLService
-from onmyoji_daemon.mcp.ssh import SshError, SshService, fetch_host_key, save_host_key
+from onmyoji_daemon.mcp.ssh import SshError, SshService, fetch_host_key
+from onmyoji_daemon.mcp.ssh.service import KnownHostsUpdate, prepare_host_key
 from onmyoji_daemon.mcp.bis2cmd import Bis2CmdError, Bis2CmdService
 from onmyoji_daemon.mcp.google import GoogleError, GoogleService
 from onmyoji_daemon.mcp.google.oauth import authorize as authorize_google
@@ -1530,8 +1531,8 @@ def mysql_menu(config: McpConfiguration) -> None:
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
 
-def trust_ssh_host(host: str, port: int, known_hosts: str) -> bool:
-    """Exibe a fingerprint antes de persistir a chave apresentada pelo host."""
+def trust_ssh_host(host: str, port: int, known_hosts: str) -> KnownHostsUpdate | bool:
+    """Prepara a chave apresentada pelo host após confirmação da fingerprint."""
     try:
         key, fingerprint = fetch_host_key(host, port)
         print("\n  " + Ui.text("Confirmar identidade do servidor SSH", Ui.bold, Ui.violet))
@@ -1543,28 +1544,41 @@ def trust_ssh_host(host: str, port: int, known_hosts: str) -> bool:
         if confirmation.casefold() != "confiar":
             result(False, "Chave SSH não gravada: digite exatamente CONFIAR para confirmar a fingerprint exibida.")
             return False
-        save_host_key(Path(known_hosts), host, port, key); result(True, "Chave SSH confirmada e gravada."); return True
+        return prepare_host_key(Path(known_hosts), host, port, key)
     except SshError as error: result(False, str(error)); return False
 
 
-def ssh_authentication(config: McpConfiguration, vault: str, entry: str, mode: str, password_field: str = "password") -> dict[str, str] | None:
+def ssh_authentication(config: McpConfiguration, vault: str, entry: str, mode: str, password_field: str = "password",
+                       *, current: dict | None = None) -> dict[str, str] | None:
     if mode == "password":
         configured = configure_vault_entry_fields(config, vault, entry, "SSH", [("password_field", "Senha SSH", password_field)])
         if configured is None: return None
-        return {"credential_entry_path": configured[0], **configured[1], "key_attachment": "", "passphrase_field": ""}
+        return {"credential_entry_path": configured[0], **configured[1], "key_attachment": "", "certificate_attachment": "", "passphrase_field": ""}
     try:
         if not KeePassCredentialResolver(config.root).entry_exists(vault, entry):
             result(False, "A entrada KeePass deve existir e conter o anexo da chave privada."); return None
     except CredentialError as error: result(False, str(error)); return None
-    attachment = ask("Nome do anexo da chave privada", "id_ed25519", True); passphrase = ask("Campo da passphrase (vazio = chave sem passphrase)")
-    if attachment is None or passphrase is None: return None
-    return {"credential_entry_path": entry, "password_field": "password", "key_attachment": attachment, "passphrase_field": passphrase}
+    current = current or {}
+    attachment = ask("Nome do anexo da chave privada", current.get("key_attachment") or "id_ed25519", True)
+    if attachment is None:
+        return None
+    certificate = ask("Anexo do certificado OpenSSH (vazio = sem certificado; - = limpar)", current.get("certificate_attachment", ""))
+    if certificate is None:
+        return None
+    passphrase = ask("Campo da passphrase (vazio = sem passphrase; - = limpar)", current.get("passphrase_field", ""))
+    if passphrase is None:
+        return None
+    return {"credential_entry_path": entry, "password_field": "password", "key_attachment": attachment,
+            "certificate_attachment": "" if certificate == "-" else certificate,
+            "passphrase_field": "" if passphrase == "-" else passphrase}
 
 
 def manage_ssh_profile(config: McpConfiguration, name: str) -> None:
     while True:
         data = config.ssh(); profile = data["profiles"].get(name)
         if not isinstance(profile, dict): return
+        revision = ssh_revision(data)
+        host_key = None
         profile_screen("MCP · Perfil SSH", name, profile)
         item("1.", "Alterar servidor, porta e usuário"); item("2.", "Alterar autenticação e credencial"); item("3.", "Alterar descrição")
         item("4.", "Confirmar chave do servidor"); item("5.", "Alterar raízes de upload", f"{len(profile['readable_roots'])} configurada(s)"); item("6.", "Alterar raízes de download", f"{len(profile['writable_roots'])} configurada(s)")
@@ -1575,7 +1589,8 @@ def manage_ssh_profile(config: McpConfiguration, name: str) -> None:
             host = ask("Host", profile["host"], True); port = ask("Porta", str(profile["port"]), True); username = ask("Usuário", profile["username"], True)
             if not host or not port or not port.isdigit() or not username: result(False, "Servidor, porta ou usuário inválido."); continue
             profile.update(host=host, port=int(port), username=username)
-            if not trust_ssh_host(host, int(port), profile["known_hosts"]): continue
+            host_key = trust_ssh_host(host, int(port), profile["known_hosts"])
+            if not host_key: continue
         elif action == "2":
             vault = select("Escolha o perfil de vault", config.vault_profile_names())
             if not vault: continue
@@ -1583,7 +1598,7 @@ def manage_ssh_profile(config: McpConfiguration, name: str) -> None:
             if mode_label is None: continue
             mode = "password" if mode_label == "Senha" else "key"; entry = ask("Entrada KeePass", profile["credential_entry_path"], True)
             if not entry: continue
-            authentication = ssh_authentication(config, vault, entry, mode, profile.get("password_field", "password"))
+            authentication = ssh_authentication(config, vault, entry, mode, profile.get("password_field", "password"), current=profile)
             if authentication is None: continue
             profile.update(authentication); profile["credential_profile"], profile["auth_mode"] = vault, mode
         elif action == "3":
@@ -1591,7 +1606,8 @@ def manage_ssh_profile(config: McpConfiguration, name: str) -> None:
             if not value: continue
             profile["description"] = value
         elif action == "4":
-            trust_ssh_host(profile["host"], profile["port"], profile["known_hosts"]); continue
+            host_key = trust_ssh_host(profile["host"], profile["port"], profile["known_hosts"])
+            if not host_key: continue
         elif action in {"5", "6"}:
             key = "readable_roots" if action == "5" else "writable_roots"; value = ask("Raízes separadas por ;", ";".join(profile[key]))
             if value is None: continue
@@ -1606,17 +1622,18 @@ def manage_ssh_profile(config: McpConfiguration, name: str) -> None:
             confirmation = ask("Digite REMOVER para confirmar", required=True)
             if confirmation is None or confirmation.casefold() != "remover": result(False, "Perfil SSH não removido."); continue
             del data["profiles"][name]
-            try: config.save_ssh(data); result(True, "Perfil SSH removido. Credenciais e known_hosts foram preservados.")
-            except McpConfigurationError as error: result(False, f"Perfil SSH não removido: {error}"); continue
+            try: config.save_ssh(data, expected_revision=revision); result(True, "Perfil SSH removido. Credenciais e known_hosts foram preservados.")
+            except (McpConfigurationError, SshError, OSError) as error: result(False, f"Perfil SSH não removido: {error}"); continue
             return
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele."); continue
-        try: config.save_ssh(data); result(True, "Perfil SSH atualizado.")
-        except McpConfigurationError as error: result(False, str(error))
+        try: config.save_ssh(data, expected_revision=revision, host_key=host_key); result(True, "Perfil SSH atualizado.")
+        except (McpConfigurationError, SshError, OSError) as error: result(False, str(error))
 
 
 def ssh_menu(config: McpConfiguration) -> None:
     while True:
         data = config.ssh(); names = sorted(data["profiles"]); status = "ATIVA" if config.ssh_tool_available() else "inativa"
+        revision = ssh_revision(data)
         screen("MCP · SSH", f"Comandos remotos e transferências SFTP · {status}"); item("1.", "Criar perfil"); item("2.", "Gerenciar perfil", f"{len(names)} configurado(s)"); item("X.", "Voltar")
         choice = prompt("Opção: ").strip().casefold()
         if choice in {"x", "\x1b"}: return
@@ -1634,10 +1651,11 @@ def ssh_menu(config: McpConfiguration) -> None:
             description = ask("Descrição de quando utilizar este perfil", required=True); readable = ask("Raízes de upload separadas por ; (opcional)"); writable = ask("Raízes de download separadas por ; (opcional)")
             if None in (description, readable, writable): continue
             known_hosts = str(config.root / "configs" / "mcp" / "ssh" / "known_hosts")
-            if not trust_ssh_host(host, int(port), known_hosts): continue
+            host_key = trust_ssh_host(host, int(port), known_hosts)
+            if not host_key: continue
             data["profiles"][name] = {"enabled": True, "description": description, "host": host, "port": int(port), "username": username, "auth_mode": mode, "credential_profile": vault, **authentication, "known_hosts": known_hosts, "readable_roots": [item.strip() for item in readable.split(";") if item.strip()], "writable_roots": [item.strip() for item in writable.split(";") if item.strip()]}
-            try: config.save_ssh(data); result(True, "Perfil SSH atualizado.")
-            except McpConfigurationError as error: result(False, str(error))
+            try: config.save_ssh(data, expected_revision=revision, host_key=host_key); result(True, "Perfil SSH atualizado.")
+            except (McpConfigurationError, SshError, OSError) as error: result(False, str(error))
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil SSH", names, manage_ssh_profile)
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 

@@ -1,8 +1,11 @@
 from pathlib import Path
+import shutil
+import subprocess
 from unittest.mock import Mock
 import pytest
-from onmyoji_daemon.mcp.configuration import McpConfiguration
+from onmyoji_daemon.mcp.configuration import McpConfiguration, ssh_revision
 from onmyoji_daemon.mcp.ssh import SshError, SshService, save_host_key
+from onmyoji_daemon.mcp.ssh.service import prepare_host_key
 
 class Stream:
     def __init__(self, value=b"ok\n"): self.value = value; self.channel = Mock(); self.channel.recv_exit_status.return_value = 0
@@ -57,3 +60,57 @@ def test_known_host_key_is_saved_and_divergence_is_rejected(tmp_path):
     loaded = paramiko.HostKeys(str(path)); assert loaded.lookup("[server]:2222")[first.get_name()].asbytes() == first.asbytes()
     with pytest.raises(SshError) as error: save_host_key(path, "server", 2222, second)
     assert error.value.code == "host_key_changed"
+
+
+def test_failed_profile_publication_restores_the_previous_known_hosts(tmp_path, monkeypatch):
+    import paramiko
+
+    configured(tmp_path)
+    config = McpConfiguration(tmp_path)
+    document = config.ssh()
+    known = Path(document["profiles"]["server"]["known_hosts"])
+    original = b"# existing SSH entries\n"
+    known.write_bytes(original)
+    key = paramiko.RSAKey.generate(1024)
+    prepared = prepare_host_key(known, "new-host", 22, key)
+    monkeypatch.setattr(config, "_save", Mock(side_effect=OSError("publication failed")))
+
+    with pytest.raises(OSError, match="publication failed"):
+        config.save_ssh(document, expected_revision=ssh_revision(document), host_key=prepared)
+
+    assert known.read_bytes() == original
+
+
+@pytest.mark.parametrize("passphrase,field", [("", ""), ("passphrase do teste", "password")])
+def test_registered_openssh_certificate_uses_its_private_key(tmp_path, monkeypatch, passphrase, field):
+    """Paramiko carrega o certificado assinado com chave simples ou protegida."""
+    import paramiko
+
+    ssh_keygen = shutil.which("ssh-keygen")
+    if not ssh_keygen:
+        pytest.skip("ssh-keygen indisponível para gerar o certificado de teste.")
+    ca, private = tmp_path / "ca", tmp_path / "user_key"
+    for path, secret in ((ca, ""), (private, passphrase)):
+        subprocess.run([ssh_keygen, "-q", "-t", "ed25519", "-N", secret, "-f", str(path)], check=True)
+    subprocess.run([ssh_keygen, "-q", "-s", str(ca), "-I", "fixture", "-n", "user", str(private) + ".pub"], check=True)
+    certificate = tmp_path / "user_key-cert.pub"
+    service = configured(tmp_path, auth_mode="key", key_attachment=private.name,
+                         certificate_attachment=certificate.name, passphrase_field=field)
+    exported = []
+
+    def export(_profile, _entry, name, destination):
+        shutil.copyfile(tmp_path / name, destination)
+        exported.append(destination)
+
+    service.credentials.export_attachment = export
+    service.credentials.resolve = lambda *_: passphrase
+
+    def connect(client, **options):
+        assert options.get("passphrase", "") == passphrase
+        client._log = Mock()
+        loaded = client._key_from_filepath(options["key_filename"], paramiko.Ed25519Key, options.get("passphrase"))
+        assert loaded.public_blob.key_type == "ssh-ed25519-cert-v01@openssh.com"
+
+    monkeypatch.setattr(paramiko.SSHClient, "connect", connect)
+    assert service.test_connection("server")["authenticated"]
+    assert len(exported) == 2 and all(not path.exists() for path in exported)

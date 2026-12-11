@@ -314,8 +314,9 @@ def test_ssh_removal_is_case_insensitive(monkeypatch, capsys):
     profile = {"host": "server", "port": 22, "username": "user", "auth_mode": "password", "credential_profile": "vault", "credential_entry_path": "Servers/server", "password_field": "password", "key_attachment": "", "passphrase_field": "", "description": "Servidor.", "known_hosts": "known_hosts", "readable_roots": [], "writable_roots": []}
     config.ssh.return_value = {"profiles": {"server": profile}}
     answers = iter(["10", "ReMoVeR"]); monkeypatch.setattr(module, "prompt", lambda _label: next(answers))
+    revision = module.ssh_revision(config.ssh.return_value)
     module.manage_ssh_profile(config, "server")
-    config.save_ssh.assert_called_once_with({"profiles": {}})
+    config.save_ssh.assert_called_once_with({"profiles": {}}, expected_revision=revision)
     assert "Perfil SSH removido" in capsys.readouterr().out
 
 
@@ -324,7 +325,7 @@ def test_ssh_host_trust_explains_an_unrecognized_confirmation(monkeypatch, capsy
     save = Mock()
     monkeypatch.setattr(module, "fetch_host_key", lambda _host, _port: (key, "SHA256:fingerprint"))
     monkeypatch.setattr(module, "ask", lambda *_args, **_kwargs: "CONFIRMAR")
-    monkeypatch.setattr(module, "save_host_key", save)
+    monkeypatch.setattr(module, "prepare_host_key", save)
 
     assert module.trust_ssh_host("server", 22, str(tmp_path / "known_hosts")) is False
     save.assert_not_called()

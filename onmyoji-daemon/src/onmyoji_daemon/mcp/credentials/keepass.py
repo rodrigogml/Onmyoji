@@ -439,7 +439,9 @@ class KeePassCredentialResolver:
         """Grava somente o campo autorizado na revisão consultada, criando a entrada se necessário."""
         from .encrypted import save_protected_field
 
-        secret = _require_string(value, "invalid_secret", "O valor da credencial é obrigatório.")
+        if not isinstance(value, str) or not value:
+            raise CredentialError("invalid_secret", "O valor da credencial é obrigatório.")
+        secret = value
         database, password, entry, attribute = self._managed_field(profile_name, entry_path, field)
         try:
             save_protected_field(database, password, entry, attribute, secret, expected_revision=expected_revision, create_entry=True)

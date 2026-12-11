@@ -81,6 +81,7 @@ require __DIR__ . '/../src/keepass.php';
 require __DIR__ . '/../src/keepass-access.php';
 require __DIR__ . '/../src/keepass-vault.php';
 require __DIR__ . '/../src/mcp-email.php';
+require __DIR__ . '/../src/mcp-ssh.php';
 require __DIR__ . '/../src/mcp-vintem.php';
 require __DIR__ . '/../src/mcp-nfse.php';
 require __DIR__ . '/../src/schedules.php';
@@ -115,6 +116,7 @@ $sections = [
     'git' => ['label' => 'Atualização do sistema', 'group' => 'Geral', 'icon' => 'update', 'menu' => 'settings'],
     'telegram' => ['label' => 'Telegram', 'group' => 'Canais de comunicação', 'icon' => 'telegram', 'menu' => 'settings'],
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
+    'mcp-ssh' => ['label' => 'SSH', 'group' => 'MCP: Ferramentas', 'icon' => 'terminal', 'menu' => 'settings'],
     'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'vintem', 'menu' => 'settings'],
     'mcp-nfse' => ['label' => 'NFS-e Nacional', 'group' => 'MCP: Integrações', 'icon' => 'file', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
@@ -366,6 +368,15 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $emailResult = submitMcpEmail($root, readInstance($root), $operation, $_POST);
             $success = $emailResult['text'];
             $submittedKind = $emailResult['kind'];
+        } elseif ($section === 'mcp-ssh' && str_starts_with($action, 'mcp-ssh:')) {
+            $operation = substr($action, strlen('mcp-ssh:'));
+            $sshResult = submitMcpSsh($root, readInstance($root), $operation, $_POST);
+            $success = $sshResult['message'];
+            $mcpSshHostPreview = $sshResult['host_preview'] ?? null;
+            $mcpSshPasswordEditor = $sshResult['password_editor'] ?? null;
+            if (!$isPortalRequest && ($mcpSshHostPreview !== null || $mcpSshPasswordEditor !== null)) {
+                $_SESSION['mcp_ssh_dialog'] = ['host' => $mcpSshHostPreview, 'password' => $mcpSshPasswordEditor];
+            }
         } elseif ($section === 'mcp-vintem' && str_starts_with($action, 'mcp-vintem:')) {
             $operation = substr($action, strlen('mcp-vintem:'));
             if ($isPortalRequest) {
@@ -438,9 +449,9 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         if ($error instanceof CloudflareWebException) {
             $errorCode = $error->reason;
         }
-        if (in_array($section, ['mcp-email', 'mcp-vintem'], true) && $error instanceof WebPythonOperationException) {
+        if (in_array($section, ['mcp-email', 'mcp-ssh', 'mcp-vintem'], true) && $error instanceof WebPythonOperationException) {
             $errorCode = $error->reason;
-            $revisionConflict = $errorCode === 'stale_revision';
+            $revisionConflict = in_array($errorCode, ['stale_revision', 'stale_preview'], true);
         }
         if ($section === 'hosts' && $error instanceof WebPythonOperationException) {
             $errorCode = $error->reason;
@@ -498,7 +509,7 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         if ($keepassAccessFragments !== []) {
             $portalResponse['fragments'] = $keepassAccessFragments;
         }
-        if (in_array($section, ['mcp-email', 'mcp-vintem'], true)) {
+        if (in_array($section, ['mcp-email', 'mcp-ssh', 'mcp-vintem'], true)) {
             // Preserve a edição em caso de conflito e só substitua o catálogo após uma gravação.
             $portalResponse['fragments'] = $portalResponse['ok'] && $operation !== 'test' ? ['portal-view'] : [];
         }
@@ -601,7 +612,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || $isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
+$enabled = $isPublicationSettings || $isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
     case 'anexos':
@@ -689,6 +700,21 @@ switch ($section) {
             }
         } catch (RuntimeException $error) {
             $mcpEmailError = $error->getMessage();
+        }
+        break;
+    case 'mcp-ssh':
+        $mcpSshState = [];
+        $mcpSshError = null;
+        $mcpSshDialog = $_SESSION['mcp_ssh_dialog'] ?? [];
+        unset($_SESSION['mcp_ssh_dialog']);
+        $mcpSshHostPreview ??= $mcpSshDialog['host'] ?? null;
+        $mcpSshPasswordEditor ??= $mcpSshDialog['password'] ?? null;
+        try {
+            if ($portalResponse === null || $portalResponse['fragments'] !== []) {
+                $mcpSshState = mcpSshCall($root, $instance, 'status');
+            }
+        } catch (RuntimeException $error) {
+            $mcpSshError = $error->getMessage();
         }
         break;
     case 'mcp-vintem':

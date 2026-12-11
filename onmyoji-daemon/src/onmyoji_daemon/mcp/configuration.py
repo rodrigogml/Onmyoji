@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from math import isfinite
 import os
@@ -17,6 +18,7 @@ from .todoist import todoist_config_path
 from .btg.configuration import BtgConfigurationError, configuration_lock as btg_configuration_lock, empty_configuration as empty_btg, render_configuration as render_btg, validate_configuration as validate_btg
 from .google.configuration import empty_configuration as empty_google, render_configuration as render_google, validate_configuration as validate_google
 from .spotify.configuration import empty_configuration as empty_spotify, render_configuration as render_spotify, validate_configuration as validate_spotify
+from .ssh.service import KnownHostsUpdate, SshError
 from .email.configuration import empty_configuration as empty_email, render_configuration as render_email, validate_configuration as validate_email, validate_roots as validate_email_roots
 from .mercado.configuration import empty_configuration as empty_mercado, enabled_profiles as enabled_mercado, load_configuration as load_mercado, render_configuration as render_mercado, validate_configuration as validate_mercado
 from .eccovox.service import valid_base_url
@@ -67,6 +69,11 @@ def empty_mysql() -> dict[str, Any]:
 
 def empty_ssh() -> dict[str, Any]:
     return {"schema_version": 1, "defaults": {"timeout_seconds": 30}, "profiles": {}}
+
+
+def ssh_revision(document: dict[str, Any]) -> str:
+    """Identifica o catálogo SSH lido pelo portal ou pelo setup."""
+    return hashlib.sha256(json.dumps(document, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
 
 
 def empty_bis2cmd() -> dict[str, Any]:
@@ -407,10 +414,22 @@ class McpConfiguration:
         self._save(self.mysql_path, self._render_mysql(data))
         McpReconciliation(self.root).mark_pending()
 
-    def save_ssh(self, data: dict[str, Any]) -> None:
-        self._validate_ssh(data)
-        self._save(self.ssh_path, self._render_ssh(data))
-        McpReconciliation(self.root).mark_pending()
+    def save_ssh(self, data: dict[str, Any], *, expected_revision: str | None = None,
+                 host_key: KnownHostsUpdate | None = None) -> None:
+        """Publica o catálogo SSH e, quando fornecida, a confiança aprovada para o servidor."""
+        self.validate_ssh(data)
+        with McpReconciliation(self.root).configuration_update() as mark_pending:
+            if expected_revision is not None and ssh_revision(self.ssh()) != expected_revision:
+                raise SshError("stale_revision", "Os perfis SSH mudaram. Reabra a lista e revise as alterações.")
+            mark_pending()
+            if host_key is not None:
+                host_key.publish(self.root)
+            try:
+                self._save(self.ssh_path, self._render_ssh(data))
+            except Exception:
+                if host_key is not None:
+                    host_key.restore(self.root)
+                raise
 
     def save_bis2cmd(self, data: dict[str, Any]) -> None:
         self._validate_bis2cmd(data); self._save(self.bis2cmd_path, self._render_bis2cmd(data)); McpReconciliation(self.root).mark_pending()
@@ -873,7 +892,8 @@ class McpConfiguration:
             roots = profile.get("readable_roots")
             if not isinstance(roots, list) or not all(isinstance(value, str) and value.strip() for value in roots): raise McpConfigurationError("Raízes de scripts MySQL inválidas.")
 
-    def _validate_ssh(self, data: dict[str, Any]) -> None:
+    def validate_ssh(self, data: dict[str, Any]) -> None:
+        """Valida um catálogo SSH antes de iniciar operações de conexão ou gravação."""
         if data.get("schema_version") != 1 or not isinstance(data.get("defaults"), dict) or not isinstance(data.get("profiles"), dict): raise McpConfigurationError("Estrutura de perfis SSH inválida.")
         timeout = data["defaults"].get("timeout_seconds")
         if not isinstance(timeout, int) or timeout <= 0: raise McpConfigurationError("Timeout SSH inválido.")
@@ -885,6 +905,12 @@ class McpConfiguration:
             if not isinstance(profile.get("port"), int) or not 1 <= profile["port"] <= 65535 or profile["auth_mode"] not in {"password", "key"}: raise McpConfigurationError("Porta ou modo de autenticação SSH inválido.")
             if profile["auth_mode"] == "password" and profile.get("password_field") not in {"username", "password", "url", "notes"}: raise McpConfigurationError("Campo de senha SSH inválido.")
             if profile["auth_mode"] == "key" and (not isinstance(profile.get("key_attachment"), str) or not profile["key_attachment"] or profile.get("passphrase_field", "") not in {"", "username", "password", "url", "notes"}): raise McpConfigurationError("Anexo ou campo da chave SSH inválido.")
+            certificate = profile.get("certificate_attachment", "")
+            if not isinstance(certificate, str) or (certificate and (
+                profile["auth_mode"] != "key" or certificate == profile.get("key_attachment")
+                or any(character in certificate for character in "/\\\x00\r\n") or not certificate.strip()
+            )):
+                raise McpConfigurationError("Informe o nome de um anexo separado para o certificado OpenSSH.")
             for key in ("readable_roots", "writable_roots"):
                 roots = profile.get(key)
                 if not isinstance(roots, list) or not all(isinstance(value, str) and value.strip() for value in roots): raise McpConfigurationError("Raízes de arquivos SSH inválidas.")
@@ -1047,6 +1073,8 @@ class McpConfiguration:
         lines = ["schema_version = 1", "", "[defaults]", f"timeout_seconds = {data['defaults']['timeout_seconds']}"]
         for name, profile in sorted(data["profiles"].items()):
             lines += ["", f"[profiles.{name}]", f"enabled = {'true' if profile['enabled'] else 'false'}", f"description = {_quote(profile['description'])}", f"host = {_quote(profile['host'])}", f"port = {profile['port']}", f"username = {_quote(profile['username'])}", f"auth_mode = {_quote(profile['auth_mode'])}", f"credential_profile = {_quote(profile['credential_profile'])}", f"credential_entry_path = {_quote(profile['credential_entry_path'])}", f"password_field = {_quote(profile.get('password_field', 'password'))}", f"key_attachment = {_quote(profile.get('key_attachment', ''))}", f"passphrase_field = {_quote(profile.get('passphrase_field', ''))}", f"known_hosts = {_quote(profile['known_hosts'])}", f"readable_roots = {_array(profile['readable_roots'])}", f"writable_roots = {_array(profile['writable_roots'])}"]
+            if profile.get("certificate_attachment"):
+                lines.append(f"certificate_attachment = {_quote(profile['certificate_attachment'])}")
         return "\n".join(lines) + "\n"
 
     @staticmethod
