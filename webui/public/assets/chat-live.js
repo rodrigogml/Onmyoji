@@ -792,8 +792,8 @@ export function initializeChat(chat) {
         renderHistory(thread, 'preserve');
         try {
             const result = await request(
-                `${conversationEndpoint(thread.id)}/messages/${encodeURIComponent(message.id)}/resume`,
-                { resume_token: token }, 'POST', { timeoutMs: 60000 },
+                endpoint(thread),
+                { resume_message_id: message.id, resume_token: token }, 'POST', { timeoutMs: 65000 },
             );
             if (!thread.deleted) mergeMessage(thread, result.message);
         } catch (error) {

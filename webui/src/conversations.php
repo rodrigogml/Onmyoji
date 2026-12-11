@@ -214,6 +214,22 @@ function handleWebConversations(string $root, string $path, string $method, bool
         }
     }
 
+    if ($method === 'POST' && $content !== null && str_ends_with($path, '/messages') && !$goal) {
+        $fields = json_decode($content, true, 32);
+        if (is_array($fields) && (array_key_exists('resume_message_id', $fields) || array_key_exists('resume_token', $fields))) {
+            if ($query !== '' || count($fields) !== 2
+                || !is_string($fields['resume_message_id'] ?? null)
+                || preg_match('/\A[A-Za-z0-9_-]{16,64}\z/D', $fields['resume_message_id']) !== 1
+                || !is_string($fields['resume_token'] ?? null)
+                || preg_match('/\A[A-Za-z0-9_-]{16,64}\z/D', $fields['resume_token']) !== 1) {
+                webConversationsError(400, 'invalid_request');
+            }
+            // A coleção passa também por proxies do painel que ainda bloqueiam /resume.
+            $path .= '/' . $fields['resume_message_id'] . '/resume';
+            $content = json_encode(['resume_token' => $fields['resume_token']], JSON_THROW_ON_ERROR);
+            $resume = true;
+        }
+    }
     if (!$usage && !$codexSettings && !$codexLogin && !$tasks && !webConversationsConfigured($root)) {
         webConversationsError(503, 'service_unavailable');
     }

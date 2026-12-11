@@ -28,21 +28,22 @@ from webui import start
 
 
 @contextmanager
-def panel(php, root, monkeypatch, *, tls_context=None):
+def panel(php, root, monkeypatch, *, tls_context=None, proxied=False):
     monkeypatch.setattr(start, "ROOT", root)
     port = start.available_port()
-    ready, token = uuid4().hex, uuid4().hex if tls_context else ""
-    server = start._start_php(Path(php), "127.0.0.1", port, ready, token)
+    ready, token = uuid4().hex, uuid4().hex if tls_context or proxied else ""
+    server = start._start_php(Path(php), "127.0.0.1", port, ready, token, secure_proxy=tls_context is not None)
     try:
         assert start._readiness(server, "127.0.0.1", port, ready)
-        if tls_context is None:
+        if not token:
             yield f"http://127.0.0.1:{port}", server
             return
         with start._TlsProxy(("127.0.0.1", 0), tls_context, port, token) as proxy:
             worker = threading.Thread(target=proxy.serve_forever, daemon=True)
             worker.start()
             try:
-                yield f"https://127.0.0.1:{proxy.server_address[1]}", server
+                scheme = "https" if tls_context else "http"
+                yield f"{scheme}://127.0.0.1:{proxy.server_address[1]}", server
             finally:
                 proxy.shutdown()
                 worker.join(timeout=5)

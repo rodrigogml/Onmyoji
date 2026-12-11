@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import closing
 import json
 from pathlib import Path
+import re
 import shutil
 from types import SimpleNamespace
 from uuid import uuid4
@@ -14,6 +15,7 @@ from onmyoji_daemon.web_conversations.service import start_web_conversations
 from tests.test_web_conversations_http import gateway_for, panel
 from tests.web_admin_http import create_admin, new_browser, sign_in
 from tests.web_chromium import run_browser_check
+from webui import start
 
 
 CHAT_CHECK = r"""
@@ -1126,6 +1128,10 @@ def test_resume_button_restores_response_in_the_original_conversation(tmp_path: 
     gateway = gateway_for(tmp_path)
     monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
     monkeypatch.setattr(gateway, "_diagnostic", lambda *_args, **_kwargs: None)
+    # Reproduz o proxy antigo ainda ativo, que aceita a coleção mas bloqueia /resume.
+    pattern = start.CONVERSATION_PATTERN.pattern.replace("queue|resume|read", "queue|read")
+    assert not re.fullmatch(pattern, f"/api/conversations/{'a' * 24}/messages/{'b' * 24}/resume")
+    monkeypatch.setattr(start, "CONVERSATION_PATTERN", re.compile(pattern))
 
     from onmyoji_daemon.telegram_process import ProcessRecoveryError
 
@@ -1158,7 +1164,7 @@ def test_resume_button_restores_response_in_the_original_conversation(tmp_path: 
         store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
         store.record_web_interrupt(execution, "gateway_stopped")
         store.save_terminal_output(execution, "interrupted", None, "interruption", "text", False)
-        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch, proxied=True) as (url, process):
             sign_in(browser, url, server=process)
             run_browser_check(tmp_path, url, cookies, r"""
                 await command('Page.navigate', {url: base + '/?section=conversas'});
