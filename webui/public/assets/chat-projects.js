@@ -136,13 +136,18 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
         if (!pending) {
             const loading = request('/api/projects').then((result) => {
                 if (pending !== loading) return;
+                const choicesChanged = projects.size !== result.projects.length
+                    || [...projects.values()].some((previous, index) => {
+                        const next = result.projects[index];
+                        return ['id', 'name', 'icon', 'archived'].some(key => previous[key] !== next[key]);
+                    });
                 projects.clear();
                 for (const project of result.projects) projects.set(project.id, project);
                 defaultWorkspace = result.default_workspace;
                 const stillAvailable = catalogueFilters.some(([id]) => id === selectedFilter) || projects.has(selectedFilter);
                 setFilter(stillAvailable ? selectedFilter : 'all');
-                if (filterPopup.matches(':popover-open')) renderFilters();
-                if (popup.matches(':popover-open')) renderOptions();
+                if (choicesChanged && filterPopup.matches(':popover-open')) renderFilters();
+                if (choicesChanged && popup.matches(':popover-open')) renderOptions();
                 expires = Date.now() + 3000;
             }).catch(() => {
                 if (pending === loading) expires = Date.now() + 3000;

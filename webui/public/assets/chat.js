@@ -486,7 +486,7 @@ export function initializeChat(chat) {
         restore: () => chooseLifecycle('restore'),
         delete: () => chooseLifecycle('delete'),
     });
-    const closeThreadContextMenu = bindThreadContextMenu(chat, {
+    const { close: closeThreadContextMenu } = bindThreadContextMenu(chat, {
         findThread: (id) => threads.get(id),
         isArchived: (thread) => thread.archived,
         actions: {

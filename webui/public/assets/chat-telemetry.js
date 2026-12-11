@@ -147,8 +147,8 @@ export function bindChatTelemetry(chat, { clone, endpoint, request, openChanges,
         setLabel(contextPercent, percentLabel);
         contextEmpty.hidden = hasUsage;
         contextValues.hidden = !hasUsage;
-        contextUsed.textContent = hasUsage ? `${number.format(context.used_tokens)} tokens` : '';
-        contextWindow.textContent = hasWindow ? `${number.format(context.context_window)} tokens` : '';
+        setLabel(contextUsed, hasUsage ? `${number.format(context.used_tokens)} tokens` : '');
+        setLabel(contextWindow, hasWindow ? `${number.format(context.context_window)} tokens` : '');
         contextWindow.parentElement.hidden = !hasWindow;
         contextMeter.hidden = percentage === null;
         contextMeter.value = percentage ?? 0;

@@ -451,52 +451,71 @@ export function bindChatAttachments(chat, {
                 if (focused?.isConnected) focused.focus({ preventScroll: true });
             }
         }
-        panelList.setAttribute('aria-busy', String(Boolean(state?.loading)));
+        const busy = String(Boolean(state?.loading && !state.loading.background));
+        if (panelList.getAttribute('aria-busy') !== busy) panelList.setAttribute('aria-busy', busy);
         fileCount.hidden = !state?.files;
-        fileCount.textContent = state?.files ? `${state.files.length}${state.cursor ? '+' : ''}` : '';
+        const count = state?.files ? `${state.files.length}${state.cursor ? '+' : ''}` : '';
+        if (fileCount.textContent !== count) fileCount.textContent = count;
         panelRetry.hidden = !state?.error;
         panelMore.hidden = !state?.cursor;
-        panelMore.disabled = Boolean(state?.loading);
+        panelMore.disabled = busy === 'true';
         const message = state?.error ? 'Não foi possível carregar os arquivos.'
             : state?.files ? (state.files.length ? '' : 'Nenhum arquivo nesta conversa.') : 'Carregando arquivos…';
         panelStatus.hidden = !message;
         showChatFeedback(panelStatus, message, state?.error ? 'error' : '');
     }
 
-    async function loadDirectory(thread, append = false) {
+    async function loadDirectory(thread, { append = false, background = false } = {}) {
         if (!thread || thread.deleted) return;
         const state = directory(thread);
-        if (state.loading || (append && !state.cursor)) return;
+        if (state.loading && (!state.loading.background || background)) return;
+        if (append && !state.cursor) return;
         const pagingWithFocus = append && thread === viewedThread && document.activeElement === panelMore;
         const previousCount = state.files?.length ?? 0;
-        state.loading = true;
-        state.stale = false;
-        state.error = false;
-        if (thread === viewedThread) {
-            renderDirectory(thread);
+        state.stale = append && (state.stale || Boolean(state.loading?.background));
+        const operation = { background: background && Boolean(state.files) };
+        state.loading = operation;
+        if (!operation.background) {
+            state.error = false;
+            if (thread === viewedThread) renderDirectory(thread);
         }
+        let succeeded = false;
         try {
-            const query = append ? `?${new URLSearchParams({ cursor: state.cursor })}` : '';
-            const page = await request(`${attachmentPath(thread)}${query}`);
-            if (thread.deleted) return;
-            if (!Array.isArray(page.attachments)) throw new Error('invalid_attachment_list');
-            const files = new Map((append ? state.files : []).map((file) => [file.id, file]));
-            for (const file of page.attachments.filter(validAttachment)) files.set(file.id, file);
+            const files = new Map((append ? state.files : []).map(file => [file.id, file]));
+            const wanted = operation.background ? Math.max(50, previousCount) : 0;
+            let cursor = append ? state.cursor : null;
+            do {
+                const params = new URLSearchParams();
+                if (cursor) params.set('cursor', cursor);
+                if (wanted) params.set('limit', Math.min(100, wanted - files.size));
+                const page = await request(`${attachmentPath(thread)}${params.size ? `?${params}` : ''}`);
+                if (thread.deleted || state.loading !== operation) return;
+                if (!Array.isArray(page.attachments)) throw new Error('invalid_attachment_list');
+                for (const file of page.attachments.filter(validAttachment)) files.set(file.id, file);
+                applyCapabilities(thread, page);
+                if (page.next_cursor === cursor) break;
+                cursor = page.next_cursor ?? null;
+            } while (cursor && files.size < wanted);
             state.files = [...files.values()];
-            state.cursor = page.next_cursor ?? null;
-            applyCapabilities(thread, page);
+            state.cursor = cursor;
+            state.error = false;
+            succeeded = true;
         } catch {
-            state.error = true;
-            state.stale = true;
+            if (state.loading === operation) {
+                if (!operation.background) state.error = true;
+                state.stale = true;
+            }
         } finally {
-            state.loading = false;
-            if (thread === viewedThread) {
-                renderDirectory(thread, !state.error);
-                if (pagingWithFocus && [panelMore, document.body].includes(document.activeElement)) {
-                    const next = state.error ? panelRetry : panelList.children[previousCount]?.firstElementChild ?? panelMore;
-                    next.focus({ preventScroll: true });
+            if (state.loading === operation) {
+                state.loading = null;
+                if (thread === viewedThread && !thread.deleted) {
+                    renderDirectory(thread, succeeded);
+                    if (pagingWithFocus && [panelMore, document.body].includes(document.activeElement)) {
+                        const next = state.error ? panelRetry : panelList.children[previousCount]?.firstElementChild ?? panelMore;
+                        next.focus({ preventScroll: true });
+                    }
+                    if (state.stale && succeeded) void loadDirectory(thread, { background: true });
                 }
-                if (state.stale && !state.error) void loadDirectory(thread);
             }
         }
     }
@@ -506,12 +525,12 @@ export function bindChatAttachments(chat, {
         viewedThread = thread;
         if (!thread) return;
         renderDirectory(thread, true);
-        void loadDirectory(thread);
+        void loadDirectory(thread, { background: true });
     }
 
     function refreshDirectory(thread) {
         directory(thread).stale = true;
-        if (thread === viewedThread) void loadDirectory(thread);
+        if (thread === viewedThread) void loadDirectory(thread, { background: true });
     }
 
     function renderFile(thread, file, kind, caption) {
@@ -617,7 +636,7 @@ export function bindChatAttachments(chat, {
         const thread = getThread();
         if (conversation.contains(event.target) && canAttach(thread)) addFiles(thread, [...event.dataTransfer.files]);
     });
-    panelMore.addEventListener('click', () => { void loadDirectory(viewedThread, true); });
+    panelMore.addEventListener('click', () => { void loadDirectory(viewedThread, { append: true }); });
     panelRetry.addEventListener('click', () => { void loadDirectory(viewedThread); });
 
     return { addFiles, addSharedContent, clearDraft, moveDraft, persistDraftAttempt, persistDraftText, primeCapabilities, recorder, recoverFiles,

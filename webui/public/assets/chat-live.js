@@ -104,7 +104,7 @@ export function initializeChat(chat) {
     const composerThread = () => active ?? newDraft;
     const closedSelection = 'closed';
     const selections = new Map();
-    let loadingList = false;
+    let catalogueLoading = null;
     let connected = false;
     let loadedList = false;
     let catalogueFailure = '';
@@ -115,6 +115,7 @@ export function initializeChat(chat) {
     let lastTimelineScroll = 0;
     let anchorTimer;
     let shownQueue;
+    const emptyHistory = history.querySelector('.chat-empty');
 
     class RequestError extends Error {
         constructor(status, code = '', conversation = null, detail = '') {
@@ -347,8 +348,9 @@ export function initializeChat(chat) {
         }
         thread.title = record.title || 'Nova conversa';
         thread.menuToggle.setAttribute('aria-label', `Opções de ${thread.title}`);
-        if (thread === active) title.textContent = thread.title;
-        thread.row.querySelector('[data-chat-thread-title]').textContent = thread.title;
+        if (thread === active && title.textContent !== thread.title) title.textContent = thread.title;
+        const rowTitle = thread.row.querySelector('[data-chat-thread-title]');
+        if (rowTitle.textContent !== thread.title) rowTitle.textContent = thread.title;
         renderThreadPreview(thread);
         const pinLabel = `${record.pinned ? 'Desafixar' : 'Fixar'} conversa: ${thread.title}`;
         thread.pin.title = pinLabel;
@@ -373,13 +375,19 @@ export function initializeChat(chat) {
     function renderThreadPreview(thread) {
         const preview = thread.row.querySelector('[data-chat-thread-preview]');
         const snippet = preview.querySelector('[data-chat-thread-snippet]');
-        const state = thread.record.last_message_state;
+        const state = Object.hasOwn(states, thread.record.last_message_state) ? thread.record.last_message_state : '';
         const text = thread.record.preview ?? '';
         const eventLabel = thread.record.event_type === 'email.received' ? 'E-mail' : thread.record.notification ? 'Evento' : '';
-        snippet.textContent = eventLabel ? [eventLabel, text].filter(Boolean).join(' · ') : text;
+        const excerpt = eventLabel ? [eventLabel, text].filter(Boolean).join(' · ') : text;
+        if (snippet.textContent !== excerpt) snippet.textContent = excerpt;
+        const manuallyUnread = thread.readState?.last_read_sequence === null;
+        const unread = (!state || manuallyUnread) && isUnread(thread);
+        const unreadLabel = unread ? (manuallyUnread ? 'Conversa não lida' : 'Resposta não lida') : '';
+        if (thread.previewState === state && thread.previewUnread === unreadLabel) return;
+        thread.previewState = state;
+        thread.previewUnread = unreadLabel;
         preview.replaceChildren(snippet);
-        const hasState = Object.hasOwn(states, state);
-        if (hasState) {
+        if (state) {
             const badge = document.createElement('span');
             badge.className = 'chat-live-message-state';
             badge.dataset.state = state;
@@ -389,12 +397,11 @@ export function initializeChat(chat) {
             badge.append(label);
             preview.prepend(badge);
         }
-        const manuallyUnread = thread.readState?.last_read_sequence === null;
-        if ((!hasState || manuallyUnread) && isUnread(thread)) {
+        if (unreadLabel) {
             const dot = document.createElement('span');
             dot.className = 'chat-thread-unread';
             dot.setAttribute('role', 'img');
-            dot.setAttribute('aria-label', manuallyUnread ? 'Conversa não lida' : 'Resposta não lida');
+            dot.setAttribute('aria-label', unreadLabel);
             dot.textContent = '●';
             preview.prepend(dot);
         }
@@ -459,7 +466,6 @@ export function initializeChat(chat) {
     }
 
     function renderCatalogue() {
-        closeThreadContextMenu(true);
         const focus = catalogue.contains(document.activeElement) ? document.activeElement : null;
         const top = catalogue.scrollTop;
         const ordered = [...catalogueIds].map((id) => conversations.get(id))
@@ -475,25 +481,25 @@ export function initializeChat(chat) {
         }
         if (loadedList) {
             listEmpty.hidden = ordered.length > 0;
-            listEmpty.textContent = catalogueQuery ? 'Nenhuma conversa encontrada.'
+            const text = catalogueQuery ? 'Nenhuma conversa encontrada.'
                 : projects.eventTypeFilter ? 'Nenhum chat de evento nesta lista.'
                     : archivedCatalogue ? 'Nenhuma conversa arquivada.' : 'Nenhuma conversa ainda.';
+            if (listEmpty.textContent !== text) listEmpty.textContent = text;
         }
         more.hidden = !catalogueCursor;
         if (focus?.isConnected && document.activeElement !== focus) focus.focus({ preventScroll: true });
-        catalogue.scrollTop = top;
+        if (catalogue.scrollTop !== top) catalogue.scrollTop = top;
+        syncThreadContextMenu();
     }
 
     function syncControls() {
         const draft = composerThread();
         const isArchived = active?.record.archived === true;
-        const waitingSync = active?.record.sync_pending === true;
         projects.sync(draft, Boolean(active), Boolean(draft.sending || attachments.recorder.active(draft)));
         chat.toggleAttribute('data-chat-has-conversation', Boolean(active));
         form.hidden = isArchived;
         restoreArchived.hidden = !isArchived;
         restoreArchived.disabled = Boolean(active?.mutating);
-        input.placeholder = waitingSync ? 'Sincronizando a conversa com o Codex…' : 'Mensagem…';
         resizeComposer();
         create.hidden = archivedCatalogue;
         create.disabled = Boolean(newDraft.sending);
@@ -502,6 +508,7 @@ export function initializeChat(chat) {
         const draftLabel = hasDraft ? 'Retomar rascunho' : 'Nova conversa';
         if (createLabel.textContent !== draftLabel) createLabel.textContent = draftLabel;
         sharing.sync();
+        const loadingList = catalogueLoading === 'foreground';
         more.disabled = loadingList;
         showChatFeedback(listFeedback, catalogueFailure, 'error');
         listRetry.hidden = !catalogueFailure;
@@ -545,7 +552,7 @@ export function initializeChat(chat) {
             const count = queued.attachments?.length ?? 0;
             const preview = firstLine ? firstLine + (remaining.length ? '…' : '')
                 : count === 1 ? '1 anexo' : `${count} anexos`;
-            queuePreview.textContent = preview;
+            if (queuePreview.textContent !== preview) queuePreview.textContent = preview;
             queuePreview.title = preview;
             queue.dataset.state = queued.queue_routing ? 'routing' : 'pending';
             queue.setAttribute('aria-label', queued.queue_routing ? 'Direcionando mensagem' : 'Mensagem na fila');
@@ -647,14 +654,14 @@ export function initializeChat(chat) {
     function syncHistoryControls() {
         historyActions.hidden = active?.previousCursor == null;
         nextActions.hidden = !active?.hasNewer;
-        const paging = Boolean(active?.historyRequest);
+        const paging = Boolean(active?.historyRequest && !active.historyRequest.background);
         older.disabled = newer.disabled = latest.disabled = paging;
         latest.hidden = !active?.loaded || (!active.hasNewer && distanceFromEnd() < 80);
-        history.setAttribute('aria-busy', String(paging));
+        if (history.getAttribute('aria-busy') !== String(paging)) history.setAttribute('aria-busy', String(paging));
         const failure = active ? active.historyFailure : selectionFailure;
         showChatFeedback(historyFeedback, failure, 'error');
         historyRetry.hidden = !failure;
-        historyRetry.disabled = paging || (!active && loadingList);
+        historyRetry.disabled = paging || (!active && catalogueLoading === 'foreground');
     }
 
     function anchorKey(thread) {
@@ -768,9 +775,11 @@ export function initializeChat(chat) {
         button.hidden = !item.resume_token || thread.record.archived || thread.record.sync_pending;
         button.disabled = Boolean(entry.resuming);
         const status = entry.error.querySelector('[data-chat-turn-resume-status]');
-        status.textContent = entry.resuming ? 'Consultando o Codex…'
-            : entry.resumeFeedback?.token === item.resume_token ? entry.resumeFeedback.text : '';
-        status.hidden = !status.textContent || button.hidden;
+        const feedback = entry.resumeFeedback;
+        const text = entry.resuming ? 'Consultando o Codex…'
+            : feedback && feedback.token === item.resume_token ? feedback.text : '';
+        if (status.textContent !== text) status.textContent = text;
+        status.hidden = !text || button.hidden;
         if (entry.turn.lastElementChild !== entry.error) entry.turn.append(entry.error);
     }
 
@@ -916,16 +925,14 @@ export function initializeChat(chat) {
             previousTime = item.created_at;
         }
         if (!rendered.length) {
-            const empty = document.createElement('p');
-            empty.className = 'chat-empty';
-            if (thread) {
-                const prompt = thread.record.archived ? 'Nenhuma mensagem.' : 'Escreva uma mensagem para começar.';
-                empty.textContent = thread.loaded ? prompt : thread.historyFailure ? 'Histórico indisponível.' : 'Carregando mensagens…';
-            } else {
-                const prompt = archivedCatalogue ? 'Selecione uma conversa arquivada.' : 'Crie uma conversa para começar.';
-                empty.textContent = loadedList ? prompt : 'Carregando conversas…';
-            }
-            rendered.push(empty);
+            const prompt = thread
+                ? (thread.record.archived ? 'Nenhuma mensagem.' : 'Escreva uma mensagem para começar.')
+                : (archivedCatalogue ? 'Selecione uma conversa arquivada.' : 'Crie uma conversa para começar.');
+            const text = thread
+                ? (thread.loaded ? prompt : thread.historyFailure ? 'Histórico indisponível.' : 'Carregando mensagens…')
+                : (loadedList ? prompt : 'Carregando conversas…');
+            if (emptyHistory.textContent !== text) emptyHistory.textContent = text;
+            rendered.push(emptyHistory);
         }
         syncHistoryControls();
         placeChildren(history, rendered);
@@ -1126,15 +1133,18 @@ export function initializeChat(chat) {
         } catch { /* A próxima consulta pode confirmar o estado individual. */ }
     }
 
-    async function refreshHistory(thread, { latest: jumpToEnd = false, retrying = false } = {}) {
+    async function refreshHistory(thread, {
+        latest: jumpToEnd = false, retrying = false, background = thread?.loaded && !jumpToEnd && !retrying,
+    } = {}) {
         if (!thread || thread.deleted || thread.sending || thread.mutating || thread.queueAction || thread.recoveringDraft) return;
-        if (thread.historyRequest && (!jumpToEnd || thread.historyRequest.jumpToEnd)) return;
+        const inFlight = thread.historyRequest;
+        if (inFlight && !(jumpToEnd && !inFlight.jumpToEnd) && !(inFlight.background && !background)) return;
         const opening = jumpToEnd || !thread.loaded;
         const awayFromEnd = () => thread.hasNewer || thread !== active || distanceFromEnd() >= 80;
-        const operation = { direction: opening ? 'latest' : 'poll', jumpToEnd };
+        const operation = { direction: opening ? 'latest' : 'poll', jumpToEnd, background };
         thread.historyRequest = operation;
         const current = () => !thread.deleted && thread.historyRequest === operation;
-        if (thread === active) syncHistoryControls();
+        if (thread === active && !background) syncHistoryControls();
         try {
             if (thread.reloadComments && !opening) {
                 await reloadVisibleComments(thread, current);
@@ -1168,7 +1178,6 @@ export function initializeChat(chat) {
                 thread.loaded = true;
                 reconcileAttempt(thread);
                 if (thread === active) {
-                    title.textContent = thread.title;
                     if (changed) renderHistory(thread, opening ? 'end' : 'follow');
                     restoreAnchor(anchor);
                     syncHistoryControls();
@@ -1181,14 +1190,16 @@ export function initializeChat(chat) {
             thread.pollAfter = Date.now() + (thread.record.sync_pending || changing ? 1900 : 6000);
         } catch (error) {
             if (!current()) return;
-            if (error.status === 404 && thread === active && !thread.mutating) {
+            if (error.status === 404 && error.code === 'not_found' && thread === active && !thread.mutating) {
                 finishLifecycle({ action: 'delete', thread }, 'missing');
                 return;
             }
             thread.failures = (thread.failures ?? 0) + 1;
-            thread.historyFailure = connectionMessage(error);
             thread.pollAfter = Date.now() + Math.min(18000, 2200 * (2 ** Math.min(4, thread.failures)));
-            if (thread === active && !thread.loaded) renderHistory(thread);
+            if (!background || !thread.loaded) {
+                if (!thread.failedHistoryEdge) thread.historyFailure = connectionMessage(error);
+                if (thread === active && !thread.loaded) renderHistory(thread);
+            }
         } finally {
             if (thread.historyRequest === operation) {
                 finishHistoryRequest(thread);
@@ -1247,7 +1258,7 @@ export function initializeChat(chat) {
 
     async function loadAdjacent(direction, automatic = false) {
         const thread = active;
-        if (!thread?.loaded || thread.historyRequest || thread.sending || thread.mutating
+        if (!thread?.loaded || (thread.historyRequest && !thread.historyRequest.background) || thread.sending || thread.mutating
             || (automatic && thread.failedHistoryEdge === direction)) return;
         const before = direction === 'older';
         const cursor = before ? thread.previousCursor : thread.hasNewer ? thread.nextCursor : null;
@@ -1300,7 +1311,7 @@ export function initializeChat(chat) {
         const thread = active;
         const distance = direction === 'older' ? timeline.scrollTop : distanceFromEnd();
         if (!thread?.loaded || distance > historyEdge) return;
-        if (thread.historyRequest) {
+        if (thread.historyRequest && !thread.historyRequest.background) {
             if (thread.historyRequest.direction !== direction) thread.pendingHistoryEdge = direction;
             return;
         }
@@ -1415,8 +1426,9 @@ export function initializeChat(chat) {
         void loadConversations();
     }
 
-    async function loadConversations({ append = false, preserve = false } = {}) {
-        if (append && (loadingList || !catalogueCursor)) return;
+    async function loadConversations({ append = false, preserve = false, background = preserve } = {}) {
+        if ((background || append) && catalogueLoading === 'foreground') return;
+        if (append && !catalogueCursor) return;
         const requestNumber = ++catalogueRequest;
         const query = [...search.value.trim()].slice(0, 200).join('');
         const wanted = preserve ? Math.max(cataloguePageSize, catalogueIds.size) : cataloguePageSize;
@@ -1425,9 +1437,11 @@ export function initializeChat(chat) {
         const projectList = projects.load();
         const filter = projects.filterValue;
         const eventType = projects.eventTypeFilter;
-        loadingList = true;
-        catalogue.setAttribute('aria-busy', 'true');
-        syncControls();
+        catalogueLoading = background ? 'background' : 'foreground';
+        if (!background) {
+            catalogue.setAttribute('aria-busy', 'true');
+            syncControls();
+        }
         try {
             do {
                 const params = new URLSearchParams({ limit: String(Math.min(wanted - choices.length, 100)) });
@@ -1457,6 +1471,7 @@ export function initializeChat(chat) {
             catalogueFailures = 0;
             catalogueReconnectAt = Infinity;
             cataloguePollAfter = Date.now() + 4000;
+            const restoreSelection = !background || !loadedList || selectionFailure;
             loadedList = true;
             catalogueFailure = '';
             renderCatalogue();
@@ -1470,7 +1485,7 @@ export function initializeChat(chat) {
                 const project = projects.defaultProject();
                 if (project) openDraft(project);
                 else if (!active) await restoreThread(requestNumber);
-            } else if (!active) await restoreThread(requestNumber);
+            } else if (!active && restoreSelection) await restoreThread(requestNumber);
         } catch (error) {
             if (requestNumber !== catalogueRequest) return;
             connected = false;
@@ -1479,12 +1494,14 @@ export function initializeChat(chat) {
             catalogueReconnectAt = reconnectable
                 ? Date.now() + Math.min(18000, 2200 * (2 ** Math.min(4, catalogueFailures)))
                 : Infinity;
-            if (!loadedList) listEmpty.hidden = true;
-            catalogueFailure = connectionMessage(error);
+            if (!background || !loadedList) {
+                if (!loadedList) listEmpty.hidden = true;
+                catalogueFailure = connectionMessage(error);
+            }
         } finally {
             if (requestNumber === catalogueRequest) {
-                loadingList = false;
-                catalogue.removeAttribute('aria-busy');
+                catalogueLoading = null;
+                if (!background) catalogue.removeAttribute('aria-busy');
                 syncControls();
             }
         }
@@ -2178,12 +2195,12 @@ export function initializeChat(chat) {
         if (message && !thread.sending && !thread.recoveringDraft && !thread.record.archived) void recoverDraft(thread, message);
     });
     listRetry.addEventListener('click', async () => {
-        await loadConversations({ preserve: true });
+        await loadConversations({ preserve: true, background: false });
         if (listRetry.hidden && document.activeElement === document.body) searchOpen.focus({ preventScroll: true });
     });
     historyRetry.addEventListener('click', async () => {
         const thread = active;
-        if (!thread) await loadConversations({ preserve: true });
+        if (!thread) await loadConversations({ preserve: true, background: false });
         else if (thread.failedHistoryEdge) await loadAdjacent(thread.failedHistoryEdge);
         else await refreshHistory(thread, { retrying: true });
         if (historyRetry.hidden && document.activeElement === document.body) timeline.focus({ preventScroll: true });
@@ -2341,7 +2358,7 @@ export function initializeChat(chat) {
         restore: () => chooseLifecycle('restore'),
         delete: () => chooseLifecycle('delete'),
     });
-    const closeThreadContextMenu = bindThreadContextMenu(chat, {
+    const { close: closeThreadContextMenu, sync: syncThreadContextMenu } = bindThreadContextMenu(chat, {
         findThread: (id) => conversations.get(id),
         isArchived: (thread) => thread.record.archived,
         isBusy: (thread) => Boolean(thread.mutating || thread.sending || thread.recoveringDraft),
@@ -2420,13 +2437,13 @@ export function initializeChat(chat) {
         }
         if (document.hidden) return;
         markVisibleReplyRead();
-        if (connected && !loadingList && (event || Date.now() >= cataloguePollAfter)) {
+        if (connected && !catalogueLoading && (event || Date.now() >= cataloguePollAfter)) {
             void loadConversations({ preserve: true });
         }
-        if (!connected && !loadingList && Number.isFinite(catalogueReconnectAt)
+        if (!connected && !catalogueLoading && Number.isFinite(catalogueReconnectAt)
             && (event || Date.now() >= catalogueReconnectAt)) void loadConversations({ preserve: true });
         if (media.matches && chat.dataset.chatPanel !== 'messages' && !telemetrySelection) return;
-        if (event || !active?.pollAfter || Date.now() >= active.pollAfter) void refreshHistory(active);
+        if (event || !active?.pollAfter || Date.now() >= active.pollAfter) void refreshHistory(active, { background: true });
     };
     document.addEventListener('visibilitychange', refreshVisibleHistory);
     document.addEventListener('portal:section', refreshVisibleHistory);

@@ -209,6 +209,111 @@ def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, 
             run_browser_check(tmp_path, url, cookies, script)
 
 
+def test_background_refresh_preserves_open_menus_and_navigation(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _: None)
+    with closing(gateway.database):
+        for number in range(31):
+            gateway.store.web_create(owner, f"Conversa {number}")
+        selected = gateway.store.web_create(owner, "Histórico longo")["id"]
+        for number in range(12):
+            conversation = "web:" + selected
+            gateway.store.web_submit(owner, selected, uuid4().hex, f"Pergunta {number}")
+            inbox = gateway.store.next_input(conversation, 0)["id"]
+            execution = gateway.store.reserve(conversation, 0, inbox, 30)
+            gateway.store.save_terminal_output(execution, "completed", f"Resposta {number}", f"item-{number}", "text", False)
+        browser, cookies = new_browser()
+        script = f"const selected = {json.dumps(selected)};\n" + r"""
+            const q = selector => `document.querySelector(${JSON.stringify(selector)})`;
+            const rowMenu = q('[data-chat-thread-menu]');
+            const chatMenu = q('[data-chat-menu]');
+            const latest = q('[data-chat-live-latest]');
+            const older = q('[data-chat-live-older]');
+            const more = q('[data-chat-live-more]');
+            const timeline = q('[data-chat-timeline]');
+            const historyBusy = q('[data-chat-live-history][aria-busy=true]');
+            const listBusy = q('[data-chat-live-catalogue][aria-busy=true]');
+            const failures = q('[data-chat-live-retry]:not([hidden])');
+            const historyLoaded = `${q('[data-chat-live-history]')}?.textContent.includes('Resposta 11')`;
+            const frame = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+            await command('Emulation.setDeviceMetricsOverride', {width: 1440, height: 800, deviceScaleFactor: 1, mobile: false});
+            await command('Page.navigate', {url: base + '/?section=conversas'});
+            await waitFor(`${historyLoaded} && !${more}.hidden`, 'A lista paginada e o histórico precisam estar carregados.');
+            await evaluate(`${timeline}.scrollTop = ${timeline}.scrollHeight - ${timeline}.clientHeight - 220`);
+            await waitFor(`!${latest}.hidden && !${latest}.disabled`, 'Ir para mensagens recentes deve estar disponível durante a leitura.');
+            await evaluate(`(() => {
+                const transport = window.fetch;
+                window.held = {};
+                const row = [...document.querySelectorAll('[data-chat-item]')].find(node =>
+                    node.querySelector('[data-chat-thread-title]')?.textContent === 'Conversa 30');
+                const preview = row.querySelector('[data-chat-thread-preview]');
+                window.snippet = preview.querySelector('[data-chat-thread-snippet]');
+                const rowId = row.querySelector('[data-chat-thread]').dataset.chatThread;
+                window.fetch = (resource, options) => {
+                    const url = new URL(resource, location.href);
+                    const kind = url.pathname === '/api/conversations' && !url.searchParams.has('cursor') ? 'list'
+                        : url.pathname === '/api/conversations/${selected}/messages' && url.searchParams.has('after') ? 'history' : '';
+                    if (!kind || held[kind]) return transport(resource, options);
+                    return new Promise(resolve => {
+                        held[kind] = async mode => {
+                            if (mode !== 'success') {
+                                const code = mode === 404 ? 'not_found' : 'service_unavailable';
+                                resolve(new Response(JSON.stringify({error: {code}}), {status: mode}));
+                                return;
+                            }
+                            const response = await transport(resource, options);
+                            const body = await response.json();
+                            body.conversations.find(record => record.id === rowId).preview = 'Prévia atualizada';
+                            resolve(new Response(JSON.stringify(body), {status: response.status}));
+                        };
+                    });
+                };
+                row.querySelector('[data-chat-thread-menu-toggle]').click();
+                window.focusedOption = document.activeElement;
+                window.dispatchEvent(new Event('online'));
+            })()`);
+            await waitFor('window.held?.list && window.held?.history', 'As duas consultas de fundo devem aguardar resposta.');
+            if (!await evaluate(`!${historyBusy} && !${listBusy} && !${latest}.disabled && !${older}.disabled && !${more}.disabled`)) {
+                throw Error('Uma consulta de fundo marcou o histórico ou a lista como ocupados ou bloqueou a navegação.');
+            }
+            await evaluate("held.list('success')");
+            await waitFor("snippet.textContent === 'Prévia atualizada'", 'A resposta da lista precisa atualizar a prévia.');
+            if (!await evaluate(`!${rowMenu}.hidden && document.activeElement === focusedOption && snippet.isConnected`)) {
+                throw Error('Atualizar a lista fechou o menu, moveu o foco ou substituiu a prévia.');
+            }
+            await evaluate(`focusedOption.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+                ${q('[data-chat-conversation-menu]')}.click(); window.focusedOption = document.activeElement;`);
+            await evaluate("held.history(503)");
+            await frame();
+            if (!await evaluate(`!${chatMenu}.hidden && document.activeElement === focusedOption && !${failures} && !${latest}.disabled`)) {
+                throw Error('Uma falha da consulta em fundo alterou o menu ou mostrou um erro sobre o histórico carregado.');
+            }
+            await evaluate(`focusedOption.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+                window.held = {}; window.dispatchEvent(new Event('online'));`);
+            await waitFor('held.list && held.history', 'As novas consultas devem ficar pendentes durante a navegação.');
+            await evaluate(`${latest}.click(); ${more}.click();`);
+            await waitFor(`${latest}.hidden && document.querySelectorAll('[data-chat-thread]').length === 32`,
+                'Ir para mensagens recentes e carregar mais conversas devem funcionar imediatamente.');
+            await evaluate('held.history(404); held.list(503);');
+            await frame();
+            if (!await evaluate(`${historyLoaded} && !${failures}
+                && ${q('[data-chat-title]')}.textContent === 'Histórico longo' && ${latest}.hidden
+                && document.querySelectorAll('[data-chat-thread]').length === 32`)) {
+                throw Error('As consultas anteriores sobrescreveram a navegação ou a lista paginada.');
+            }
+        """
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, script)
+
+
 FAILURE_HISTORY_CHECK = r"""
     const errors = "document.querySelectorAll('[data-chat-turn-error]')";
     const checkErrors = async () => {

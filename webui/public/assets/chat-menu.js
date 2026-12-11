@@ -131,20 +131,9 @@ export function bindThreadContextMenu(chat, { findThread, isArchived, isBusy = (
         return id ? findThread(id) : undefined;
     }
 
-    function open(button, last = false) {
-        if (!button || button.disabled) return;
-        const thread = targetThread(button);
-        if (!thread) return;
-        close();
-        trigger = button;
-        archive.hidden = isArchived(thread);
-        restore.hidden = !archive.hidden;
-        const busy = isBusy(thread);
-        for (const item of edits) item.disabled = busy;
-        menu.setAttribute('aria-label', button.getAttribute('aria-label'));
-        menu.hidden = false;
-        if (supportsPopover) menu.showPopover();
-        const anchor = button.getBoundingClientRect();
+    function position() {
+        if (!trigger) return;
+        const anchor = trigger.getBoundingClientRect();
         const viewport = document.documentElement;
         const margin = 8;
         const below = anchor.bottom + 6;
@@ -153,6 +142,31 @@ export function bindThreadContextMenu(chat, { findThread, isArchived, isBusy = (
         const origin = supportsPopover ? { left: 0, top: 0 } : chat.getBoundingClientRect();
         menu.style.setProperty('--chat-thread-menu-left', `${left - origin.left}px`);
         menu.style.setProperty('--chat-thread-menu-top', `${Math.max(margin, top) - origin.top}px`);
+    }
+
+    function sync() {
+        if (!trigger) return;
+        const thread = targetThread(trigger);
+        if (!thread || !trigger.getClientRects().length || trigger.closest('[inert]')) {
+            close();
+            return;
+        }
+        archive.hidden = isArchived(thread);
+        restore.hidden = !archive.hidden;
+        const busy = isBusy(thread);
+        for (const item of edits) item.disabled = busy;
+        menu.setAttribute('aria-label', trigger.getAttribute('aria-label'));
+        position();
+    }
+
+    function open(button, last = false) {
+        if (!button || button.disabled || !targetThread(button)) return;
+        close();
+        trigger = button;
+        menu.hidden = false;
+        if (supportsPopover) menu.showPopover();
+        sync();
+        if (!trigger) return;
         button.setAttribute('aria-expanded', 'true');
         items().at(last ? -1 : 0)?.focus({ preventScroll: true });
 
@@ -161,8 +175,8 @@ export function bindThreadContextMenu(chat, { findThread, isArchived, isBusy = (
         document.addEventListener('pointerdown', (event) => {
             if (!menu.contains(event.target) && !trigger?.contains(event.target)) close();
         }, options);
-        catalogue.addEventListener('scroll', () => close(menu.contains(document.activeElement)), { ...options, capture: true });
-        window.addEventListener('resize', () => close(menu.contains(document.activeElement)), options);
+        catalogue.addEventListener('scroll', position, { ...options, capture: true });
+        window.addEventListener('resize', sync, options);
         document.addEventListener('portal:section', () => close(), options);
     }
 
@@ -206,7 +220,7 @@ export function bindThreadContextMenu(chat, { findThread, isArchived, isBusy = (
         close(true);
         actions[item.dataset.chatThreadMenuAction]?.(thread, button);
     });
-    return close;
+    return { close, sync };
 }
 
 export function bindCatalogueMode(chat, onMode) {
