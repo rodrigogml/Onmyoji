@@ -13,8 +13,9 @@ function notesApiError(string $code, string $message, int $status, array $detail
 
 function handleNotesApi(string $root, string $method, bool $secure, mixed $action): never
 {
-    $reads = ['tree', 'page', 'search', 'history', 'version', 'trash', 'asset'];
-    $writes = ['create', 'organize', 'save', 'resolve-link', 'restore-version', 'send-to-trash', 'restore-page', 'purge', 'upload'];
+    $reads = ['tree', 'page', 'search', 'history', 'version', 'trash', 'asset', 'mcp-config', 'proposals', 'review'];
+    $writes = ['create', 'organize', 'save', 'resolve-link', 'restore-version', 'send-to-trash', 'restore-page', 'purge',
+        'upload', 'configure-mcp', 'note-policy', 'apply-review'];
     if (!in_array($action, [...$reads, ...$writes], true)) {
         notesApiError('unknown_operation', 'Operação de Notas desconhecida.', 404);
     }
@@ -36,7 +37,7 @@ function handleNotesApi(string $root, string $method, bool $secure, mixed $actio
     $owner = $_SESSION['notesImageOwner'] ?? null;
     session_write_close();
     if ($read) {
-        $input = array_intersect_key($_GET, array_flip(['id', 'query', 'number']));
+        $input = array_intersect_key($_GET, array_flip(['id', 'query', 'number', 'proposal']));
     } else {
         if (strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0])) !== 'application/json') {
             notesApiError('invalid_content_type', 'Envie os dados da operação em JSON.', 415);
@@ -61,7 +62,7 @@ function handleNotesApi(string $root, string $method, bool $secure, mixed $actio
             'invalid_input', 'invalid_parent' => 400,
             'not_found' => 404,
             'in_trash' => 410,
-            'conflict', 'title_conflict', 'unsaved_link', 'restore_destination', 'image_unavailable' => 409,
+            'conflict', 'title_conflict', 'unsaved_link', 'restore_destination', 'image_unavailable', 'review_finished' => 409,
             'too_large' => 413,
             'invalid_image' => 422,
             default => 503,

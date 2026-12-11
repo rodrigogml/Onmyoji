@@ -1,4 +1,5 @@
 import { showFileDiffDialog } from './file-diff.js';
+import { reviewNoteProposal } from './notes-review.js';
 import { button, dialog, element } from './skills-editor-dom.js';
 import { applyMarkdownAction, blockStyleMenu, withEditorIcon } from './skills-editor-tools.js';
 import { attachFileEditor, fileBlockStyle, formatActions, formatFileSelection, linkAt } from './skills-markdown.js';
@@ -7,6 +8,7 @@ import { externalNoteLink, noteAssetUrl, noteLink, notesUrl, renderNotesMarkdown
 const expanded = new Set();
 const date = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 const trashUrl = '?section=notas&notas_view=lixeira';
+const origins = { user: 'Usuário', agent: 'Agente via MCP', review: 'Proposta revisada', restore: 'Versão restaurada' };
 
 function link(text, href, className = '') {
     const anchor = element('a', className, text);
@@ -60,6 +62,7 @@ export function mountNotes(root, { nonce, open }) {
     let disposeStyles;
     let updateEditor;
     let searchNumber = 0;
+    let updatingCounters = false;
 
     async function request(action, data = {}, write = false) {
         const query = new URLSearchParams({ section: 'notas', api: action });
@@ -130,12 +133,45 @@ export function mountNotes(root, { nonce, open }) {
                 } else item.append(row);
                 const anchor = link(page.title, notesUrl(page.id));
                 if (page.id === selected) anchor.setAttribute('aria-current', 'page');
+                const pending = element('span', 'notes-pending');
+                pending.dataset.notePending = page.id;
+                anchor.append(pending);
                 row.append(anchor);
                 list.append(item);
             }
             return list;
         }
         navigation.replaceChildren(notes.size ? branch(null) : element('p', 'notes-empty', 'A biblioteca está vazia.'));
+        updateCounters(notes.values());
+    }
+
+    function updateCounters(pages) {
+        const counts = new Map([...pages].map(({ id, pending }) => [id, pending]));
+        for (const badge of navigation.querySelectorAll('[data-note-pending]')) {
+            const count = counts.get(badge.dataset.notePending) || 0;
+            badge.textContent = count ? ` · ${count}` : '';
+            if (count) badge.setAttribute('aria-label', `${count} propostas pendentes`);
+            else badge.removeAttribute('aria-label');
+        }
+        const total = root.querySelector('[data-notes-pending-total]');
+        const count = [...counts.values()].reduce((sum, value) => sum + value, 0);
+        total.textContent = count === 1 ? '1 proposta pendente' : `${count} propostas pendentes`;
+        total.hidden = !count;
+        const button = display.querySelector('[data-notes-review]');
+        if (button && note) button.textContent = `Propostas pendentes (${counts.get(note.id) || 0})`;
+    }
+
+    async function pollCounters() {
+        if (document.hidden || updatingCounters || signal.aborted) return;
+        updatingCounters = true;
+        try {
+            const result = await request('tree');
+            updateCounters(result.notes);
+        } catch {
+            // A próxima consulta corrige os contadores após uma falha transitória.
+        } finally {
+            updatingCounters = false;
+        }
     }
 
     async function refreshTree() {
@@ -286,10 +322,64 @@ export function mountNotes(root, { nonce, open }) {
         if (value && active === editor) formatFileSelection(editor, 'image', value, range);
     }
 
+    async function configureMcp() {
+        const config = await request('mcp-config');
+        const mode = select('mode', [
+            ['off', 'Desativado'], ['read', 'Somente leitura'], ['review', 'Leitura e propostas'],
+            ['direct', 'Permitir gravação direta'],
+        ], config.mode);
+        const saved = await dialog(root, { title: 'MCP de Notas', confirm: 'Salvar',
+            description: 'O agente acessa somente as notas autorizadas. A gravação direta vale para as notas com revisão desligada.',
+            body: field('Modo da instância', mode),
+            submit: ({ mode }) => request('configure-mcp', { mode, revision: config.revision }, true) });
+        if (saved) announce('Configuração do MCP salva.');
+    }
+
+    async function configureNote() {
+        const current = await request('page', { id: note.id });
+        const access = select('access', [
+            ['none', 'Sem acesso'], ['read', 'Somente leitura'], ['edit', 'Leitura e edição'],
+        ], current.access);
+        const required = element('input');
+        required.type = 'checkbox';
+        required.name = 'review';
+        required.checked = current.review_required;
+        const controls = element('div');
+        const check = element('label', 'notes-policy-check');
+        check.append(required, document.createTextNode('Revisar alterações do agente'));
+        controls.append(field('Acesso a esta nota', access), check);
+        const saved = await dialog(root, { title: 'Acesso do agente', confirm: 'Salvar', body: controls,
+            submit: ({ access, review }) => request('note-policy', {
+                id: note.id, revision: current.revision, access, review_required: review === 'on',
+            }, true) });
+        if (saved) {
+            showPage(saved);
+            announce('Acesso da nota atualizado.');
+        }
+    }
+
+    async function showProposals() {
+        const { proposals } = await request('proposals', { id: note.id });
+        if (!proposals.length) {
+            await dialog(root, { title: 'Propostas pendentes', description: 'Esta nota não tem propostas pendentes.' });
+            return;
+        }
+        const choices = select('proposal', proposals.map((item) => [item.id,
+            `${date.format(item.created_at * 1000)} · Base na versão ${item.base_version} · ${item.id.slice(0, 8)}`]));
+        const result = await dialog(root, { title: 'Propostas pendentes', body: field('Proposta', choices), confirm: 'Revisar' });
+        if (!result) return;
+        const reviewed = await reviewNoteProposal(root, request, result.proposal);
+        if (reviewed) {
+            showPage(reviewed.page);
+            await refreshTree();
+            announce(reviewed.status === 'resolved' ? 'Proposta concluída.' : 'Decisões salvas. A proposta ainda tem trechos pendentes.');
+        }
+    }
+
     async function showHistory() {
         const { versions } = await request('history', { id: note.id });
         const versionChoice = select('number', versions.map((entry) => [entry.number,
-            `Versão ${entry.number} · ${date.format(entry.created_at * 1000)}${entry.current ? ' · Atual' : ''}`]));
+            `Versão ${entry.number} · ${date.format(entry.created_at * 1000)} · ${origins[entry.origin] || origins.user}${entry.current ? ' · Atual' : ''}`]));
         const panel = element('div');
         const preview = element('div', 'notes-reading notes-version-preview');
         panel.append(field('Versão', versionChoice), preview);
@@ -337,7 +427,10 @@ export function mountNotes(root, { nonce, open }) {
             mountEditor(actions);
             return;
         }
+        const proposals = action(`Propostas pendentes (${note.pending})`, showProposals);
+        proposals.dataset.notesReview = '';
         actions.append(action('Editar', () => showPage(note, true), { primary: true }),
+            proposals, action('Acesso do agente', configureNote),
             action('Nova subpágina', () => create(note.id)), action('Renomear ou mover', organize),
             action('Histórico', showHistory), action('Mover para a lixeira', sendToTrash));
         const reading = element('div', 'notes-reading');
@@ -445,6 +538,11 @@ export function mountNotes(root, { nonce, open }) {
     form.querySelector('input').addEventListener('input', (event) => {
         if (!event.target.value) void search('');
     }, { signal });
+    const counterTimer = window.setInterval(() => { void pollCounters(); }, 20000);
+    document.addEventListener('visibilitychange', () => { void pollCounters(); }, { signal });
+    root.querySelector('[data-notes-mcp]').addEventListener('click', () => {
+        void configureMcp().catch((error) => announce(error, true));
+    }, { signal });
     root.querySelector('[data-notes-create]').addEventListener('click', () => {
         void create().catch((error) => announce(error, true));
     }, { signal });
@@ -465,5 +563,5 @@ export function mountNotes(root, { nonce, open }) {
         }
     })();
 
-    return { isDirty, confirmLeave, destroy() { lifetime.abort(); closeEditor(); } };
+    return { isDirty, confirmLeave, destroy() { clearInterval(counterTimer); lifetime.abort(); closeEditor(); } };
 }

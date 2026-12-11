@@ -98,7 +98,10 @@ class NotesImages:
                 SELECT 1 FROM image_refs r JOIN versions v ON v.note_id = r.note_id AND v.number = r.version
                 JOIN notes n ON n.id = r.note_id LEFT JOIN trash t ON t.id = n.trash_id
                 WHERE r.image_id = i.id AND (n.trash_id IS NULL OR t.expires_at > ?)
-                AND (v.superseded_at IS NULL OR v.superseded_at > ?)
+                AND (v.superseded_at IS NULL OR v.superseded_at > ? OR EXISTS (
+                    SELECT 1 FROM notes_proposals p WHERE p.note_id = v.note_id
+                    AND p.base_version = v.number AND p.resolved_at IS NULL
+                ))
             ))""", (identifier, owner, now - STAGING_SECONDS, now, now - history_seconds)).fetchone()
         if record is None:
             raise FileNotFoundError(identifier)

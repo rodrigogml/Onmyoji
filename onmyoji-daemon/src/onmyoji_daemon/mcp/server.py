@@ -29,6 +29,8 @@ from .data_tables.tools import DataTablesToolRegistry
 from .telegram.tools import TelegramToolRegistry
 from .mini_apps.tools import MiniAppsToolRegistry
 from .tasks import TasksToolRegistry
+from .notes import NotesToolRegistry
+from ..notes.contracts import NotesError
 from .mini_apps.service import MiniAppsMcpError
 from .file_review.exception import FileReviewMcpError
 from .file_review.tools import FileReviewToolRegistry
@@ -75,6 +77,7 @@ class McpApplication:
         self.telegram = TelegramToolRegistry(self.configuration.root)
         self.mini_apps = MiniAppsToolRegistry(self.configuration.root)
         self.tasks = TasksToolRegistry(self.configuration.root)
+        self.notes = NotesToolRegistry(self.configuration.root)
         self.file_review = FileReviewToolRegistry(self.configuration.root)
         self.publication = PublicationToolRegistry(self.configuration.root)
         self.workflows = WorkflowRegistry(self.configuration)
@@ -88,13 +91,15 @@ class McpApplication:
         self.nfse = NfseToolRegistry(self.configuration.root)
 
     def definitions(self) -> list[dict[str, Any]]:
-        return self.todoist.definitions() + self.omie.definitions() + self.btg.definitions() + self.cloudflare.definitions() + self.eccovox.definitions() + self.forward_email.definitions() + self.notion.definitions() + self.aws.definitions() + self.mysql.definitions() + self.ssh.definitions() + self.bis2cmd.definitions() + self.bis10cmd.definitions() + self.google.definitions() + self.spotify.definitions() + self.memory.definitions() + self.data_tables.definitions() + self.telegram.definitions() + self.mini_apps.definitions() + self.file_review.definitions() + self.publication.definitions() + self.workflows.definitions() + self.email.definitions() + self.pdf.definitions() + self.ocr.definitions() + self.excel.definitions() + self.mercado.definitions() + self.vintem.definitions() + self.nfse.definitions() + self.tasks.definitions()
+        return self.todoist.definitions() + self.omie.definitions() + self.btg.definitions() + self.cloudflare.definitions() + self.eccovox.definitions() + self.forward_email.definitions() + self.notion.definitions() + self.aws.definitions() + self.mysql.definitions() + self.ssh.definitions() + self.bis2cmd.definitions() + self.bis10cmd.definitions() + self.google.definitions() + self.spotify.definitions() + self.memory.definitions() + self.data_tables.definitions() + self.telegram.definitions() + self.mini_apps.definitions() + self.file_review.definitions() + self.publication.definitions() + self.workflows.definitions() + self.email.definitions() + self.pdf.definitions() + self.ocr.definitions() + self.excel.definitions() + self.mercado.definitions() + self.vintem.definitions() + self.nfse.definitions() + self.tasks.definitions() + self.notes.definitions()
 
     def instructions(self) -> str | None:
         """Publica as contribuições dos módulos MCP habilitados."""
         return self.instructions_registry.developer_instructions()
 
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name.startswith("notes."):
+            return self.notes.call(name, arguments)
         if name.startswith("tasks."):
             return self.tasks.call(name, arguments)
         if name.startswith("nfse."):
@@ -166,7 +171,7 @@ def create_server(root: Path):
 
     async def call_tool(_ctx, params):
         try:
-            if params.name.startswith(("pdf.", "ocr.", "excel.", "bis10cmd.", "file_review.", "mercado.", "mercadolivre.", "mercadopago.", "omie.", "vintem.", "nfse.", "tasks.")):
+            if params.name.startswith(("pdf.", "ocr.", "excel.", "bis10cmd.", "file_review.", "mercado.", "mercadolivre.", "mercadopago.", "omie.", "vintem.", "nfse.", "tasks.", "notes.")):
                 data = await asyncio.to_thread(application.call, params.name, params.arguments or {})
             else:
                 data = application.call(params.name, params.arguments or {})
@@ -174,6 +179,12 @@ def create_server(root: Path):
             return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=data)
         except Exception as error:
             # Erros de domínio já são sanitizados; nunca serialize exceções ou tracebacks.
+            if params.name.startswith("notes."):
+                data = {"error": {"code": "notes_unavailable", "message": "Não foi possível concluir a operação de Notas."}}
+                if isinstance(error, NotesError):
+                    data["error"] = {"code": error.code, "message": str(error)}
+                return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))],
+                                      structured_content=data, is_error=True)
             if params.name.startswith("nfse."):
                 data = {"error": {"code": "nfse_error", "message": "Não foi possível concluir a consulta de NFS-e."}}
                 if isinstance(error, (NfseError, CredentialError)):

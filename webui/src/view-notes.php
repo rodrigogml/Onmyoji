@@ -13,6 +13,7 @@ $renderPageHeader('file', 'Notas');
     <aside class="notes-sidebar" aria-label="Biblioteca de Notas">
         <div class="notes-actions">
             <button type="button" class="primary-button" data-notes-create>Nova nota</button>
+            <button type="button" class="primary-button secondary-button" data-notes-mcp>MCP de Notas</button>
             <a class="primary-button secondary-button" href="?section=notas&amp;notas_view=lixeira"<?= $notesTrash ? ' aria-current="page"' : '' ?>>Lixeira</a>
         </div>
         <form class="notes-search" role="search" data-notes-search>
@@ -22,6 +23,7 @@ $renderPageHeader('file', 'Notas');
                 <button type="submit" class="primary-button secondary-button">Buscar</button>
             </div>
         </form>
+        <p class="notes-path" data-notes-pending-total hidden></p>
         <nav aria-label="Páginas de Notas" data-notes-tree></nav>
     </aside>
     <div class="notes-main">

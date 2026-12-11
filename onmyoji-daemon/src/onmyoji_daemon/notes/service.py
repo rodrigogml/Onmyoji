@@ -11,14 +11,14 @@ from urllib.parse import unquote
 from uuid import uuid4
 
 from ..state_layout import state_path
+from .contracts import NotesError, identifier, markdown_body
 from .images import NotesImages
+from .reviews import REVIEW_SCHEMA, Reviews
 
 
 DAY = 86400
 HISTORY_DAYS = 120
 TRASH_DAYS = 30
-MAX_BODY = 1024 * 1024
-ID = re.compile(r"[0-9a-f]{32}\Z")
 PENDING = re.compile(r"onmyoji-note:new/([0-9a-f]{32})/([^\s<>)]+)\Z")
 SCHEMA = (
     """CREATE TABLE notes (
@@ -62,21 +62,8 @@ SUBTREE = """WITH RECURSIVE subtree(id) AS (
 )"""
 
 
-class NotesError(ValueError):
-    def __init__(self, code, message, details=None):
-        super().__init__(message)
-        self.code = code
-        self.details = details or {}
-
-
 def notes_path(root: Path) -> Path:
     return state_path(root, "daemon", "services", "notes")
-
-
-def identifier(value):
-    if not isinstance(value, str) or not ID.fullmatch(value):
-        raise NotesError("invalid_input", "Identificador de Notas inválido.")
-    return value
 
 
 def note_title(value):
@@ -95,6 +82,7 @@ class Notes:
         self.directory = notes_path(root)
         self.path = self.directory / "notes.sqlite3"
         self.images = NotesImages(root.resolve(), self.directory)
+        self.reviews = Reviews(self)
         self.clock = clock
 
     @contextmanager
@@ -106,15 +94,20 @@ class Notes:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
             schema = db.execute("PRAGMA user_version").fetchone()[0]
-            if schema == 0:
+            if schema in (0, 1):
                 db.execute("BEGIN IMMEDIATE")
                 with db:
-                    if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                    schema = db.execute("PRAGMA user_version").fetchone()[0]
+                    if schema == 0:
                         for statement in SCHEMA:
                             db.execute(statement)
-                        db.execute("PRAGMA user_version = 1")
-                schema = db.execute("PRAGMA user_version").fetchone()[0]
-            if schema != 1:
+                        schema = 1
+                    if schema == 1:
+                        for statement in REVIEW_SCHEMA:
+                            db.execute(statement)
+                        db.execute("PRAGMA user_version = 2")
+                        schema = 2
+            if schema != 2:
                 raise NotesError("notes_unavailable", "A versão do banco de Notas é incompatível com esta instalação.")
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             with db:
@@ -130,12 +123,12 @@ class Notes:
         return row
 
     @staticmethod
-    def path_titles(db, note):
-        return [row[0] for row in db.execute("""WITH RECURSIVE ancestors(id, parent_id, title, depth) AS (
-            SELECT id, parent_id, title, 0 FROM notes WHERE id = ? UNION ALL
-            SELECT notes.id, notes.parent_id, notes.title, ancestors.depth + 1
+    def path_titles(db, note, *, mcp=False):
+        return [row[0] for row in db.execute("""WITH RECURSIVE ancestors(id, parent_id, title, mcp_access, depth) AS (
+            SELECT id, parent_id, title, mcp_access, 0 FROM notes WHERE id = ? UNION ALL
+            SELECT notes.id, notes.parent_id, notes.title, notes.mcp_access, ancestors.depth + 1
             FROM notes JOIN ancestors ON notes.id = ancestors.parent_id
-        ) SELECT title FROM ancestors ORDER BY depth DESC""", (note,))]
+        ) SELECT title FROM ancestors WHERE NOT ? OR mcp_access IN ('read','edit') ORDER BY depth DESC""", (note, mcp))]
 
     @staticmethod
     def revision(row, expected):
@@ -156,8 +149,9 @@ class Notes:
               ON v.note_id = n.id AND v.number = n.version WHERE n.id = ? AND n.trash_id IS NULL""", (note,))
 
     def tree(self, db, data, now):
-        rows = db.execute("""SELECT id, parent_id AS parent, title, revision FROM notes
-            WHERE trash_id IS NULL ORDER BY title_key, id""")
+        rows = db.execute("""SELECT n.id, n.parent_id AS parent, n.title, n.revision,
+            (SELECT count(*) FROM notes_proposals p WHERE p.note_id = n.id AND p.resolved_at IS NULL) AS pending
+            FROM notes n WHERE n.trash_id IS NULL ORDER BY n.title_key, n.id""")
         return {"notes": [dict(row) for row in rows]}
 
     def page(self, db, data, now):
@@ -165,7 +159,9 @@ class Notes:
         row = self.active(db, note)
         current = db.execute("SELECT body FROM versions WHERE note_id = ? AND number = ?", (note, row["version"])).fetchone()
         return {"id": note, "parent": row["parent_id"], "title": row["title"], "revision": row["revision"],
-                "version": row["version"], "body": current["body"], "path": self.path_titles(db, note)}
+                "version": row["version"], "body": current["body"], "path": self.path_titles(db, note),
+                "access": row["mcp_access"], "review_required": bool(row["review_required"]),
+                "pending": self.reviews.pending(db, note)}
 
     def create(self, db, data, now):
         parent = data.get("parent")
@@ -174,8 +170,9 @@ class Notes:
         title, key = note_title(data.get("title"))
         self.check_title(db, parent, key)
         note = uuid4().hex
-        db.execute("INSERT INTO notes VALUES(?, ?, ?, ?, 1, 1, NULL)", (note, parent, title, key))
-        db.execute("INSERT INTO versions VALUES(?, 1, '', ?, NULL)", (note, now))
+        db.execute("INSERT INTO notes(id, parent_id, title, title_key, revision, version) VALUES(?, ?, ?, ?, 1, 1)",
+                   (note, parent, title, key))
+        db.execute("INSERT INTO versions(note_id, number, body, created_at) VALUES(?, 1, '', ?)", (note, now))
         self.index(db, note)
         return self.page(db, {"id": note}, now)
 
@@ -196,12 +193,13 @@ class Notes:
         self.index(db, row["id"])
         return self.page(db, data, now)
 
-    def write_body(self, db, row, body, now, staging_owner=None):
+    def write_body(self, db, row, body, now, staging_owner=None, *, origin="user", proposal_id=None):
         note, version = row["id"], row["version"]
         existing = db.execute("SELECT body FROM versions WHERE note_id = ? AND number = ?", (note, version)).fetchone()[0]
         if existing != body:
             db.execute("UPDATE versions SET superseded_at = ? WHERE note_id = ? AND number = ?", (now, note, version))
-            db.execute("INSERT INTO versions VALUES(?, ?, ?, ?, NULL)", (note, version + 1, body, now))
+            db.execute("""INSERT INTO versions(note_id, number, body, created_at, origin, proposal_id)
+                          VALUES(?, ?, ?, ?, ?, ?)""", (note, version + 1, body, now, origin, proposal_id))
             try:
                 self.images.reference(db, note, version + 1, body, staging_owner, now)
             except ValueError as error:
@@ -213,14 +211,9 @@ class Notes:
     def save(self, db, data, now):
         row = self.active(db, data.get("id"))
         self.revision(row, data.get("revision"))
-        body = data.get("body")
-        if not isinstance(body, str) or "\0" in body:
-            raise NotesError("invalid_input", "Envie o conteúdo da nota em Markdown.")
-        if len(body.encode("utf-8")) > MAX_BODY:
-            raise NotesError("too_large", "A nota ultrapassa o limite de 1 MiB.")
-        return self.write_body(db, row, body, now, data.get("_owner"))
+        return self.write_body(db, row, markdown_body(data.get("body")), now, data.get("_owner"))
 
-    def search(self, db, data, now):
+    def search(self, db, data, now, *, mcp=False):
         query = data.get("query", "")
         if not isinstance(query, str) or len(query) > 200:
             raise NotesError("invalid_input", "Use até 200 caracteres por busca.")
@@ -230,13 +223,15 @@ class Notes:
         expression = " AND ".join(f'"{word}"' for word in words)
         rows = db.execute("""SELECT id, title, highlight(note_search, 2, char(1), char(2)) != body AS matched_body,
             snippet(note_search, 2, '', '', '…', 24) AS snippet
-            FROM note_search WHERE note_search MATCH ? ORDER BY bm25(note_search, 0, 4, 1), id LIMIT 50""", (expression,))
-        return {"results": [{"id": r["id"], "title": r["title"], "path": self.path_titles(db, r["id"]),
+            FROM note_search WHERE note_search MATCH ? AND (NOT ? OR EXISTS (
+                SELECT 1 FROM notes n WHERE n.id = note_search.id AND n.trash_id IS NULL AND n.mcp_access IN ('read','edit')
+            )) ORDER BY bm25(note_search, 0, 4, 1), id LIMIT 50""", (expression, mcp))
+        return {"results": [{"id": r["id"], "title": r["title"], "path": self.path_titles(db, r["id"], mcp=mcp),
                              "snippet": r["snippet"] if r["matched_body"] else ""} for r in rows]}
 
     def history(self, db, data, now):
         row = self.active(db, data.get("id"))
-        versions = db.execute("""SELECT number, created_at, superseded_at IS NULL AS current FROM versions
+        versions = db.execute("""SELECT number, created_at, origin, proposal_id, superseded_at IS NULL AS current FROM versions
             WHERE note_id = ? AND (superseded_at IS NULL OR superseded_at > ?) ORDER BY number DESC""",
                               (row["id"], now - HISTORY_DAYS * DAY))
         return {"versions": [dict(version) for version in versions]}
@@ -258,7 +253,7 @@ class Notes:
     def restore_version(self, db, data, now):
         row = self.active(db, data.get("id"))
         self.revision(row, data.get("revision"))
-        return self.write_body(db, row, self.version(db, data, now)["body"], now)
+        return self.write_body(db, row, self.version(db, data, now)["body"], now, origin="restore")
 
     def resolve_link(self, db, data, now):
         source = self.page(db, data, now)
@@ -356,7 +351,10 @@ class Notes:
         now = int(self.clock())
         with self.transaction(write=True) as db:
             db.execute("DELETE FROM notes WHERE trash_id IN (SELECT id FROM trash WHERE expires_at <= ?)", (now,))
-            db.execute("DELETE FROM versions WHERE superseded_at <= ?", (now - HISTORY_DAYS * DAY,))
+            db.execute("""DELETE FROM versions WHERE superseded_at <= ? AND NOT EXISTS (
+                SELECT 1 FROM notes_proposals p WHERE p.note_id = versions.note_id
+                AND p.base_version = versions.number AND p.resolved_at IS NULL
+            )""", (now - HISTORY_DAYS * DAY,))
         self.cleanup_images(now)
 
     def cleanup_images(self, now):
@@ -364,12 +362,22 @@ class Notes:
         with self.transaction(write=True) as db:
             self.images.cleanup(db, now)
 
+    def agent(self, action, data):
+        operations = {"search": self.reviews.agent_search, "get": self.reviews.agent_get, "edit": self.reviews.agent_edit}
+        if action not in operations or not isinstance(data, dict):
+            raise NotesError("invalid_input", "Operação MCP de Notas inválida.")
+        with self.transaction(write=action == "edit") as db:
+            return operations[action](db, data, int(self.clock()))
+
     def execute(self, action, data):
         reads = {"tree": self.tree, "page": self.page, "search": self.search, "history": self.history,
-                 "version": self.version, "trash": self.trash, "asset": self.asset}
+                 "version": self.version, "trash": self.trash, "asset": self.asset,
+                 "mcp-config": self.reviews.config, "proposals": self.reviews.proposals, "review": self.reviews.review}
         writes = {"create": self.create, "organize": self.organize, "save": self.save, "resolve-link": self.resolve_link,
                   "restore-version": self.restore_version, "send-to-trash": self.send_to_trash,
-                  "restore-page": self.restore_page, "purge": self.purge, "upload": self.upload}
+                  "restore-page": self.restore_page, "purge": self.purge, "upload": self.upload,
+                  "configure-mcp": self.reviews.configure, "note-policy": self.reviews.policy,
+                  "apply-review": self.reviews.apply}
         handler = (reads | writes).get(action)
         if not isinstance(data, dict) or handler is None:
             raise NotesError("invalid_input", "Operação de Notas inválida.")

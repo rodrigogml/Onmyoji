@@ -9,6 +9,7 @@ from urllib.request import Request
 
 import pytest
 
+from onmyoji_daemon.mcp.notes import NotesToolRegistry
 from tests.test_web_skills_http import skill_panel
 from tests.web_admin_http import new_browser, open_panel
 from tests.web_chromium import run_browser_check
@@ -189,6 +190,90 @@ def test_notes_image_and_history_in_browser(tmp_path):
             await waitFor("document.querySelector('.notes-reading img')?.naturalWidth === 10 && !document.querySelector('dialog[open]')",
                 'A restauração pelo histórico não voltou a exibir a imagem.');
         """)
+
+
+def test_review_notes_in_browser_preserves_choices_after_another_save(tmp_path):
+    with skill_panel(tmp_path) as (root, _source, _catalog, base, browser, csrf, cookies):
+        _, created = call(browser, base, "create", payload={"title": "Pesquisa"}, csrf=csrf)
+        identifier = created["data"]["id"]
+        _, seeded = call(browser, base, "save", payload={
+            "id": identifier, "revision": 1, "body": "Base A\n\nMeio\n\nBase B\n",
+        }, csrf=csrf)
+        page = seeded["data"]
+        assert call(browser, base, "configure-mcp", payload={"mode": "review", "revision": 1}, csrf=csrf)[0] == 200
+        assert call(browser, base, "note-policy", payload={
+            "id": identifier, "revision": page["revision"], "access": "edit", "review_required": True,
+        }, csrf=csrf)[0] == 200
+        mcp = NotesToolRegistry(root)
+        pending = mcp.call("notes.edit", {"id": identifier, "base_version": page["version"],
+                                         "body": "Agente A\n\nMeio\n\nAgente B\n", "request_id": "browser-review"})
+        assert pending["status"] == "pending"
+        _, latest = call(browser, base, "page", id=identifier)
+        assert call(browser, base, "save", payload={
+            "id": identifier, "revision": latest["data"]["revision"], "body": "Humano A\n\nMeio\n\nBase B\n",
+        }, csrf=csrf)[0] == 200
+
+        run_browser_check(tmp_path, base, cookies, f"const noteId = {json.dumps(identifier)};\n" + r"""
+            await command('Page.navigate', {url: base + '/?section=notas&nota=' + noteId});
+            const lookup = (text, scope = '[data-notes-workspace] button') =>
+                `Array.from(document.querySelectorAll(${JSON.stringify(scope)})).find(el => el.textContent.trim() === ${JSON.stringify(text)} && !el.disabled)`;
+            const click = async (text, scope) => {
+                const control = lookup(text, scope);
+                await waitFor(control, 'Controle indisponível: ' + text);
+                await evaluate(control + '.click()');
+            };
+            const modal = 'dialog[open] button';
+            await waitFor("document.querySelector('[data-notes-pending-total]')?.textContent === '1 proposta pendente'", 'O contador da biblioteca não mostra a proposta.');
+            await click('Propostas pendentes (1)');
+            await click('Revisar', modal);
+            await waitFor("document.querySelector('dialog[open] .notes-review-conflict')", 'O trecho sobreposto não aparece como conflito.');
+            await waitFor("document.querySelector('dialog[open] .notes-review-base pre')?.textContent.includes('Base A')", 'A versão-base não apareceu.');
+            await click('Próximo trecho', modal);
+            await click('Aceitar proposta', modal);
+            const note = await evaluate(`(async () => {
+                const reply = await fetch('/?section=notas&api=page&id=' + ${JSON.stringify(noteId)}).then(r => r.json());
+                return reply.data;
+            })()`);
+            await evaluate(`(async () => {
+                const response = await fetch('/?section=notas&api=save', {
+                    method:'POST',
+                    headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('[data-notes-workspace]').dataset.csrf},
+                    body: JSON.stringify({id:${JSON.stringify(noteId)},revision:${note.revision},body:'Humano A\\n\\nMeio atualizado\\n\\nBase B\\n'})
+                });
+                if (!response.ok) throw new Error('A edição concorrente não foi salva.');
+            })()`);
+            await click('Aplicar decisões', modal);
+            await waitFor("document.querySelector('dialog[open] [role=alert]:not([hidden])')?.textContent.includes('As escolhas dos trechos iguais foram mantidas')", 'A revisão não se atualizou.');
+            await waitFor(`${lookup('Aceitar proposta', modal)}?.getAttribute('aria-pressed') === 'true'`, 'A decisão do trecho independente foi perdida.');
+            await click('Aplicar decisões', modal);
+            await waitFor("document.querySelector('.notes-reading')?.textContent.includes('Agente B')", 'A aprovação parcial não foi salva.');
+            await click('Propostas pendentes (1)');
+            await click('Revisar', modal);
+            await click('Editar resultado', modal);
+            await evaluate(`(() => {
+                const editor = document.querySelector('dialog[open] textarea');
+                editor.value = 'Texto combinado A';
+                editor.dispatchEvent(new Event('input', {bubbles:true}));
+            })()`);
+            await click('Aplicar decisões', modal);
+            await waitFor("document.querySelector('.notes-reading')?.textContent.includes('Texto combinado A')", 'A resolução não foi gravada.');
+            await waitFor("document.querySelector('.notes-reading')?.textContent.includes('Meio atualizado')", 'A revisão perdeu a edição fora do conflito.');
+            await click('Acesso do agente');
+            await waitFor("document.querySelector('dialog[open] select[name=access]')?.value === 'edit'", 'A política da nota não apareceu.');
+            await evaluate("document.querySelector('dialog[open] select[name=access]').value = 'read'");
+            await click('Salvar', modal);
+            await waitFor("!document.querySelector('dialog[open]')", 'A permissão da nota não foi salva.');
+            await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 780, deviceScaleFactor: 1, mobile: true});
+            await click('Voltar à biblioteca', 'a.notes-mobile-back');
+            await waitFor("document.querySelector('[data-notes-mcp]')?.getClientRects().length", 'As configurações não apareceram na biblioteca móvel.');
+            await click('MCP de Notas');
+            await waitFor("document.querySelector('dialog[open] select[name=mode]')?.value === 'review'", 'O modo da instância não apareceu.');
+            await evaluate("document.querySelector('dialog[open] select[name=mode]').value = 'off'");
+            await click('Salvar', modal);
+            await waitFor("document.querySelector('[data-notes-status]')?.textContent === 'Configuração do MCP salva.'", 'A configuração do MCP não foi salva.');
+        """)
+        assert mcp.definitions() == []
+        assert call(browser, base, "page", id=identifier)[1]["data"]["access"] == "read"
 
 
 def test_visual_skill_protects_frontmatter_and_raw_can_display_it(tmp_path):
