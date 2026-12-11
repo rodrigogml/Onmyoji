@@ -424,6 +424,19 @@ import { initializeDaemon } from './daemon-controls.js';
         }
     }
 
+    async function initializeTasks(view) {
+        const workspace = view?.querySelector('[data-tasks-workspace]');
+        if (!workspace || workspace.dataset.started) return;
+        workspace.dataset.started = 'true';
+        try {
+            const { initializeTasksPage } = await import(workspace.dataset.module);
+            if (workspace.isConnected) initializeTasksPage(workspace);
+        } catch {
+            delete workspace.dataset.started;
+            if (workspace.isConnected) notify({ kind: 'error', text: 'Falha ao carregar Tarefas.' });
+        }
+    }
+
     function finishNavigation(controller) {
         if (navigation !== controller) return;
         navigation = null;
@@ -530,6 +543,7 @@ import { initializeDaemon } from './daemon-controls.js';
             updateProgress.sync();
             initializeChat(next);
             void initializeProjects(next);
+            void initializeTasks(next);
             initializeDaemon(next);
             localizeScheduleTimes(next);
             void initializeSkills(next);
@@ -1081,6 +1095,7 @@ import { initializeDaemon } from './daemon-controls.js';
     keepass.observe(initialView);
     initializeChat(initialView);
     void initializeProjects(initialView);
+    void initializeTasks(initialView);
     initializeDaemon(initialView);
     localizeScheduleTimes(initialView);
     void initializeSkills(initialView);

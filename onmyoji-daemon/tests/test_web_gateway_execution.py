@@ -11,6 +11,7 @@ import sqlite3
 import threading
 import time
 from types import SimpleNamespace
+from uuid import uuid4
 import wave
 
 import pytest
@@ -22,7 +23,7 @@ from onmyoji_daemon.execution_gateway.web_attachments import stage_web_attachmen
 from onmyoji_daemon.telegram import Gateway, Settings
 from onmyoji_daemon.web_conversations.attachments import WebAttachmentFiles
 from onmyoji_daemon.web_conversations.repository import WebConversationError
-from onmyoji_daemon.web_conversations.service import _ExecutionOptions
+from onmyoji_daemon.web_conversations.service import WebConversationsServer, _ExecutionOptions
 from onmyoji_daemon.web_conversations.titles import WebConversationTitles
 
 
@@ -154,6 +155,45 @@ def web_gateway(tmp_path, monkeypatch):
 def wait_idle(gateway):
     with gateway.workers_changed:
         assert gateway.workers_changed.wait_for(lambda: not gateway.workers, timeout=3)
+
+
+def test_delegated_task_uses_project_workspace_and_one_conversation(web_gateway, tmp_path):
+    gateway, app = web_gateway
+    owner = "a" * 64
+    project_workspace = tmp_path / "project"
+    project_workspace.mkdir()
+    project = gateway.store.projects.create(owner, name="Financeiro", workspace=str(project_workspace))
+    service = WebConversationsServer(gateway)
+    gateway._web_conversations = service
+    tasks = service.server.tasks
+    try:
+        item = tasks.repository.create(owner, uuid4().hex, {
+            "title": "Revisar orçamento", "responsible": "agent", "project": project["id"],
+            "instructions": "Confira os valores.", "acceptance": "Compare com a previsão.",
+        })
+        run_id = uuid4().hex
+        tasks.run(owner, item["id"], run_id)
+        tasks.tick()
+        wait_idle(gateway)
+        tasks.tick()
+        tasks.run(owner, item["id"], run_id)
+        tasks.tick()
+
+        history = tasks.repository.get(owner, item["id"])
+        assert history["execution_state"] == "finished"
+        assert history["completions"] == []
+        assert len(history["attempts"]) == 1
+        turn = next(fields for method, fields in app.calls if method == "turn/start")
+        assert Path(turn["cwd"]) == project_workspace
+        assert "Regras de aceite\nCompare com a previsão." in turn["input"][0]["text"]
+        start = next(fields for method, fields in app.calls if method == "thread/start")
+        token = start["developerInstructions"].split("run_token: ", 1)[1].splitlines()[0]
+        assert token not in turn["input"][0]["text"]
+        assert tasks.rpc("tasks.complete", {"run_token": token, "summary": "Conferi os valores."}) == {"state": "completed"}
+        assert tasks.repository.get(owner, item["id"])["closed_at"]
+        assert app.turns == 1
+    finally:
+        service.close()
 
 
 def test_project_workspace_is_applied_to_thread_turn_and_sandbox(web_gateway, tmp_path):

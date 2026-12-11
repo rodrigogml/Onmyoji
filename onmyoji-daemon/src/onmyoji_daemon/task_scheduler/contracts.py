@@ -6,13 +6,15 @@ from pathlib import Path
 from .calendar import validate_rule
 from ..agent_notification.contract import validate_event, uuid7
 from ..rpc import RpcError
+from ..tasks import MANAGED_BY as TASKS_OWNER
+from ..tasks.repository import IDENTIFIER
 
 
 def validate_definition(value, workspace: Path, now, script_timeout_seconds: int = 900):
     required = {"schema_version", "enabled", "description", "created_at", "time", "action"}
     if not isinstance(value, dict) or not required <= set(value) or set(value) - required - {"managed_by"} or type(value.get("schema_version")) is not int or value["schema_version"] != 1:
         raise RpcError("Definição inválida ou versão não suportada.", "invalid_schedule")
-    if "managed_by" in value and value["managed_by"] != "onmyoji.email-monitor":
+    if "managed_by" in value and value["managed_by"] not in ("onmyoji.email-monitor", TASKS_OWNER):
         raise RpcError("Proprietário gerenciado desconhecido.", "invalid_schedule")
     if not isinstance(value.get("description"), str) or not value["description"].strip() or len(value["description"]) > 500 or type(value.get("enabled")) is not bool:
         raise RpcError("Descrição ou estado inválido.", "invalid_schedule")
@@ -57,8 +59,16 @@ def validate_definition(value, workspace: Path, now, script_timeout_seconds: int
         if type(timeout) is not int or not 30 <= timeout <= 3600:
             raise RpcError("Timeout da checagem deve ser de 30 a 3600 segundos.", "invalid_action")
         action["timeout_seconds"] = timeout
+    elif action.get("type") == "delegated_task":
+        if (value.get("managed_by") != TASKS_OWNER or result["time"]["type"] != "once"
+                or set(action) != {"type", "task_id", "dispatch_id"}
+                or any(not isinstance(action[key], str) or not IDENTIFIER.fullmatch(action[key])
+                       for key in ("task_id", "dispatch_id"))):
+            raise RpcError("Disparo gerenciado de Tarefas inválido.", "invalid_action")
     else:
         raise RpcError("Tipo de ação inválido.", "invalid_action")
     if value.get("managed_by") == "onmyoji.email-monitor" and action.get("type") != "email_check":
         raise RpcError("A marca gerenciada é reservada à checagem de e-mail.", "invalid_action")
+    if value.get("managed_by") == TASKS_OWNER and action.get("type") != "delegated_task":
+        raise RpcError("A marca gerenciada é reservada aos disparos de Tarefas.", "invalid_action")
     return result

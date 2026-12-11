@@ -1328,10 +1328,12 @@ export function initializeChat(chat) {
     async function restoreThread(requestNumber) {
         await attachments.restoreDraft(newDraft);
         if (active || requestNumber !== catalogueRequest) return;
-        const selectedId = readSelection();
-        const keepUnselected = () => chat.hasAttribute('data-chat-landing') || readSelection() === closedSelection
+        const linkedId = new URL(location.href).searchParams.get('conversation');
+        const hasLinkedId = /^[A-Za-z0-9_-]{16,64}$/.test(linkedId ?? '');
+        const selectedId = hasLinkedId ? linkedId : readSelection();
+        const keepUnselected = () => !hasLinkedId && (chat.hasAttribute('data-chat-landing') || readSelection() === closedSelection
             || newDraft.sending || attachments.recorder.active(newDraft)
-            || (!selectedId && (newDraft.draft || newDraft.attachmentDraft.length));
+            || (!selectedId && (newDraft.draft || newDraft.attachmentDraft.length)));
         if (keepUnselected()) return;
         let selected = conversations.get(selectedId);
         if (!selected && /^[A-Za-z0-9_-]{16,64}$/.test(selectedId ?? '')) {
@@ -1351,12 +1353,12 @@ export function initializeChat(chat) {
         }
         if (active || requestNumber !== catalogueRequest) return;
         selectionFailure = '';
-        if (selected && Boolean(selected.record.archived) !== archivedCatalogue) {
+        if (selected && !hasLinkedId && Boolean(selected.record.archived) !== archivedCatalogue) {
             saveSelection(null);
             selected = undefined;
         }
         selected ??= conversations.get(catalogueIds.values().next().value);
-        if (selected) rememberThread(selected, false);
+        if (selected) rememberThread(selected, hasLinkedId);
         else renderHistory();
     }
 

@@ -21,7 +21,7 @@ require __DIR__ . '/../src/miniapps-catalog.php';
 $miniAppLaunch = [];
 preg_match('~\A/apps/(' . WEB_MINI_APP_SLUG . ')/?\z~D', $path, $miniAppLaunch);
 $opensMiniApp = webMiniAppSlug($miniAppLaunch[1] ?? null);
-$conversationApi = preg_match(WEB_CONVERSATIONS_PATH, $path) === 1;
+$conversationApi = preg_match(WEB_CONVERSATIONS_PATH, $path) === 1 || preg_match(WEB_TASKS_PATH, $path) === 1;
 $skillsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'skills' && array_key_exists('api', $_GET);
 $daemonApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'daemon' && ($_GET['api'] ?? null) === 'daemon';
 $signaturePrepare = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-email' && ($_GET['signature_prepare'] ?? null) === '1';
@@ -118,6 +118,7 @@ $sections = [
     'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'vintem', 'menu' => 'settings'],
     'mcp-nfse' => ['label' => 'NFS-e Nacional', 'group' => 'MCP: Integrações', 'icon' => 'file', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
+    'tarefas' => ['label' => 'Tarefas', 'group' => '', 'icon' => 'schedule'],
 ];
 $section = $_GET['section'] ?? 'conversas';
 if ($section === 'tuneis' && $method !== 'POST') {

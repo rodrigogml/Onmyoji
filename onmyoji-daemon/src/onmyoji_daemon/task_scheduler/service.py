@@ -9,7 +9,7 @@ import threading
 import time
 import tomllib
 
-from .actions import email_check_action, event_action, script_action
+from .actions import delegated_task_action, email_check_action, event_action, script_action
 from .repository import TaskRepository
 from ..rpc import RpcError, RpcServer
 
@@ -102,6 +102,7 @@ class TaskScheduler:
             thread.start()
 
     def _execute(self, occurrence):
+        deferred = False
         try:
             if self.stop_event.is_set():
                 return
@@ -111,17 +112,24 @@ class TaskScheduler:
                 state, result, reason = event_action(self.root, occurrence, before_dispatch=before_dispatch)
             elif action_type == "email_check":
                 state, result, reason = email_check_action(self.root, occurrence, self.stop_event, before_dispatch=before_dispatch)
+            elif action_type == "delegated_task":
+                state, result, reason = delegated_task_action(self.root, occurrence, before_dispatch=before_dispatch)
             else:
                 state, result, reason = script_action(self.root, self.workspace, occurrence, self.stop_event, before_dispatch=before_dispatch)
             if reason == "service_stopping_before_action":
                 return  # Reserva comprovadamente não enviada retoma no próximo startup.
+            if state == "deferred":
+                deferred = True
+                self.repository.defer_task(occurrence["id"])
+                return
             self.repository.finish(occurrence["id"], state, result, reason)
         except Exception:
             self.repository.finish(occurrence["id"], "uncertain", reason="action_interrupted")
         finally:
             with self.lock:
                 self.active.pop(occurrence["id"], None)
-            self.changed.set()
+            if not deferred:
+                self.changed.set()
 
     def _watch(self):
         last_purge = float("-inf")

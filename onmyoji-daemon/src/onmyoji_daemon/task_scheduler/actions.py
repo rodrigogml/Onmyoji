@@ -84,6 +84,26 @@ def email_check_action(root: Path, occurrence: dict, stop: threading.Event, *, b
             group.close()
 
 
+def delegated_task_action(root, occurrence, *, before_dispatch):
+    """Agenda a admissão, que é idempotente antes da abertura da conversa."""
+    from ..rpc import RpcError, call
+    from ..supervisor import endpoint
+
+    action = occurrence["snapshot"]["action"]
+    if not before_dispatch():
+        return "failed", None, "definition_withdrawn"
+    try:
+        result = call(*endpoint(root), "tasks.dispatch", {"task_id": action["task_id"],
+                      "dispatch_id": action["dispatch_id"]}, timeout=3)
+        return "completed", result, None
+    except RpcError as error:
+        if error.code in {"invalid_request", "conflict"}:
+            return "failed", None, error.code
+        return "deferred", None, error.code
+    except OSError:
+        return "deferred", None, "service_unavailable"
+
+
 def script_action(root: Path, workspace: Path, occurrence: dict, stop: threading.Event, *, before_dispatch=None):
     boundary = {"dispatched": False}
     try:

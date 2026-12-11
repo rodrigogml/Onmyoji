@@ -1346,6 +1346,9 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             ),
             "config": {"features": {"goals": goal_options is not None}, "thread_unload_delay_secs": 1},
         }
+        tasks = getattr(getattr(getattr(self, "_web_conversations", None), "server", None), "tasks", None)
+        if tasks is not None:
+            params["developerInstructions"] += tasks.instructions(conversation)
         if project is not None:
             sandbox_execution = f"goal-{execution_id}" if goal_options is not None and execution_id is not None else execution_id
             policy = self._app_sandbox_policy(workspace, execution_id=sandbox_execution)
@@ -2790,6 +2793,13 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 if removed: publish("Não foi possível obter este TOTP.", cleared=True)
 
     def handle(self, method: str, params: dict[str, Any]) -> Any:
+        if method.startswith("tasks."):
+            tasks = getattr(getattr(getattr(self, "_web_conversations", None), "server", None), "tasks", None)
+            if tasks is None:
+                from .rpc import RpcError
+
+                raise RpcError("O serviço de Tarefas está indisponível.", "service_unavailable")
+            return tasks.rpc(method, params)
         if method.startswith("notification."):
             return self._notification_handle(method, params)
         if method == "ping": return {"service": "telegram", "state": "running"}

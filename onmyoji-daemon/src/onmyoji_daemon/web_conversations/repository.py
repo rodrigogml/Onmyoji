@@ -1126,6 +1126,25 @@ class WebConversationRepository:
                 raise WebConversationError("not_found", "Mensagem não encontrada.")
         return self._project_message(row, activity_before, export_activity=export_activity)
 
+    def task_message_outcome(self, owner, conversation, client_message_id):
+        """Consulta o resultado da mensagem inicial e das respostas na mesma conversa."""
+        with self.store.lock:
+            self._owned(owner, conversation)
+            first = self.db.execute("""SELECT sequence FROM web_messages WHERE conversation_id=?
+                AND client_message_id=?""", (conversation, client_message_id)).fetchone()
+            if first is None:
+                return None
+            row = self.db.execute("""SELECT m.state,m.failure_code,a.text FROM web_messages m
+                LEFT JOIN web_messages a ON a.inbox_id=m.inbox_id AND a.role='assistant' AND a.state='completed'
+                WHERE m.conversation_id=? AND m.role='user' AND m.sequence>=? AND m.state!='removed'
+                ORDER BY m.sequence DESC LIMIT 1""", (conversation, first[0])).fetchone()
+            if row is None:
+                return "failed", None, "Mensagem retirada da fila."
+            state, failure, reply = row
+            if state == "uncertain" or failure in ("outcome_unknown", "gateway_stopped"):
+                return "uncertain", reply, failure
+            return {"completed": "finished", "failed": "failed", "pending": "pending"}.get(state, "running"), reply, failure
+
     def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None, *,
                          export_activity: bool = False) -> dict[str, Any]:
         message = _public_message(row[:-11])

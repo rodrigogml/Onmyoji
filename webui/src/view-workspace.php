@@ -31,6 +31,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
     <?php require __DIR__ . '/chat-view.php'; ?>
 <?php elseif ($section === 'projetos') : ?>
     <?php require __DIR__ . '/view-projects.php'; ?>
+<?php elseif ($section === 'tarefas') : ?>
+    <?php require __DIR__ . '/view-tasks.php'; ?>
 <?php elseif ($section === 'skills') : ?>
     <?php require __DIR__ . '/view-skills.php'; ?>
 <?php else : ?>

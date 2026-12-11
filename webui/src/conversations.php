@@ -5,6 +5,7 @@ declare(strict_types=1);
 const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume)|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
+const WEB_TASKS_PATH = '~\A/api/tasks(?:/(?:settings|preview|dictation|tags|folders(?:/[a-f0-9]{32}|/inbox)?|[a-f0-9]{32}(?:/(?:run|postpone|complete|reopen|resolve))?))?\z~D';
 
 function webConversationsConfigured(string $root): bool
 {
@@ -131,16 +132,23 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $usage = $path === '/api/codex/usage';
     $codexSettings = $path === '/api/codex/settings';
     $codexLogin = $path === '/api/codex/login';
+    $tasks = preg_match(WEB_TASKS_PATH, $path) === 1;
+    $dictation = $path === '/api/tasks/dictation';
     $files = str_ends_with($path, '/attachments');
     $file = str_contains($path, '/attachments/');
     $message = str_contains($path, '/messages/');
     $queueAction = $message && str_ends_with($path, '/queue');
     $resume = $message && str_ends_with($path, '/resume');
     $fork = preg_match('~\A/api/conversations/[A-Za-z0-9_-]{16,64}/fork/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
-    $upload = $files && $method === 'POST';
+    $upload = ($files || $dictation) && $method === 'POST';
     $collection = $path === '/api/conversations' || $path === '/api/projects' || str_ends_with($path, '/messages') || $files;
     $project = preg_match('~\A/api/projects/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
     $methods = match (true) {
+        $path === '/api/tasks' => ['GET', 'POST'],
+        $path === '/api/tasks/settings' => ['GET', 'PATCH'],
+        $tasks && preg_match('~/(preview|dictation|tags|folders|run|postpone|complete|reopen|resolve)\z~D', $path) === 1 => ['POST'],
+        $tasks && str_starts_with($path, '/api/tasks/folders/') => ['DELETE'],
+        $tasks => ['GET', 'PATCH'],
         $collection || $codexSettings || $codexLogin || $usage => ['GET', 'POST'],
         $file => ['GET', 'DELETE'],
         $fork || $queueAction || $resume || in_array($path, ['/api/projects/workspace/validate', '/api/projects/workspace/browse'], true) => ['POST'],
@@ -168,8 +176,9 @@ function handleWebConversations(string $root, string $path, string $method, bool
             || preg_match('/\Aextensions=1(?:&refresh=1)?(?:&project=[A-Za-z0-9_-]{16,64})?\z/D', $query) === 1))
         || ($usage && $query === 'details=1')
         || ($codexSettings && $query === 'diagnostics=1')
+        || $path === '/api/tasks'
     );
-    if ($query !== '' && ((!$upload && !$goal && $method !== 'GET') || (!$collection && !$itemQuery) || strlen($query) > 4096
+    if ($query !== '' && ((!$upload && !$goal && $method !== 'GET') || (!$collection && !$itemQuery && !$dictation) || strlen($query) > 4096
         || preg_match("~\\A[A-Za-z0-9._!$&'()*+,/:;=?@%\\~-]+\\z~D", $query) !== 1
         || preg_match('/%(?![A-Fa-f0-9]{2})/', $query) === 1)) {
         webConversationsError(400, 'invalid_request');
@@ -187,7 +196,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
             if ($type !== 'application/octet-stream' || preg_match('/\A\d{1,10}\z/D', $_SERVER['CONTENT_LENGTH'] ?? '') !== 1) {
                 webConversationsError(400, 'invalid_request');
             }
-        } elseif ($file && $method === 'DELETE') {
+        } elseif (($file || $tasks) && $method === 'DELETE') {
             if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) !== 0) {
                 webConversationsError(400, 'invalid_request');
             }
@@ -205,7 +214,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         }
     }
 
-    if (!$usage && !$codexSettings && !$codexLogin && !webConversationsConfigured($root)) {
+    if (!$usage && !$codexSettings && !$codexLogin && !$tasks && !webConversationsConfigured($root)) {
         webConversationsError(503, 'service_unavailable');
     }
     try {
@@ -248,7 +257,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     }
     if ($upload) {
         $length = (int) $_SERVER['CONTENT_LENGTH'];
-        $limit = $endpoint['max_attachment_bytes'] ?? null;
+        $limit = $dictation ? 5 * 1024 * 1024 : ($endpoint['max_attachment_bytes'] ?? null);
         if (!is_int($limit) || $limit <= 0) {
             webConversationsError(503, 'service_unavailable');
         }

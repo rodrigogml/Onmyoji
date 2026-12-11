@@ -1,0 +1,72 @@
+"""Exercita a área de Tarefas pelo painel PHP e pelo navegador."""
+
+from contextlib import closing
+from pathlib import Path
+import shutil
+from uuid import uuid4
+
+import pytest
+
+from onmyoji_daemon.web_conversations.service import start_web_conversations
+from tests.test_web_conversations_http import gateway_for, panel, request
+from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in
+from tests.web_chromium import run_browser_check
+
+
+@pytest.fixture
+def tasks_panel(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    gateway = gateway_for(tmp_path)
+    create_admin(php, tmp_path)
+    browser, cookies = new_browser()
+    with closing(gateway.database), closing(start_web_conversations(gateway)):
+        with panel(php, tmp_path, monkeypatch) as (url, process):
+            page = sign_in(browser, url, server=process)
+            yield url, browser, cookies, csrf_from(page)
+
+
+def test_tasks_api_reuses_admin_session_and_csrf(tasks_panel):
+    url, browser, _, csrf = tasks_panel
+    unsigned, _ = new_browser()
+    assert request(unsigned, url, "/api/tasks")[0] == 401
+    assert request(browser, url, "/api/tasks", {"title": "Revisar"})[0] == 403
+    status, _, html = open_panel(browser, url, "/?section=tarefas")
+    assert status == 200 and "Criação rápida" in html
+    assert html.index(">Conversas</span>") < html.index(">Tarefas</span>")
+    status, item = request(browser, url, "/api/tasks", {"title": "Revisar", "request_id": uuid4().hex}, csrf=csrf)
+    assert status == 201 and item["folder"] == "inbox"
+    assert item["priority"] == 4 and item["responsible"] == "user"
+    assert [row["id"] for row in request(browser, url, "/api/tasks?view=undated&priority=4")[1]["items"]] == [item["id"]]
+    assert request(browser, url, f"/api/tasks/{item['id']}/run", {"request_id": uuid4().hex}, csrf=csrf)[0] == 503
+    assert request(browser, url, f"/api/tasks/{item['id']}/complete", {"request_id": uuid4().hex}, csrf=csrf)[1]["closed_at"]
+    assert request(browser, url, "/api/tasks?view=completed")[1]["items"][0]["id"] == item["id"]
+
+
+def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tmp_path):
+    url, _, cookies, _ = tasks_panel
+    run_browser_check(tmp_path, url, cookies, r"""
+        await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
+        await command('Page.navigate', {url: base + '/?section=tarefas'});
+        await waitFor("document.querySelector('[data-tasks-dates] [aria-current=date]')", 'A régua de datas não abriu.');
+        await evaluate(`document.querySelector('#tasks-quick-text').value = 'Revisar proposta amanhã';
+            document.querySelector('[data-tasks-quick]').requestSubmit()`);
+        await waitFor("document.querySelector('[data-tasks-dialog=edit]').open", 'A prévia da tarefa não abriu.');
+        await evaluate("document.querySelector('[data-tasks-editor]').requestSubmit()");
+        await waitFor("!document.querySelector('[data-tasks-dialog=edit]').open", 'A tarefa não foi salva.');
+        await evaluate(`document.querySelector('[data-tasks-dates] [aria-current=date]').nextElementSibling
+            .dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', shiftKey: true, bubbles: true}))`);
+        await waitFor("!document.querySelector('[data-tasks-range]').hidden", 'A opção de estender o período não apareceu.');
+        await evaluate("document.querySelector('[data-tasks-extend]').click()");
+        await waitFor("document.querySelector('[data-tasks-items]').textContent.includes('Revisar proposta')",
+            'A tarefa de amanhã não apareceu no período.');
+        await evaluate("document.querySelector('[aria-label=\"Concluir Revisar proposta\"]').click()");
+        await waitFor("document.querySelector('[data-tasks-items]').textContent.includes('Nenhuma tarefa')",
+            'A tarefa concluída ficou na lista aberta.');
+        await evaluate("document.querySelector('[data-tasks-view=completed]').click()");
+        await waitFor("document.querySelector('[data-tasks-items]').textContent.includes('Revisar proposta')",
+            'A tarefa não entrou em Concluídas.');
+        if (!await evaluate("document.documentElement.scrollWidth <= innerWidth")) throw Error('Tarefas transbordou no celular.');
+    """)

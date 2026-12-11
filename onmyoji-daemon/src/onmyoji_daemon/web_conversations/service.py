@@ -18,6 +18,9 @@ from urllib.parse import parse_qs, quote, urlsplit
 from ..codex_cli_configuration import CodexCliConfigurationError
 from ..codex_thread_lifecycle import apply_thread_lifecycle
 from ..setup_initial import load_system
+from ..tasks import TasksError
+from ..tasks.service import TasksService
+from ..tasks.web import TASK_PATH, dispatch as dispatch_tasks
 from ..state_layout import codex_home
 from ..config_publication import write_instance_text
 from .account_login import WebCodexLogin
@@ -803,7 +806,8 @@ class _Handler(BaseHTTPRequestHandler):
             if (target.scheme or target.netloc or target.fragment or len(target.query) > MAX_QUERY
                     or re.search(r"%(?![0-9A-Fa-f]{2})", target.query)):
                 raise ValueError
-            if not self.server.conversations_enabled and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH, CODEX_LOGIN_PATH):
+            task_path = TASK_PATH.fullmatch(target.path)
+            if not task_path and not self.server.conversations_enabled and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH, CODEX_LOGIN_PATH):
                 self._error(404, "not_found")
                 return
             allowed = None
@@ -826,11 +830,17 @@ class _Handler(BaseHTTPRequestHandler):
             if allowed is not None and self.command not in allowed.split(", "):
                 self._reply(405, {"error": {"code": "method_not_allowed"}}, allow=allowed)
                 return
-            params = parse_qs(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=6, errors="strict")
+            params = parse_qs(target.query, keep_blank_values=True, strict_parsing=True,
+                              max_num_fields=10 if task_path else 6, errors="strict")
             if any(len(values) != 1 for values in params.values()):
                 raise ValueError
             query = {field: values[0] for field, values in params.items()}
-            status, result = self._dispatch(principals[0], target.path, query)
+            if task_path:
+                if self.server.tasks is None:
+                    raise TasksError("O serviço de Tarefas está indisponível.", "service_unavailable")
+                status, result = dispatch_tasks(self.server.tasks, self, principals[0], target.path, query)
+            else:
+                status, result = self._dispatch(principals[0], target.path, query)
             if isinstance(result, _AttachmentDownload):
                 self._send_download(result)
                 return
@@ -843,6 +853,11 @@ class _Handler(BaseHTTPRequestHandler):
                 status = 400
             else:
                 status = 503
+            result = {"error": {"code": error.code, "message": str(error)}}
+        except TasksError as error:
+            status = {"not_found": 404, "service_unavailable": 503, "dictation_unavailable": 503,
+                      "conflict": 409, "revision_conflict": 409, "protected_folder": 409,
+                      "validation_required": 409, "execution_blocked": 409}.get(error.code, 400)
             result = {"error": {"code": error.code, "message": str(error)}}
         except WebConversationError as error:
             if error.code in RESET_ERROR_STATUS:
@@ -945,6 +960,11 @@ class WebConversationsServer:
         if self.endpoint.resolve() != self.endpoint:
             raise ValueError("Caminho de descoberta Web inválido.")
         self.server = _LocalServer(gateway, conversations_enabled)
+        try:
+            self.server.tasks = TasksService(self.server)
+        except (OSError, ValueError, sqlite3.Error):
+            self.server.tasks = None
+            gateway._diagnostic("tasks.unavailable", reason="repository_unavailable")
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True, name="web-conversations-http")
         self.maintain_conversations = conversations_enabled or maintenance_pending
         self.voice_replies = WebVoiceReplies(gateway) if conversations_enabled else None
@@ -958,6 +978,8 @@ class WebConversationsServer:
     def start(self):
         host, port = self.server.server_address
         self.thread.start()
+        if self.server.tasks is not None:
+            self.server.tasks.thread.start()
         write_instance_text(self.root, self.endpoint, json.dumps({"host": host, "port": port, "token": self.server.token,
             "max_attachment_bytes": channel_files(self.server.gateway.settings, "web").max_attachment_bytes}))
         if self.maintain_conversations:
@@ -990,6 +1012,8 @@ class WebConversationsServer:
                     self.server.shutdown()
                     self.thread.join(timeout=2)
                 self.server.server_close()
+                if self.server.tasks is not None:
+                    self.server.tasks.close()
                 if self.voice_replies is not None:
                     self.voice_replies.close()
                 if self.server.titles is not None:

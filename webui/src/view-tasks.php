@@ -1,0 +1,137 @@
+<?php
+
+declare(strict_types=1);
+
+?>
+<section class="tasks-page" data-tasks-workspace data-module="/<?= $escape($versionedAsset('tasks.js')) ?>"
+         data-csrf="<?= $escape($csrf) ?>" aria-labelledby="tasks-title">
+    <header class="tasks-header">
+        <h1 id="tasks-title">Tarefas</h1>
+        <div class="tasks-actions">
+            <button type="button" class="primary-button secondary-button" data-tasks-open="settings">Configurações</button>
+            <button type="button" class="primary-button" data-tasks-open="create">Nova tarefa</button>
+        </div>
+    </header>
+    <form class="tasks-quick" data-tasks-quick>
+        <label for="tasks-quick-text">Criação rápida</label>
+        <div class="tasks-actions">
+            <input id="tasks-quick-text" name="quick" maxlength="2000" required autocomplete="off" list="tasks-quick-options"
+                   placeholder="Revisar orçamento sexta às 9h">
+            <datalist id="tasks-quick-options"></datalist>
+            <button type="submit" class="primary-button">Revisar tarefa</button>
+        </div>
+        <div class="tasks-actions">
+            <label>Idioma do ditado <select data-tasks-language><option value="pt">Português</option><option value="en">Inglês</option></select></label>
+            <button type="button" class="primary-button secondary-button" data-tasks-dictation>Iniciar ditado</button>
+        </div>
+    </form>
+    <p class="tasks-feedback" data-tasks-feedback role="status" aria-live="polite"></p>
+    <p class="tasks-feedback" data-tasks-diagnostic role="status" hidden></p>
+    <div class="tasks-layout">
+        <nav class="tasks-views" aria-label="Visões de Tarefas">
+            <button type="button" data-tasks-view="period" aria-pressed="true">Por data</button>
+            <button type="button" data-tasks-view="undated" aria-pressed="false">Sem data</button>
+            <button type="button" data-tasks-view="completed" aria-pressed="false">Concluídas</button>
+            <div class="tasks-folder-header">
+                <h2>Pastas</h2>
+                <button type="button" data-tasks-open="folder">Nova pasta</button>
+            </div>
+            <div class="tasks-folders" data-tasks-folders></div>
+        </nav>
+        <section class="tasks-results" aria-label="Lista de tarefas">
+            <div data-tasks-calendar>
+                <div class="tasks-actions">
+                    <button type="button" data-tasks-today>Hoje</button>
+                    <button type="button" data-tasks-earlier aria-label="Mostrar dias anteriores">‹</button>
+                    <button type="button" data-tasks-later aria-label="Mostrar próximos dias">›</button>
+                    <span data-tasks-period aria-live="polite"></span>
+                </div>
+                <div class="tasks-dates" data-tasks-dates aria-label="Dias do período"></div>
+                <div class="tasks-range" data-tasks-range hidden>
+                    <button type="button" data-tasks-extend>Até esta data</button>
+                </div>
+            </div>
+            <details class="tasks-filters">
+                <summary>Filtros, agrupamento e ordenação</summary>
+                <div class="tasks-fields">
+                    <label>Pasta <select data-tasks-filter="folder"></select></label>
+                    <label>Projeto <select data-tasks-filter="project"></select></label>
+                    <label>Tag <select data-tasks-filter="tag"></select></label>
+                    <label>Responsável <select data-tasks-filter="responsible"><option value="">Todos</option><option value="user">Usuário</option><option value="agent">Agente</option></select></label>
+                    <label>Prioridade <select data-tasks-filter="priority"><option value="">Todas</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+                    <label>Estado <select data-tasks-filter="state"><option value="">Todos</option></select></label>
+                    <label>Agrupar por <select data-tasks-group><option value="date">Data</option><option value="folder">Pasta</option><option value="project">Projeto</option><option value="responsible">Responsável</option><option value="priority">Prioridade</option><option value="">Sem agrupamento</option></select></label>
+                    <label>Ordenar por <select data-tasks-sort><option value="date">Data e hora</option><option value="priority">Prioridade</option><option value="title">Título</option></select></label>
+                </div>
+            </details>
+            <div class="tasks-items" data-tasks-items>Carregando tarefas…</div>
+        </section>
+    </div>
+    <dialog class="tasks-dialog" data-tasks-dialog="edit" aria-labelledby="tasks-editor-title">
+        <form data-tasks-editor data-portal-guard-unsaved>
+            <header class="tasks-header"><h2 id="tasks-editor-title">Nova tarefa</h2></header>
+            <p class="tasks-feedback" data-tasks-editor-feedback role="status" hidden></p>
+            <label>Título <input name="title" maxlength="240" required></label>
+            <label>Descrição <textarea name="description" maxlength="6000" rows="2"></textarea></label>
+            <div class="tasks-fields">
+                <label>Pasta <select name="folder"></select></label>
+                <label>Projeto <select name="project"></select></label>
+                <label>Responsável <select name="responsible"><option value="user">Usuário</option><option value="agent">Agente</option></select></label>
+                <label>Prioridade <select name="priority"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+                <label>Data <input name="date" type="date"></label>
+                <label>Hora <input name="time" type="time"></label>
+                <label>Recorrência <select name="recurrence"><option value="">Nenhuma</option><option value="daily">Diária</option><option value="weekly">Semanal</option><option value="monthly">Mensal</option><option value="yearly">Anual</option></select></label>
+                <label data-tasks-weekday hidden>Dia da semana <select name="weekday"><option value="0">Segunda</option><option value="1">Terça</option><option value="2">Quarta</option><option value="3">Quinta</option><option value="4">Sexta</option><option value="5">Sábado</option><option value="6">Domingo</option></select></label>
+                <label data-tasks-month hidden>Mês <input name="month" type="number" min="1" max="12"></label>
+                <label data-tasks-day hidden>Dia <input name="day" type="number" min="1" max="31"></label>
+            </div>
+            <label>Tags <select name="tags" multiple size="3"></select></label>
+            <div class="tasks-actions"><input name="new_tag" maxlength="100" aria-label="Nome da nova tag"><button type="button" data-tasks-add-tag>Adicionar tag</button></div>
+            <div data-tasks-agent-fields hidden>
+                <label>Instruções de execução <textarea name="instructions" maxlength="6000" rows="3"></textarea></label>
+                <label>Regras de aceite <textarea name="acceptance" maxlength="6000" rows="3"></textarea></label>
+                <label class="tasks-checkbox"><input type="checkbox" name="requires_validation"> Exigir minha validação para concluir</label>
+            </div>
+            <footer class="tasks-actions">
+                <button type="button" class="primary-button secondary-button" data-tasks-cancel>Cancelar</button>
+                <button type="submit" class="primary-button">Salvar tarefa</button>
+            </footer>
+        </form>
+    </dialog>
+    <dialog class="tasks-dialog" data-tasks-dialog="details" aria-labelledby="tasks-detail-title">
+        <h2 id="tasks-detail-title" data-tasks-detail-title></h2>
+        <p data-tasks-detail-description></p>
+        <div class="tasks-actions" data-tasks-detail-actions></div>
+        <div data-tasks-detail-history></div>
+        <button type="button" class="primary-button secondary-button" data-tasks-cancel>Fechar</button>
+    </dialog>
+    <dialog class="tasks-dialog" data-tasks-dialog="settings" aria-labelledby="tasks-settings-title">
+        <form data-tasks-settings>
+            <h2 id="tasks-settings-title">Configurações de Tarefas</h2>
+            <label>Fuso horário <input name="timezone" list="tasks-timezones" required><datalist id="tasks-timezones"></datalist></label>
+            <label>Hora padrão de execução <input name="default_time" type="time" required></label>
+            <p class="tasks-feedback" role="status"></p>
+            <footer class="tasks-actions"><button type="button" class="primary-button secondary-button" data-tasks-cancel>Cancelar</button><button type="submit" class="primary-button">Salvar</button></footer>
+        </form>
+    </dialog>
+    <dialog class="tasks-dialog" data-tasks-dialog="folder" aria-labelledby="tasks-folder-title">
+        <form data-tasks-folder-form>
+            <h2 id="tasks-folder-title">Nova pasta</h2>
+            <label>Nome <input name="name" maxlength="100" required></label>
+            <label>Pasta superior <select name="parent"></select></label>
+            <p class="tasks-feedback" role="status"></p>
+            <footer class="tasks-actions"><button type="button" class="primary-button secondary-button" data-tasks-cancel>Cancelar</button><button type="submit" class="primary-button">Criar pasta</button></footer>
+        </form>
+    </dialog>
+    <dialog class="tasks-dialog" data-tasks-dialog="action" aria-labelledby="tasks-action-title">
+        <form data-tasks-action-form>
+            <h2 id="tasks-action-title"></h2>
+            <p data-tasks-action-description></p>
+            <label data-tasks-action-date hidden>Nova data <input type="date" name="date"></label>
+            <label data-tasks-action-outcome hidden>Resultado verificado <select name="outcome"><option value="finished">Finalizada</option><option value="failed">Falhou</option></select></label>
+            <label data-tasks-action-reason hidden>Motivo <textarea name="reason" rows="2" maxlength="300"></textarea></label>
+            <p class="tasks-feedback" role="status"></p>
+            <footer class="tasks-actions"><button type="button" class="primary-button secondary-button" data-tasks-cancel>Cancelar</button><button type="submit" class="primary-button" data-tasks-action-submit>Confirmar</button></footer>
+        </form>
+    </dialog>
+</section>

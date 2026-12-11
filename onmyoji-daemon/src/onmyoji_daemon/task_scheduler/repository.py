@@ -15,6 +15,7 @@ from .contracts import validate_definition
 from ..agent_notification.contract import uuid7
 from ..mcp.email.scheduling import MANAGED_BY
 from ..rpc import RpcError
+from ..tasks import SCHEDULE_PREFIX
 from ..telegram_persistence import GatewayStore
 
 
@@ -26,7 +27,11 @@ def definition_paths(directory: Path):
 def read_definition(path, workspace, now, script_timeout_seconds):
     if path.is_symlink():
         raise RpcError("Definição não pode ser link.", "invalid_schedule")
-    return validate_definition(tomllib.loads(path.read_text(encoding="utf-8")), workspace, now, script_timeout_seconds)
+    value = validate_definition(tomllib.loads(path.read_text(encoding="utf-8")), workspace, now, script_timeout_seconds)
+    action = value["action"]
+    if action["type"] == "delegated_task" and path.stem != SCHEDULE_PREFIX + action["task_id"]:
+        raise RpcError("Identificador reservado de Tarefas inválido.", "invalid_schedule")
+    return value
 
 
 def occurrence_page(db, identifier, offset, limit):
@@ -75,6 +80,9 @@ class TaskRepository:
                 self.db.execute("CREATE UNIQUE INDEX occurrence_one_active ON occurrences(definition_id) WHERE state IN ('reserved','running','uncertain')")
                 self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS occurrence_one_pending ON occurrences(definition_id) WHERE state='pending'")
                 self.db.execute("PRAGMA user_version=4")
+                # É seguro repetir a admissão de Tarefas com a mesma chave persistida.
+                self.db.execute("""UPDATE occurrences SET state='reserved',started_at=NULL
+                    WHERE state='running' AND json_extract(snapshot,'$.action.type')='delegated_task'""")
                 self.db.execute("UPDATE occurrences SET state='uncertain',reason='service_restarted' WHERE state='running'")
         except Exception:
             self.lease.close()
@@ -240,6 +248,13 @@ class TaskRepository:
             raise ValueError("invalid terminal state")
         with self.lock, self.db:
             self.db.execute("UPDATE occurrences SET state=?,result=?,reason=?,completed_at=? WHERE id=? AND state IN ('reserved','running')", (state, json.dumps(result, ensure_ascii=False), reason, iso(self.clock()), identifier))
+            self._reserved_here.discard(identifier)
+
+    def defer_task(self, identifier):
+        """Libera a admissão idempotente até o Gateway voltar a responder."""
+        with self.lock, self.db:
+            self.db.execute("""UPDATE occurrences SET state='reserved',started_at=NULL WHERE id=? AND state='running'
+                AND json_extract(snapshot,'$.action.type')='delegated_task'""", (identifier,))
             self._reserved_here.discard(identifier)
 
     def resolve(self, identifier, note, confirm):
