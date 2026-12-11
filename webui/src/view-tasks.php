@@ -8,8 +8,14 @@ declare(strict_types=1);
     <header class="tasks-header">
         <h1 id="tasks-title">Tarefas</h1>
         <div class="tasks-actions">
-            <button type="button" class="primary-button secondary-button" data-tasks-open="settings">Configurações</button>
-            <button type="button" class="primary-button" data-tasks-open="create">Nova tarefa</button>
+            <button type="button" class="primary-button secondary-button" data-tasks-open="settings" aria-label="Configurações">
+                <span class="tasks-action-label">Configurações</span>
+                <span class="tasks-action-icon" aria-hidden="true">&#9881;&#65038;</span>
+            </button>
+            <button type="button" class="primary-button" data-tasks-open="create" aria-label="Nova tarefa">
+                <span class="tasks-action-label">Nova tarefa</span>
+                <span class="tasks-action-icon" aria-hidden="true">+</span>
+            </button>
         </div>
     </header>
     <form class="tasks-quick" data-tasks-quick>

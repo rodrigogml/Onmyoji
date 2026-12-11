@@ -79,7 +79,12 @@
 .tasks-history-entry a, .tasks-history-entry button { justify-self: start; }
 .tasks-dialog [data-tasks-detail-history] > h3 { margin-block: 1rem 0.35rem; }
 
+.tasks-header .tasks-action-icon { display: none; }
+
 @media (max-width: 720px) {
+    .tasks-header .tasks-action-label { display: none; }
+    .tasks-header .tasks-action-icon { display: inline; font-size: 1.25rem; line-height: 1; }
+    .tasks-header .primary-button { min-width: 44px; min-height: 44px; }
     .tasks-layout { grid-template-columns: minmax(0, 1fr); }
     .tasks-views { display: flex; flex-wrap: wrap; }
     .tasks-folder-header { width: 100%; margin-top: 0.25rem; }
