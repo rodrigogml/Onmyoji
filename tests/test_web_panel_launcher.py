@@ -251,6 +251,14 @@ def test_tls_proxy_isolates_identity_blocks_direct_backend_and_preserves_forms(p
                 assert _request(port, start.READY_PATH, context=client)[0] == 404
                 assert _request(port, method="POST", context=client, headers={"Transfer-Encoding": "chunked"})[0] == 400
                 assert _request(port, method="POST", context=client, headers={"Content-Length": str(start.MAX_BODY_BYTES + 1)})[0] == 413
+                notes_body = json.dumps({"content": "a" * (3 * 1024 * 1024)})
+                status, body, _ = _request(port, "/?section=notas&api=upload", method="POST", context=client,
+                                           headers={"Content-Type": "application/json", "X-CSRF-Token": "notes-csrf"}, body=notes_body)
+                assert status == 200
+                forwarded = json.loads(body)
+                assert forwarded["csrf"] == "notes-csrf" and forwarded["body"] == notes_body
+                assert _request(port, "/?section=notas&api=upload", method="POST", context=client,
+                                headers={"Content-Length": str(start.MAX_EDITOR_BODY_BYTES + 1)})[0] == 413
             finally:
                 proxy.shutdown()
                 worker.join(timeout=5)

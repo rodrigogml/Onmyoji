@@ -46,7 +46,7 @@ from onmyoji_daemon.web_panel_origin import PanelOriginRegistration
 BACKEND_HOST = "127.0.0.1"
 READY_PATH = "/.onmyoji-panel-ready"
 MAX_BODY_BYTES = 2 * 1024 * 1024
-MAX_SKILL_BODY_BYTES = 8 * 1024 * 1024
+MAX_EDITOR_BODY_BYTES = 8 * 1024 * 1024
 MAX_APP_BODY_BYTES = 8 * 1024 * 1024
 MAX_SIGNATURE_BODY_BYTES = 12 * 1024 * 1024
 MAX_SKIN_BODY_BYTES = 6 * 1024 * 1024
@@ -192,7 +192,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         return headers
 
     def _request_body_length(
-        self, upload: bool, skills_api: bool = False, app_content: bool = False, skin_form: bool = False,
+        self, upload: bool, editor_api: bool = False, app_content: bool = False, skin_form: bool = False,
         *, signature: bool = False,
     ) -> int | None:
         lengths = self.headers.get_all("Content-Length", [])
@@ -201,7 +201,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         if lengths and not re.fullmatch(r"[0-9]{1,10}", lengths[0]):
             raise ValueError("Tamanho HTTP inválido.")
         length = int(lengths[0]) if lengths else 0
-        limit = MAX_APP_BODY_BYTES if app_content else MAX_SKILL_BODY_BYTES if skills_api else MAX_BODY_BYTES
+        limit = MAX_APP_BODY_BYTES if app_content else MAX_EDITOR_BODY_BYTES if editor_api else MAX_BODY_BYTES
         if skin_form:
             limit = MAX_SKIN_BODY_BYTES
         if signature:
@@ -257,12 +257,12 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             params = parse_qs(query, max_num_fields=64) if panel_path and self.command == "POST" else {}
-            skills_api = params.get("section") == ["skills"] and len(params.get("api", [])) == 1
+            editor_api = params.get("section") in (["skills"], ["notas"]) and len(params.get("api", [])) == 1
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             skin_form = params.get("section") == ["skin"] and "api" not in params and content_type == "multipart/form-data"
             signature = (params.get("section") == ["mcp-email"] and params.get("signature_prepare") == ["1"]
                          and content_type == "application/octet-stream")
-            length = self._request_body_length(upload, skills_api, app_content is not None, skin_form, signature=signature)
+            length = self._request_body_length(upload, editor_api, app_content is not None, skin_form, signature=signature)
             if app_content:
                 headers = self._app_headers()
         except PanelLaunchError:
