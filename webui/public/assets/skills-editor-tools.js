@@ -1,4 +1,5 @@
-import { button, element } from './skills-editor-dom.js';
+import { button, dialog, element } from './skills-editor-dom.js';
+import { alertLabels, formatFileSelection } from './skills-markdown.js';
 
 const svgNamespace = 'http://www.w3.org/2000/svg';
 const outlines = {
@@ -25,6 +26,9 @@ const outlines = {
     heading: 'M5 5v14m0-7h10m0-7v14m4-10h2m-1-1v9',
     bold: 'M7 12V5h5a3.5 3.5 0 0 1 0 7H7Zm0 0h6a3.5 3.5 0 0 1 0 7H7v-7Z',
     italic: 'M10 5h8M6 19h8m1-14-6 14',
+    underline: 'M6 4v7a6 6 0 0 0 12 0V4M4 21h16',
+    details: 'M4 5h16v14H4zM4 10h16m-12 4 2 2 2-2',
+    alert: 'M11 4 2.5 18.5A1 1 0 0 0 3.4 20h17.2a1 1 0 0 0 .9-1.5L13 4a1 1 0 0 0-2 0Zm1 5v4m0 3h.01',
     strike: 'M16 6.5A4.9 4.9 0 0 0 12.1 5C9.7 5 8 6.2 8 8c0 1.2.9 2.1 2 2.5M6 17.4c1.1 1.2 3 1.6 5.2 1.6 2.6 0 4.8-1.3 4.8-3.2 0-.8-.5-1.3-1.2-1.8M4 12h16',
     'inline-code': 'm8 8-4 4 4 4m8-8 4 4-4 4m-2-11-4 14',
     list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
@@ -37,6 +41,27 @@ const outlines = {
     'link-actions': 'm8 15-1 1a3 3 0 0 1-4.3-4.3L7 7.5a3 3 0 0 1 4.3 0m.7 4.5 4-4m0 5 4.2-4.3a3 3 0 1 0-4.3-4.3l-1 1m-1 10.5h6m-3-3v6',
     image: 'M4 4h16v16H4zM4 17l4.5-4.5 2.5 2.5 4-5L20 16M9.5 8.4h.01',
 };
+
+export async function applyMarkdownAction(root, editor, command, isCurrent) {
+    const selection = editor.state.selection.main;
+    if (command === 'fence' || command === 'details') {
+        const fence = command === 'fence';
+        const result = await dialog(root, {
+            title: fence ? 'Bloco de código' : 'Bloco recolhível', confirm: 'Inserir', keyboardAware: true,
+            controls: [{ name: 'value', label: fence ? 'Linguagem (opcional)' : 'Título', value: fence ? '' : 'Detalhes',
+                required: !fence, pattern: fence ? '[A-Za-z0-9_+#.\\-]{1,48}' : undefined, maxLength: fence ? 48 : 160 }],
+        });
+        if (result && isCurrent()) formatFileSelection(editor, command, result.value, selection);
+    } else if (command === 'alert') {
+        const field = element('label', 'form-field', 'Tipo de alerta');
+        const select = element('select');
+        select.name = 'kind';
+        for (const [kind, label] of Object.entries(alertLabels)) select.add(new Option(label, kind));
+        field.append(select);
+        const result = await dialog(root, { title: 'Alerta', confirm: 'Inserir', body: field });
+        if (result && isCurrent()) formatFileSelection(editor, command, result.kind, selection);
+    } else formatFileSelection(editor, command);
+}
 
 export function editorIcon(name) {
     const svg = document.createElementNS(svgNamespace, 'svg');

@@ -291,6 +291,8 @@ import { initializeDaemon } from './daemon-controls.js';
 
     function currentDestination() {
         const section = currentSection();
+        const notes = document.querySelector('#portal-view [data-notes-location]')?.dataset.notesLocation;
+        if (section === 'notas' && notes) return `${section}:${notes}`;
         const schedules = document.getElementById('portal-view')?.dataset.schedulesLocation;
         if (section === 'agendamentos' && schedules) return `${section}:${schedules}`;
         if (section === 'conversas' && document.querySelector('#portal-view [data-chat-landing]')) return '/';
@@ -312,6 +314,8 @@ import { initializeDaemon } from './daemon-controls.js';
         }
         const identifier = section === 'keepass' ? url.searchParams.get('profile')
             : section === 'skills' ? url.searchParams.get('skill')
+            : section === 'notas' ? (url.searchParams.get('notas_view') === 'lixeira' ? 'lixeira'
+                : /^[0-9a-f]{32}$/.test(url.searchParams.get('nota') ?? '') ? url.searchParams.get('nota') : null)
             : section === 'mcp-nfse' ? url.searchParams.get('vault_profile') : null;
         return identifier ? section + ':' + identifier : section;
     }
@@ -321,6 +325,33 @@ import { initializeDaemon } from './daemon-controls.js';
     let skillsHistoryIndex;
     let stopSkillPublications;
     let stopSkillCatalog;
+    let notesView;
+    let notesEditor;
+    let notesHistoryIndex;
+    let notesLocation;
+
+    async function initializeNotes(view) {
+        if (notesView === view) return;
+        notesEditor?.destroy();
+        notesEditor = undefined;
+        notesView = view;
+        const workspace = view?.querySelector('[data-notes-workspace]');
+        if (!workspace) return;
+        notesHistoryIndex = window.navigation?.currentEntry?.index;
+        notesLocation = location.href;
+        try {
+            const { mountNotes } = await import('/assets/notes.js');
+            if (notesView !== view || !view.isConnected) return;
+            notesEditor = mountNotes(workspace, {
+                nonce: document.querySelector('script[type="importmap"]')?.nonce || '',
+                open: (url) => navigate(new URL(url, location.href), true),
+            });
+        } catch {
+            if (notesView === view && view.isConnected) {
+                workspace.querySelector('[data-notes-status]').textContent = 'Não foi possível carregar Notas. Recarregue a página.';
+            }
+        }
+    }
 
     function rememberSkillsLocation() {
         skillsHistoryIndex = window.navigation?.currentEntry?.index;
@@ -453,9 +484,16 @@ import { initializeDaemon } from './daemon-controls.js';
     async function navigate(url, push) {
         const view = document.getElementById('portal-view');
         const previousDestination = currentDestination();
-        const editor = skillsEditor;
-        if (urlDestination(url) !== previousDestination && editor?.isDirty() && !await editor.confirmLeave()) {
+        const editor = skillsEditor ?? notesEditor;
+        const destination = urlDestination(url);
+        if (push && notesEditor && destination === previousDestination) return;
+        if (destination !== previousDestination && editor?.isDirty() && !await editor.confirmLeave()) {
             if (!push && skillsEditor === editor) restoreSkillsLocation(editor);
+            if (!push && notesEditor === editor) {
+                const index = window.navigation?.currentEntry?.index;
+                if (index >= 0 && notesHistoryIndex >= 0 && index !== notesHistoryIndex) history.go(notesHistoryIndex - index);
+                else history.pushState(history.state, '', notesLocation);
+            }
             return;
         }
         navigation?.abort();
@@ -547,6 +585,7 @@ import { initializeDaemon } from './daemon-controls.js';
             initializeDaemon(next);
             localizeScheduleTimes(next);
             void initializeSkills(next);
+            void initializeNotes(next);
             const historyHeading = next.querySelector('#schedule-history-title');
             if (historyHeading) {
                 historyHeading.focus({ preventScroll: true });
@@ -955,11 +994,11 @@ import { initializeDaemon } from './daemon-controls.js';
     });
     document.addEventListener('submit', (event) => {
         const form = event.target;
-        const editor = skillsEditor;
+        const editor = skillsEditor ?? notesEditor;
         if (form.matches('.admin-logout') && editor?.isDirty()) {
             event.preventDefault();
             void editor.confirmLeave().then((accepted) => {
-                if (accepted && skillsEditor === editor && form.isConnected) form.submit();
+                if (accepted && (skillsEditor ?? notesEditor) === editor && form.isConnected) form.submit();
             });
             return;
         }
@@ -1099,6 +1138,7 @@ import { initializeDaemon } from './daemon-controls.js';
     initializeDaemon(initialView);
     localizeScheduleTimes(initialView);
     void initializeSkills(initialView);
+    void initializeNotes(initialView);
     const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(() =>
         checkForUpdates(currentSection() === 'git' ? 'screen' : 'header')));
     if (document.readyState === 'complete') afterPaint();

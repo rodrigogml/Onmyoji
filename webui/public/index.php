@@ -23,6 +23,7 @@ preg_match('~\A/apps/(' . WEB_MINI_APP_SLUG . ')/?\z~D', $path, $miniAppLaunch);
 $opensMiniApp = webMiniAppSlug($miniAppLaunch[1] ?? null);
 $conversationApi = preg_match(WEB_CONVERSATIONS_PATH, $path) === 1 || preg_match(WEB_TASKS_PATH, $path) === 1;
 $skillsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'skills' && array_key_exists('api', $_GET);
+$notesApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'notas' && array_key_exists('api', $_GET);
 $daemonApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'daemon' && ($_GET['api'] ?? null) === 'daemon';
 $signaturePrepare = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-email' && ($_GET['signature_prepare'] ?? null) === '1';
 $emailMonitorEditor = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-email' && array_key_exists('monitor_editor', $_GET);
@@ -38,14 +39,14 @@ if (!$conversationApi && !in_array($method, ['GET', 'HEAD', 'POST'], true)) {
     exit;
 }
 
-if (!$conversationApi && !$skillsApi && !$opensMiniApp && isset($_GET['asset'])) {
+if (!$conversationApi && !$skillsApi && !$notesApi && !$opensMiniApp && isset($_GET['asset'])) {
     require_once __DIR__ . '/../src/skin.php';
     skinPublicAsset($root, skinLoad($root), $_GET['asset'], $method);
 }
 
 require __DIR__ . '/../src/auth.php';
 requireWebAdministrator(
-    $root, $secure, $method, $conversationApi || $skillsApi || $daemonApi || $signaturePrepare || $emailMonitorEditor,
+    $root, $secure, $method, $conversationApi || $skillsApi || $notesApi || $daemonApi || $signaturePrepare || $emailMonitorEditor,
     $opensMiniApp ? '/apps/' . $miniAppLaunch[1] : null,
 );
 
@@ -68,6 +69,10 @@ require __DIR__ . '/../src/portal.php';
 if ($skillsApi) {
     require __DIR__ . '/../src/skills-api.php';
     handleSkillsApi($root, $method, $secure, $_GET['api']);
+}
+if ($notesApi) {
+    require __DIR__ . '/../src/notes-api.php';
+    handleNotesApi($root, $method, $secure, $_GET['api']);
 }
 require __DIR__ . '/../src/update.php';
 require_once __DIR__ . '/../src/daemon-control.php';
@@ -121,6 +126,7 @@ $sections = [
     'mcp-nfse' => ['label' => 'NFS-e Nacional', 'group' => 'MCP: Integrações', 'icon' => 'file', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
     'tarefas' => ['label' => 'Tarefas', 'group' => '', 'icon' => 'schedule'],
+    'notas' => ['label' => 'Notas', 'group' => '', 'icon' => 'file'],
 ];
 $section = $_GET['section'] ?? 'conversas';
 if ($section === 'tuneis' && $method !== 'POST') {
@@ -158,6 +164,18 @@ if ($schedulerTab) {
     $returnToSection .= '&schedules_tab=service';
 }
 $selectedSkillId = $section === 'skills' ? ($_GET['skill'] ?? null) : null;
+$selectedNote = '';
+$notesTrash = false;
+if ($section === 'notas') {
+    $notesTrash = ($_GET['notas_view'] ?? null) === 'lixeira';
+    $note = $_GET['nota'] ?? '';
+    if (!$notesTrash && is_string($note) && preg_match('/\A[0-9a-f]{32}\z/', $note)) {
+        $selectedNote = $note;
+        $returnToSection .= '&nota=' . $selectedNote;
+    } elseif ($notesTrash) {
+        $returnToSection .= '&notas_view=lixeira';
+    }
+}
 if (is_string($selectedSkillId) && $selectedSkillId !== '') {
     $returnToSection .= '&skill=' . rawurlencode($selectedSkillId);
 }
@@ -615,6 +633,9 @@ $revision = '';
 $enabled = $isPublicationSettings || $isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
+    case 'notas':
+        $enabled = true;
+        break;
     case 'anexos':
     case 'audio':
     case 'telegram':

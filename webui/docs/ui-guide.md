@@ -93,6 +93,8 @@ Abra **Projetos** no menu principal para gerenciar os projetos. Cada projeto pod
 
 O compasso identifica **Projetos** no menu principal. Na lista de conversas, use a seta ao lado do total para recolher ou expandir cada seção.
 
+Abra **Notas** no menu principal para criar páginas e subpáginas, organizar a biblioteca e consultar versões. [Guia de Notas](notes.md)
+
 Ao usar um diretório próprio, clique no ícone **Procurar pasta** à direita do campo para navegar pelas unidades locais no Windows ou pela raiz no Linux. Em telas estreitas, **Verificar diretório** fica abaixo do campo, alinhado à direita. O seletor mostra pastas que a conta do Gateway consegue ler. **Escolher esta pasta** fica disponível quando a pasta atende ao modo de execução configurado. Salve o projeto para aplicar a escolha.
 
 Em **Ícone do projeto**, escolha um dos 28 símbolos reservados aos projetos. A grade mostra até três linhas e permite rolar para ver as demais. O símbolo aparece no cadastro, no cabeçalho da seção e no lugar do balão nos cartões das conversas vinculadas. O esquadro é o símbolo padrão.

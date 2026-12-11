@@ -1,9 +1,9 @@
 import {
-    Compartment, Decoration, EditorState, EditorView, StateField, WidgetType,
+    Compartment, Decoration, EditorSelection, EditorState, EditorView, StateEffect, StateField, WidgetType,
     bracketMatching, defaultKeymap, drawSelection, GFM, HighlightStyle,
     highlightActiveLine, highlightActiveLineGutter, history, historyKeymap, indentOnInput,
     json, keymap, lineNumbers, markdown, markdownLanguage, openSearchPanel,
-    search, searchKeymap, syntaxHighlighting, syntaxTree, tags,
+    codeLanguage, search, searchKeymap, syntaxHighlighting, syntaxTree, tags,
 } from './skills-code-editor.js';
 import { Marked } from './marked.js';
 import { normalizeLink } from './skills-editor-dom.js';
@@ -11,7 +11,17 @@ import { normalizeLink } from './skills-editor-dom.js';
 const parser = new Marked({ gfm: true });
 const modeExtension = new Compartment();
 const runtimeExtension = new Compartment();
-const alertLabels = { note: 'Nota', tip: 'Dica', important: 'Importante', warning: 'Aviso', caution: 'Atenção' };
+export const alertLabels = { note: 'Nota', tip: 'Dica', important: 'Importante', warning: 'Aviso', caution: 'Cuidado' };
+export const formatActions = [
+    ['bold', 'Negrito', 'bold'], ['italic', 'Itálico', 'italic'], ['underline', 'Sublinhado', 'underline'],
+    ['strike', 'Tachado', 'strike'], ['code', 'Código em linha', 'inline-code'],
+    ['list', 'Lista com marcadores', 'list'], ['numbered', 'Lista numerada', 'list-ordered'],
+    ['task', 'Lista de tarefas', 'list-checks'], ['quote', 'Citação', 'quote'],
+    ['fence', 'Bloco de código', 'code-block'], ['table', 'Inserir tabela', 'table'],
+    ['details', 'Bloco recolhível', 'details'], ['alert', 'Alerta', 'alert'],
+    ['link', 'Inserir link', 'link'], ['image', 'Inserir imagem', 'image'],
+];
+const toggleDetails = StateEffect.define();
 const visualStyles = new Map([
     ['StrongEmphasis', 'strong'], ['Emphasis', 'emphasis'], ['Strikethrough', 'strike'],
     ['InlineCode', 'code'], ['Link', 'link'], ['Autolink', 'link'], ['Image', 'image'],
@@ -141,14 +151,140 @@ class AlertLabel extends WidgetType {
     }
 }
 
+class DetailsToggle extends WidgetType {
+    constructor({ from, summary, title, closed }) {
+        super();
+        Object.assign(this, { from, summary, title, closed });
+    }
+
+    eq(other) {
+        return this.from === other.from && this.summary === other.summary && this.title === other.title && this.closed === other.closed;
+    }
+
+    toDOM(view) {
+        const header = document.createElement('div');
+        header.className = 'skills-md-details';
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'skills-tool-button';
+        toggle.setAttribute('aria-expanded', String(!this.closed));
+        toggle.textContent = this.title || 'Bloco recolhível';
+        toggle.addEventListener('click', () => view.dispatch({ effects: toggleDetails.of(this.from) }));
+        header.append(toggle);
+        if (!view.state.readOnly) {
+            const edit = document.createElement('button');
+            edit.type = 'button';
+            edit.className = 'skills-tool-button';
+            edit.textContent = 'Editar título';
+            edit.addEventListener('click', () => {
+                view.dispatch({ selection: { anchor: this.summary }, effects: this.closed ? toggleDetails.of(this.from) : [] });
+                view.focus();
+            });
+            header.append(edit);
+        }
+        return header;
+    }
+}
+
+function frontmatterEnd(source) {
+    const opening = /^---[ \t]*\n/.exec(source);
+    if (!opening) return 0;
+    const closing = /^(?:---|\.\.\.)[ \t]*(?:\n|$)/m.exec(source.slice(opening[0].length));
+    return closing ? opening[0].length + closing.index + closing[0].length : 0;
+}
+
+function frontmatterDecoration(state) {
+    const end = frontmatterEnd(state.doc.toString());
+    return end ? Decoration.set([Decoration.replace({ block: true }).range(0, end)]) : Decoration.none;
+}
+
+const hiddenFrontmatter = StateField.define({
+    create: frontmatterDecoration,
+    update(decorations, transaction) { return transaction.docChanged ? frontmatterDecoration(transaction.state) : decorations; },
+    provide: (field) => [EditorView.decorations.from(field), EditorView.atomicRanges.of((view) => view.state.field(field))],
+});
+
+const protectFrontmatter = EditorState.transactionFilter.of((transaction) => {
+    if (!transaction.docChanged) return transaction;
+    const boundary = frontmatterEnd(transaction.startState.doc.toString());
+    if (!boundary) return transaction;
+    let editsHeader = false;
+    transaction.changes.iterChangedRanges((from) => { if (from < boundary) editsHeader = true; });
+    if (editsHeader) return [];
+    if (boundary === transaction.startState.doc.length && transaction.startState.doc.sliceString(boundary - 1) !== '\n'
+        && transaction.newDoc.sliceString(boundary, boundary + 1) !== '\n') {
+        return [transaction, { changes: { from: boundary, insert: '\n' }, sequential: true }];
+    }
+    return transaction;
+});
+
+function decodeSummary(text) {
+    const escapes = { '&amp;': '&', '&lt;': '<', '&gt;': '>' };
+    return text.replace(/&amp;|&lt;|&gt;/g, (match) => escapes[match]);
+}
+
+function detailDecorations(state, closed, excluded, touches) {
+    const ranges = [];
+    const stack = [];
+    let codeBlock = 0;
+    for (let number = 1; number <= state.doc.lines; number += 1) {
+        const line = state.doc.line(number);
+        while (excluded[codeBlock]?.[1] <= line.from) codeBlock += 1;
+        if (line.from >= excluded[codeBlock]?.[0]) continue;
+        if (/^<details>\s*$/.test(line.text) && number < state.doc.lines) {
+            const summary = state.doc.line(number + 1);
+            const title = /^<summary>(.*?)<\/summary>\s*$/.exec(summary.text);
+            if (title) stack.push({ from: line.from, summary: summary.from + '<summary>'.length, headerEnd: summary.to, title: decodeSummary(title[1]) });
+        } else if (/^<\/details>\s*$/.test(line.text) && stack.length) {
+            const block = stack.pop();
+            if (!touches(block.from, block.headerEnd)) {
+                const folded = closed.has(block.from);
+                const widget = new DetailsToggle({ ...block, closed: folded });
+                ranges.push(Decoration.replace({ block: true, widget }).range(block.from, folded ? line.to : block.headerEnd));
+            }
+            if (!closed.has(block.from) && !touches(line.from, line.to)) {
+                ranges.push(Decoration.replace({ block: true }).range(line.from, line.to));
+            }
+        }
+    }
+    return ranges;
+}
+
+const closedDetails = StateField.define({
+    create: () => new Set(),
+    update(closed, transaction) {
+        const changes = transaction.effects.filter((effect) => effect.is(toggleDetails));
+        if (!transaction.docChanged && changes.length === 0) return closed;
+        const next = new Set([...closed].map((position) => transaction.changes.mapPos(position, 1)));
+        for (const change of changes) {
+            if (!next.delete(change.value)) next.add(change.value);
+        }
+        return next;
+    },
+});
+
 function markdownDecorations(state, file) {
     const ranges = [];
     const decoratedLines = new Set();
     const alertMarkers = new Set();
     const references = linkReferences(state);
+    const code = [];
+    const underline = [];
     const touches = (from, to) => state.selection.ranges.some((range) => range.from <= to && range.to >= from);
     syntaxTree(state).iterate({
         enter(node) {
+            if (['FencedCode', 'CodeBlock'].includes(node.name)) code.push([node.from, node.to]);
+            if (node.name === 'HTMLTag') {
+                const html = state.sliceDoc(node.from, node.to).toLowerCase();
+                if (html === '<u>') underline.push({ from: node.from, to: node.to });
+                if (html === '</u>' && underline.length) {
+                    const start = underline.pop();
+                    if (start.to < node.from) ranges.push(Decoration.mark({ class: 'skills-md-underline' }).range(start.to, node.from));
+                    if (!touches(start.from, node.to)) {
+                        ranges.push(Decoration.replace({}).range(start.from, start.to), Decoration.replace({}).range(node.from, node.to));
+                    }
+                }
+            }
             if (node.name === 'Blockquote') {
                 const line = state.doc.lineAt(node.from);
                 const alert = /^(\s*>\s*)\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.exec(line.text);
@@ -172,10 +308,10 @@ function markdownDecorations(state, file) {
             if (node.name === 'Link' && alertMarkers.has(node.from)) return false;
             if (node.name === 'Image' && file.imageUrl && !touches(node.from, node.to)) {
                 const address = destinationFrom(node.node, state, references);
-                const linked = address && normalizeLink(file.path, address.url);
-                if (linked?.path && /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(linked.path)) {
+                const url = address && file.imageUrl(address.url);
+                if (url) {
                     const label = /^!\[([^\]]*)\]/.exec(state.sliceDoc(node.from, node.to))?.[1] || '';
-                    const widget = new ImagePreview(file.imageUrl(linked.path), label, node.from);
+                    const widget = new ImagePreview(url, label, node.from);
                     ranges.push(Decoration.replace({ widget }).range(node.from, node.to));
                     return false;
                 }
@@ -226,6 +362,7 @@ function markdownDecorations(state, file) {
             }
         },
     });
+    ranges.push(...detailDecorations(state, state.field(closedDetails, false) ?? new Set(), code, touches));
     return Decoration.set(ranges, true);
 }
 
@@ -234,20 +371,24 @@ function modeFor(mode, file) {
         file.visualMarkdown ??= StateField.define({
             create: (state) => markdownDecorations(state, file),
             update(decorations, transaction) {
-                if (transaction.docChanged || transaction.selection || syntaxTree(transaction.startState) !== syntaxTree(transaction.state)) {
+                if (transaction.docChanged || transaction.selection || transaction.effects.some((effect) => effect.is(toggleDetails))
+                    || syntaxTree(transaction.startState) !== syntaxTree(transaction.state)) {
                     return markdownDecorations(transaction.state, file);
                 }
                 return decorations;
             },
             provide: (field) => EditorView.decorations.from(field),
         });
-        return [EditorView.editorAttributes.of({ class: 'skills-md-editor' }), file.visualMarkdown];
+        return [EditorView.editorAttributes.of({ class: 'skills-md-editor' }), sourceHighlighting,
+            closedDetails, file.visualMarkdown, file.protectFrontmatter ? [hiddenFrontmatter, protectFrontmatter] : []];
     }
     return [lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), sourceHighlighting];
 }
 
 function languageFor(file) {
-    if (file.kind === 'markdown' || file.kind === 'proposal') return markdown({ base: markdownLanguage, extensions: [GFM] });
+    if (file.kind === 'markdown' || file.kind === 'proposal') {
+        return markdown({ base: markdownLanguage, extensions: [GFM], codeLanguages: codeLanguage });
+    }
     return /\.json$/i.test(file.path) ? json() : [];
 }
 
@@ -375,8 +516,11 @@ function linkGestures(file, openLink) {
     });
 }
 
-export function attachFileEditor(parent, file, { nonce, imageUrl, onChange, onOpenLink, onSave }) {
-    file.imageUrl = imageUrl;
+export function attachFileEditor(parent, file, { nonce, imageUrl, resolveImage, onChange, onOpenLink, onSave }) {
+    file.imageUrl = resolveImage || (imageUrl && ((address) => {
+        const linked = normalizeLink(file.path, address);
+        return linked?.path && /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(linked.path) ? imageUrl(linked.path) : null;
+    }));
     let view;
     const updateFile = EditorView.updateListener.of((update) => {
         file.editorState = update.state;
@@ -384,6 +528,12 @@ export function attachFileEditor(parent, file, { nonce, imageUrl, onChange, onOp
     });
     const bindings = keymap.of([
         { key: 'Mod-s', run: () => { onSave(); return true; } },
+        { key: 'Mod-a', run: (editor) => {
+            const boundary = file.mode === 'md' && file.protectFrontmatter && frontmatterEnd(editor.state.doc.toString());
+            if (!boundary) return false;
+            editor.dispatch({ selection: EditorSelection.single(boundary, editor.state.doc.length) });
+            return true;
+        } },
         ...[['Mod-b', 'bold'], ['Mod-i', 'italic']].map(([key, command]) => ({ key, run: (editor) => {
             if (!file.editable || !['markdown', 'proposal'].includes(file.kind)) return false;
             formatFileSelection(editor, command);
@@ -404,6 +554,7 @@ export function attachFileEditor(parent, file, { nonce, imageUrl, onChange, onOp
     } else {
         file.editorState = EditorState.create({
             doc: file.draft,
+            selection: { anchor: file.mode === 'md' && file.protectFrontmatter ? frontmatterEnd(file.draft) : 0 },
             extensions: [
                 nonce ? EditorView.cspNonce.of(nonce) : [], EditorView.lineWrapping,
                 EditorState.readOnly.of(!file.editable), EditorView.editable.of(file.editable),
@@ -420,7 +571,10 @@ export function attachFileEditor(parent, file, { nonce, imageUrl, onChange, onOp
 
 export function switchFileEditorMode(view, file, mode) {
     file.mode = mode;
-    view.dispatch({ effects: [modeExtension.reconfigure(modeFor(mode, file)), EditorView.scrollIntoView(view.state.selection.main.head)] });
+    const anchor = view.state.selection.main.head;
+    const boundary = mode === 'md' && file.protectFrontmatter ? frontmatterEnd(view.state.doc.toString()) : 0;
+    view.dispatch({ selection: anchor < boundary ? { anchor: boundary } : undefined,
+        effects: [modeExtension.reconfigure(modeFor(mode, file)), EditorView.scrollIntoView(Math.max(anchor, boundary))] });
 }
 
 export function findInFile(view) {
@@ -452,7 +606,13 @@ export function formatFileSelection(view, command, value, range = view.state.sel
     const text = view.state.sliceDoc(range.from, range.to);
     const wraps = { bold: '**', italic: '_', strike: '~~', code: '`' };
     const wrap = wraps[command];
-    if (wrap) {
+    if (command === 'underline') {
+        const content = text || 'texto';
+        if (range.from >= 3 && view.state.sliceDoc(range.from - 3, range.from) === '<u>'
+            && view.state.sliceDoc(range.to, range.to + 4) === '</u>') {
+            replaceSelection(view, content, 0, content.length, { from: range.from - 3, to: range.to + 4 });
+        } else replaceSelection(view, `<u>${content}</u>`, 3, content.length, range);
+    } else if (wrap) {
         const content = text || 'texto';
         if (view.state.sliceDoc(Math.max(0, range.from - wrap.length), range.from) === wrap
             && view.state.sliceDoc(range.to, range.to + wrap.length) === wrap) {
@@ -468,7 +628,20 @@ export function formatFileSelection(view, command, value, range = view.state.sel
     } else if (command === 'table') {
         replaceSelection(view, '\n| Coluna 1 | Coluna 2 |\n| --- | --- |\n| Valor 1 | Valor 2 |\n', 3, 8, range);
     } else if (command === 'fence') {
-        replaceSelection(view, `\n\`\`\`\n${text || 'código'}\n\`\`\`\n`, 5, (text || 'código').length, range);
+        const language = /^[a-z\d_+#.-]{1,48}$/i.test(value) ? value : '';
+        let width = 3;
+        for (const [part] of text.matchAll(/`+/g)) width = Math.max(width, part.length + 1);
+        const fence = '`'.repeat(width);
+        replaceSelection(view, `\n${fence}${language}\n${text || 'código'}\n${fence}\n`, fence.length + language.length + 2, (text || 'código').length, range);
+    } else if (command === 'details') {
+        const title = (value?.trim() || 'Detalhes').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const start = `\n<details>\n<summary>${title}</summary>\n\n`;
+        replaceSelection(view, `${start}${text || 'Conteúdo'}\n\n</details>\n`, start.length, (text || 'Conteúdo').length, range);
+    } else if (command === 'alert') {
+        const kind = Object.hasOwn(alertLabels, value) ? value.toUpperCase() : 'NOTE';
+        const start = `\n> [!${kind}]\n`;
+        const lines = (text || 'Texto do alerta').split('\n').map((line) => `> ${line}`).join('\n');
+        replaceSelection(view, `${start}${lines}\n`, start.length + 2, lines.length - 2, range);
     } else {
         const from = view.state.doc.lineAt(range.from).from;
         const to = view.state.doc.lineAt(Math.max(range.from, range.to - 1)).to;

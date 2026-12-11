@@ -2,8 +2,8 @@ import { showPortalNotification } from './portal-notifications.js';
 import { bindPanelResize } from './panel-resize.js';
 import { button, dialog, element, leafName, normalizeLink } from './skills-editor-dom.js';
 import { showFileDiffDialog } from './file-diff.js';
-import { blockStyleMenu, withEditorIcon } from './skills-editor-tools.js';
-import { attachFileEditor, fileBlockStyle, findInFile, formatFileSelection, linkAt, scrollToMarkdownHeading, switchFileEditorMode } from './skills-markdown.js';
+import { applyMarkdownAction, blockStyleMenu, withEditorIcon } from './skills-editor-tools.js';
+import { attachFileEditor, fileBlockStyle, findInFile, formatActions, formatFileSelection, linkAt, scrollToMarkdownHeading, switchFileEditorMode } from './skills-markdown.js';
 import { mountReview } from './skills-review.js';
 import { mountFileTree } from './skills-tree.js';
 import { mountSkillsEditorViewport } from './skills-editor-viewport.js';
@@ -11,13 +11,6 @@ import { changed, definitionPath, hasSkillDrafts, skillRequester, skillsEndpoint
 
 const mounts = new WeakMap();
 const unsavedReviewChecks = new Set();
-const formatActions = [
-    ['bold', 'Negrito', 'bold'], ['italic', 'Itálico', 'italic'], ['strike', 'Tachado', 'strike'], ['code', 'Código em linha', 'inline-code'],
-    ['list', 'Lista com marcadores', 'list'], ['numbered', 'Lista numerada', 'list-ordered'], ['task', 'Lista de tarefas', 'list-checks'],
-    ['quote', 'Citação', 'quote'], ['fence', 'Bloco de código', 'code-block'], ['table', 'Inserir tabela', 'table'],
-    ['link', 'Inserir link', 'link'], ['image', 'Inserir imagem', 'image'],
-];
-
 window.addEventListener('beforeunload', (event) => {
     if (!hasSkillDrafts() && ![...unsavedReviewChecks].some((hasEdits) => hasEdits())) return;
     event.preventDefault();
@@ -536,7 +529,10 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
                         const selection = editor.state.selection.main;
                         const label = editor.state.sliceDoc(selection.from, selection.to) || '';
                         void editLink(file, command, selection, label);
-                    } else formatFileSelection(editor, command);
+                    } else {
+                        const activeEditor = editor;
+                        void applyMarkdownAction(root, editor, command, () => editor === activeEditor);
+                    }
                 });
                 const shortcuts = command === 'bold' ? 'Control+B Meta+B' : command === 'italic' ? 'Control+I Meta+I' : undefined;
                 mdToolbar.append(withEditorIcon(input, icon, label, { shortcuts }));
@@ -556,6 +552,7 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
         }
 
         editing = file;
+        file.protectFrontmatter = file.path === definitionPath;
         editor = attachFileEditor(surface, file, {
             nonce: root.dataset.editorNonce,
             imageUrl: (path) => skillsEndpoint(skill, 'asset', { path, inline: '1' }),
@@ -609,7 +606,7 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
                 if (editing === file && editor) {
                     const anchor = Math.min(editor.state.selection.main.head, file.content.length);
                     editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: file.content },
-                        selection: { anchor }, userEvent: 'input.skills-confirmed-save' });
+                        selection: { anchor }, userEvent: 'input.skills-confirmed-save', filter: false });
                 } else {
                     file.draft = file.content;
                     file.editorState = undefined;

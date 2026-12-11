@@ -233,7 +233,15 @@ def _normalized(text: str) -> str:
     return text.replace('\r\n', '\n').replace('\r', '\n')
 
 
-def encode_edited_text(text: object, original: bytes | None = None) -> bytes:
+def _frontmatter(text: str) -> str:
+    opening = re.match(r'---[ \t]*(?:\r\n|\r|\n)', text)
+    if not opening:
+        return ''
+    closing = re.search(r'(?:\A|(?<=[\r\n]))(?:---|\.\.\.)[ \t]*(?=[\r\n]|\Z)', text[opening.end():])
+    return text[:opening.end() + closing.end()] if closing else ''
+
+
+def encode_edited_text(text: object, original: bytes | None = None, *, preserve_frontmatter: bool = False) -> bytes:
     """Preserva a codificação e as quebras de linha de um documento editado."""
     if not isinstance(text, str):
         raise SkillEditorError('invalid_input', 'O conteúdo precisa ser texto.')
@@ -255,6 +263,10 @@ def encode_edited_text(text: object, original: bytes | None = None) -> bytes:
             if count > 0:
                 inherited[result:result + count] = endings[origin:origin + count]
         normalized = ''.join(line + ending for line, ending in zip(new_lines, inherited)) + new_lines[-1]
+    if preserve_frontmatter:
+        previous_header, new_header = _frontmatter(previous), _frontmatter(normalized)
+        if previous_header and _normalized(previous_header) == _normalized(new_header):
+            normalized = previous_header + normalized[len(new_header):]
     bom, encoding = _text_format(original or b'')
     try:
         data = bom + normalized.encode(encoding)
@@ -785,8 +797,8 @@ def _save(root: Path, skill_root: Path, path: Path, payload: dict, *, prepare: b
     previous_revision = revision_bytes(original)
     if not _revision_match(previous_revision, payload.get('revision')):
         raise _stale()
-    data = encode_edited_text(payload.get('content'), original)
     relative = relative_path(skill_root, path)
+    data = encode_edited_text(payload.get('content'), original, preserve_frontmatter=relative == 'SKILL.md')
     if kind == 'markdown':
         ticket = _confirmation(payload, relative, previous_revision, data)
         if prepare:

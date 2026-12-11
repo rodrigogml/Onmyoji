@@ -35,6 +35,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
     <?php require __DIR__ . '/view-tasks.php'; ?>
 <?php elseif ($section === 'skills') : ?>
     <?php require __DIR__ . '/view-skills.php'; ?>
+<?php elseif ($section === 'notas') : ?>
+    <?php require __DIR__ . '/view-notes.php'; ?>
 <?php else : ?>
 <?php if ($isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'mcp-email', 'mcp-ssh', 'mcp-vintem', 'mcp-nfse', 'git', 'daemon', 'agendamentos'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>

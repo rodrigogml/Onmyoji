@@ -8,6 +8,7 @@ from pathlib import Path
 import secrets
 import shutil
 import socket
+import sqlite3
 import subprocess
 import os
 import re
@@ -295,6 +296,17 @@ class Supervisor:
                 # Uma integração indisponível não encerra a supervisão local.
                 continue
 
+    def _maintain_notes(self) -> None:
+        from .notes.service import Notes, NotesError
+
+        notes = Notes(self.onmyoji_root)
+        while not self.stop_event.is_set():
+            try:
+                notes.maintain()
+            except (NotesError, OSError, sqlite3.Error):
+                logging.getLogger(__name__).warning("Não foi possível executar a manutenção de Notas.")
+            self.stop_event.wait(3600)
+
     def _call_service(self, name: str, method: str, params: dict[str, Any], timeout: float = 5, skip_busy: bool = False) -> Any:
         """Serializa chamadas por serviço e permite pular RPCs de negócio ocupados."""
         service = self.services[name]
@@ -507,6 +519,7 @@ class Supervisor:
         gitignore_thread = threading.Thread(target=self._report_gitignore_diagnostics, name="onmyoji-gitignore", daemon=True)
         recovery_thread = threading.Thread(target=self._recover_enabled_services, name="onmyoji-recovery", daemon=True)
         publication_thread = threading.Thread(target=self._reconcile_publications, name="onmyoji-publications", daemon=True)
+        notes_thread = threading.Thread(target=self._maintain_notes, name="onmyoji-notes", daemon=True)
         started_threads: list[threading.Thread] = []
         try:
             for service in self.services.values():
@@ -523,7 +536,7 @@ class Supervisor:
                 if service.enabled:
                     self.start(name)
             if not self.stop_event.is_set():
-                for thread in (recovery_thread, publication_thread):
+                for thread in (recovery_thread, publication_thread, notes_thread):
                     thread.start()
                     started_threads.append(thread)
             self.stop_event.wait()

@@ -32,7 +32,7 @@ export function applySourceEdits(source, edits) {
 export function applyDefinitionDraftEdits(file, edits) {
     if (edits.length === 0) return;
     if (file.editorState) {
-        file.editorState = file.editorState.update({ changes: edits, userEvent: 'input.skills-metadata' }).state;
+        file.editorState = file.editorState.update({ changes: edits, userEvent: 'input.skills-metadata', filter: false }).state;
         file.draft = file.editorState.doc.toString();
     } else {
         file.draft = applySourceEdits(file.draft, edits);
