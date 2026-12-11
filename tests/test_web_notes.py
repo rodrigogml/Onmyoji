@@ -67,6 +67,13 @@ def test_notes_flow_at_desktop_and_mobile_widths(tmp_path):
             const heading = 'document.querySelector("[data-notes-document] h2")?.textContent';
             await waitFor("document.querySelector('[data-notes-tree]')?.textContent.includes('biblioteca está vazia')", 'A biblioteca não abriu.');
             await click('[data-notes-create]', 'Nova nota');
+            await waitFor(`(() => {
+                const modal = document.querySelector('dialog[open]');
+                const cancel = modal?.querySelector('.skills-dialog-footer .skills-tool-button');
+                const confirm = modal?.querySelector('button[type=submit]');
+                return cancel && getComputedStyle(modal.querySelector('.skills-dialog-footer')).display === 'flex'
+                    && Math.abs(cancel.offsetHeight - confirm.offsetHeight) <= 1;
+            })()`, 'O diálogo de Notas não carregou os estilos compartilhados.');
             await waitFor(form, 'A criação de nota não abriu o formulário.');
             await evaluate(`${form}.elements.title.value = 'Pesquisa'; ${form}.requestSubmit()`);
             try {

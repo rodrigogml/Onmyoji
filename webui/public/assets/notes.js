@@ -344,7 +344,7 @@ export function mountNotes(root, { nonce, open }) {
         required.type = 'checkbox';
         required.name = 'review';
         required.checked = current.review_required;
-        const controls = element('div');
+        const controls = element('div', 'notes-dialog-stack');
         const check = element('label', 'notes-policy-check');
         check.append(required, document.createTextNode('Revisar alterações do agente'));
         controls.append(field('Acesso a esta nota', access), check);
@@ -380,7 +380,7 @@ export function mountNotes(root, { nonce, open }) {
         const { versions } = await request('history', { id: note.id });
         const versionChoice = select('number', versions.map((entry) => [entry.number,
             `Versão ${entry.number} · ${date.format(entry.created_at * 1000)} · ${origins[entry.origin] || origins.user}${entry.current ? ' · Atual' : ''}`]));
-        const panel = element('div');
+        const panel = element('div', 'notes-dialog-stack');
         const preview = element('div', 'notes-reading notes-version-preview');
         panel.append(field('Versão', versionChoice), preview);
         async function showVersion() {
@@ -407,10 +407,10 @@ export function mountNotes(root, { nonce, open }) {
         if (removed) open(trashUrl);
     }
 
-    function action(text, callback, options) {
+    function action(text, callback, { primary = false, toolbar = false } = {}) {
         return button(text, () => {
             Promise.resolve().then(callback).catch((error) => announce(error, true));
-        }, options);
+        }, { primary: !toolbar, className: primary || toolbar ? '' : 'secondary-button' });
     }
 
     function showPage(page, editing = false) {
@@ -467,12 +467,12 @@ export function mountNotes(root, { nonce, open }) {
                 const active = editor;
                 return applyMarkdownAction(root, active, command, () => active === editor);
             };
-            toolbar.append(withEditorIcon(action(label, run), icon, label));
+            toolbar.append(withEditorIcon(action(label, run, { toolbar: true }), icon, label));
         }
         toolbar.append(withEditorIcon(action('Abrir link', () => {
             const target = linkAt(editor);
             if (target) return openEditorLink(target.url);
-        }), 'link-actions', 'Abrir link'));
+        }, { toolbar: true }), 'link-actions', 'Abrir link'));
         updateEditor();
         editor.focus();
     }

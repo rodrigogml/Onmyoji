@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 $renderPageHeader('file', 'Notas');
 ?>
+<link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills.css')) ?>">
 <link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills-editor.css')) ?>">
 <link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills-editor-tools.css')) ?>">
 <link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('notes.css')) ?>">
@@ -27,7 +28,7 @@ $renderPageHeader('file', 'Notas');
         <nav aria-label="Páginas de Notas" data-notes-tree></nav>
     </aside>
     <div class="notes-main">
-        <a class="notes-mobile-back" href="?section=notas">Voltar à biblioteca</a>
+        <a class="primary-button secondary-button notes-mobile-back" href="?section=notas">Voltar à biblioteca</a>
         <p class="notes-status" data-notes-status role="status">Carregando Notas…</p>
         <div class="notes-document" data-notes-document></div>
     </div>
