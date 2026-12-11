@@ -69,15 +69,22 @@ def _title_from_output(output: Path) -> str | None:
 
 def generate_title(root: Path, text: str, model: str, effort: str) -> str | None:
     """Executa uma única resposta estruturada e efêmera com a autenticação existente."""
+    return adapt_message(root, {"mensagem": text[:_MAX_PROMPT]}, model, effort,
+                         instructions=_TITLE_INSTRUCTIONS, schema_document=_TITLE_SCHEMA,
+                         timeout=_TITLE_TIMEOUT, read_output=_title_from_output)
+
+
+def adapt_message(root, payload, model, effort, *, instructions, schema_document, timeout, read_output):
+    """Executa adaptação textual isolada com o Codex autenticado da instância."""
     launch = CodexLaunch.from_system(root)
     working_root = root.resolve() / "tmp" / "web-ui"
     if working_root.resolve() != working_root:
         return None
-    with TemporaryDirectory(prefix="conversation-title-", dir=working_root) as directory:
+    with TemporaryDirectory(prefix="message-adaptation-", dir=working_root) as directory:
         workspace = Path(directory)
         schema = workspace / "schema.json"
-        schema.write_text(json.dumps(_TITLE_SCHEMA), encoding="utf-8")
-        output = workspace / "title.json"
+        schema.write_text(json.dumps(schema_document), encoding="utf-8")
+        output = workspace / "output.json"
         command = [
             launch.executable, "exec", "--sandbox", "read-only", "--ephemeral",
             "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
@@ -85,7 +92,7 @@ def generate_title(root: Path, text: str, model: str, effort: str) -> str | None
             "--config", 'approval_policy="never"', "--config", 'web_search="disabled"',
             "--config", "check_for_update_on_startup=false", "--config", "project_doc_max_bytes=0",
             "--config", "project_root_markers=[]", "--config", "mcp_servers={}",
-            "--config", "developer_instructions=" + json.dumps(_TITLE_INSTRUCTIONS, ensure_ascii=False),
+            "--config", "developer_instructions=" + json.dumps(instructions, ensure_ascii=False),
             "--disable", "apps", "--disable", "computer_use", "--disable", "goals",
             "--disable", "hooks", "--disable", "image_generation", "--disable", "memories",
             "--disable", "multi_agent", "--disable", "multi_agent_v2",
@@ -95,11 +102,11 @@ def generate_title(root: Path, text: str, model: str, effort: str) -> str | None
             command.extend(("--config", "model_reasoning_effort=" + json.dumps(effort)))
         command.append("-")
         result = subprocess.run(command, cwd=workspace, env=launch.environment(),
-                                input=json.dumps({"mensagem": text[:_MAX_PROMPT]}, ensure_ascii=False),
+                                input=json.dumps(payload, ensure_ascii=False),
                                 encoding="utf-8", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                timeout=_TITLE_TIMEOUT, check=False,
+                                timeout=timeout, check=False,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return _title_from_output(output) if result.returncode == 0 else None
+        return read_output(output) if result.returncode == 0 else None
 
 
 class WebConversationTitles:

@@ -10,8 +10,9 @@ import time
 
 from ..mcp.eccovox.service import EccoVoxService
 from ..execution_gateway.media_policy import channel_audio, channel_files
-from ..telegram_formatting import plain_text
 from .attachments import MAX_RETAINED_ATTACHMENTS, PreparedAttachment, WebAttachmentFiles
+from .narration import prepare_narration
+from .repository import WebConversationError
 
 
 class WebVoiceReplies:
@@ -38,23 +39,48 @@ class WebVoiceReplies:
                 pass
             self.closed.wait(1)
 
+    def request(self, owner: str, conversation: str, message: str) -> dict:
+        with self.web._write():
+            self.web._owned(owner, conversation)
+            target = self.web.db.execute("""SELECT m.voice_state FROM web_messages m
+                JOIN web_conversations w ON w.id=m.conversation_id
+                JOIN inbox_items i ON i.id=m.inbox_id AND i.chat_id=w.gateway_id AND i.origin='web'
+                WHERE m.conversation_id=? AND m.id=? AND m.role='assistant' AND m.state='completed'
+                AND m.intermediate=0 AND m.log_only=0""", (conversation, message)).fetchone()
+            if target is None:
+                raise WebConversationError("not_found", "Resposta não encontrada.")
+            if target[0] not in {"ready", "pending"}:
+                if not channel_audio(self.gateway.settings, "web").voice_enabled:
+                    raise WebConversationError("voice_unavailable", "Habilite a síntese em Áudio das conversas Web.")
+                self.web.db.execute("UPDATE web_messages SET voice_state='pending',updated_at=? WHERE id=?",
+                                    (time.time(), message))
+            return self.web._message(conversation, message)
+
     def process_next(self) -> bool:
         with self.web.store.lock:
-            task = self.web.db.execute("""SELECT id,text FROM web_messages WHERE voice_state='pending'
+            task = self.web.db.execute("""SELECT id,text,blocks FROM web_messages WHERE voice_state='pending'
                 ORDER BY created_at,id LIMIT 1""").fetchone()
         if not task:
             return False
-        message, text = task
+        message, text, serialized = task
         settings = self.gateway.settings
         policy, voice = channel_files(settings, "web"), channel_audio(settings, "web")
         files = WebAttachmentFiles(settings.root, settings.project)
         prepared = None
         try:
             if voice.voice_enabled:
-                speech = plain_text(text).strip()
+                speech = prepare_narration(self.gateway, voice, text, json.loads(serialized) if serialized else None)
+                if not speech or self.closed.is_set() or self.gateway.stop_event.is_set():
+                    if not self.closed.is_set() and not self.gateway.stop_event.is_set():
+                        self._finish(message, None)
+                    return True
                 excerpt = len(speech) > voice.voice_max_text
+                if excerpt:
+                    limit = voice.voice_max_text
+                    end = max(speech.rfind(mark, limit // 2, limit) for mark in (". ", "! ", "? ", "\n"))
+                    speech = speech[:end + 1] if end >= 0 else speech[:limit]
                 audio = EccoVoxService(settings.root).speech_bytes(
-                    voice.voice_profile, speech[:voice.voice_max_text], voice.voice_format,
+                    voice.voice_profile, speech, voice.voice_format,
                     voice=voice.voice_name or None, language=voice.voice_language or None, speed=voice.voice_speed)
                 if 0 < len(audio) <= min(policy.max_outbound_media_bytes, policy.max_outbound_batch_bytes):
                     name = ("Trecho da resposta" if excerpt else "Resposta") + "." + voice.voice_format

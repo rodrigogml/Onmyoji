@@ -8,6 +8,8 @@ from pathlib import Path
 import shutil
 import threading
 import time
+from subprocess import TimeoutExpired
+from types import SimpleNamespace
 from uuid import uuid4
 import wave
 
@@ -15,9 +17,11 @@ import pytest
 
 from onmyoji_daemon.mcp.configuration import McpConfiguration
 from onmyoji_daemon.mcp.eccovox.service import EccoVoxService
+from onmyoji_daemon.execution_gateway.media_policy import AudioPolicy
 from onmyoji_daemon.telegram import Gateway
 from onmyoji_daemon.web_conversations.service import start_web_conversations
 from onmyoji_daemon.web_conversations.voice import WebVoiceReplies
+from onmyoji_daemon.web_conversations import narration
 from tests.test_web_chat_attachments_http import transfer
 from tests.test_web_conversations_http import gateway_for, panel, request
 from tests.web_admin_http import create_admin, csrf_from, new_browser, sign_in
@@ -31,6 +35,32 @@ def wave_bytes():
     return sample.getvalue()
 
 
+@pytest.mark.parametrize("timeout", [True, False])
+def test_narration_preserves_prose_and_obeys_block_preferences(tmp_path, monkeypatch, timeout):
+    gateway = SimpleNamespace(settings=SimpleNamespace(root=tmp_path),
+                              _execution_model_catalog=lambda **_: {"example-mini": (["low"], "low", None)})
+    voice = replace(AudioPolicy(), narration_image="omit", narration_table="detail")
+    blocks = [
+        {"type": "markdown", "text": "**Começo.**\n\n```python\nprint(123)\n```\n"},
+        {"type": "image", "caption": "Imagem omitida"},
+        {"type": "table", "caption": "Medidas", "columns": ["Altura"], "rows": [["20 metros"]]},
+        {"type": "question", "question": "Confirma?", "options": [{"label": "Sim"}], "free_text": True},
+    ]
+
+    def adapt(_root, payload, *_args, **_kwargs):
+        assert [item["bloco"]["type"] for item in payload["blocos"]] == ["table"]
+        if timeout:
+            raise TimeoutExpired("model", 1)
+        return ["A altura é de 20 metros."]
+
+    monkeypatch.setattr(narration, "adapt_message", adapt)
+    speech = narration.prepare_narration(gateway, voice, "", blocks)
+    assert speech.startswith("Começo.\n\nHá um trecho de código no chat.")
+    assert "Imagem omitida" not in speech and "print(123)" not in speech
+    assert ("Altura: 20 metros" if timeout else "A altura é de 20 metros.") in speech
+    assert "Confirma? Opções: Sim. Você pode escrever sua resposta." in speech
+
+
 def finish(store, chat, text):
     item = store.next_input("web:" + chat, 0)
     execution = store.reserve("web:" + chat, 0, item["id"], 30)
@@ -39,14 +69,16 @@ def finish(store, chat, text):
     store.save_terminal_output(execution, "completed", text, "final", "text", False)
 
 
-def test_web_audio_reply_is_synthesized_and_served_within_its_conversation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("manual", [False, True])
+def test_web_audio_reply_is_synthesized_and_served_within_its_conversation(tmp_path, monkeypatch, manual):
     php = shutil.which("php")
     if not php:
         pytest.skip("PHP indisponível.")
     shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
     gateway = gateway_for(tmp_path)
-    gateway.settings = replace(gateway.settings, voice_enabled=True, voice_profile="teste", voice_format="wav",
-                               voice_language="pt-BR", voice_name="voz-local")
+    gateway.settings = replace(gateway.settings, web_audio=replace(
+        gateway.settings.web_audio, voice_enabled=True, voice_profile="teste", voice_format="wav",
+        voice_language="pt-BR", voice_name="voz-local"))
     monkeypatch.setattr(gateway, "_wake_worker", lambda _id: None)
     create_admin(php, tmp_path)
     (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
@@ -86,12 +118,22 @@ def test_web_audio_reply_is_synthesized_and_served_within_its_conversation(tmp_p
                 chat, other = [request(browser, url, "/api/conversations", {}, csrf=csrf)[1]["conversation"]["id"] for _ in range(2)]
                 path = f"/api/conversations/{chat}"
                 assert request(browser, url, path + "/attachments")[1]["voice_replies"] is True
-                post = {"text": "Responda em voz.", "client_message_id": uuid4().hex, "reply_mode": "audio"}
+                mode = "text" if manual else "audio"
+                post = {"text": "Responda.", "client_message_id": uuid4().hex, "reply_mode": mode}
                 status, receipt = request(browser, url, path + "/messages", post, csrf=csrf)
-                assert status == 202 and receipt["message"]["reply_mode"] == "audio"
+                assert status == 202 and receipt["message"].get("reply_mode", "text") == mode
                 assert request(browser, url, path + "/messages", post, csrf=csrf) == (status, receipt)
-                assert request(browser, url, path + "/messages", {**post, "reply_mode":"text"}, csrf=csrf)[0] == 409
+                assert request(browser, url, path + "/messages", {**post, "reply_mode": "audio" if manual else "text"}, csrf=csrf)[0] == 409
                 finish(gateway.store, chat, "**Resposta** em português.")
+                if manual:
+                    reply = request(browser, url, path + "/messages")[1]["messages"][-1]
+                    assert reply["role"] == "assistant"
+                    assert "voice_state" not in reply
+                    suffix = f"/messages/{reply['id']}/read"
+                    assert request(browser, url, "/api/conversations/" + other + suffix, {}, csrf=csrf)[0] == 404
+                    status, reading = request(browser, url, path + suffix, {}, csrf=csrf)
+                    assert status == 202, reading
+                    assert request(browser, url, path + suffix, {}, csrf=csrf)[0] == 202
                 assert started.wait(5)
                 reply = request(browser, url, path + "/messages")[1]["messages"][-1]
                 assert reply["role"] == "assistant" and reply["voice_state"] == "pending"
@@ -102,6 +144,8 @@ def test_web_audio_reply_is_synthesized_and_served_within_its_conversation(tmp_p
                     reply = request(browser, url, path + "/messages/" + reply["id"])[1]["message"]
                     time.sleep(.05)
                 assert reply["voice_state"] == "ready"
+                if manual:
+                    assert request(browser, url, path + suffix, {}, csrf=csrf)[1]["message"]["voice_state"] == "ready"
                 file, = reply["attachments"]
                 assert file["media_type"] == "audio/wav" and file["size"] == len(data)
                 assert request(browser, url, path + "/attachments")[1]["attachments"] == [file]
@@ -122,8 +166,9 @@ def test_web_audio_reply_is_synthesized_and_served_within_its_conversation(tmp_p
 @pytest.mark.parametrize("failure", ["disabled", "invalid_audio", "retention", "unavailable"])
 def test_voice_fallback_preserves_completed_text_without_leaking_blobs(tmp_path, monkeypatch, failure):
     gateway = gateway_for(tmp_path)
-    gateway.settings = replace(gateway.settings, voice_enabled=failure != "disabled", voice_format="wav",
-                               max_retained_attachment_bytes=1 if failure == "retention" else 1024)
+    gateway.settings = replace(gateway.settings,
+        web_audio=replace(gateway.settings.web_audio, voice_enabled=failure != "disabled", voice_format="wav"),
+        web_files=replace(gateway.settings.web_files, max_retained_attachment_bytes=1 if failure == "retention" else 1024))
 
     def synthesize(*_args, **_kwargs):
         if failure == "unavailable":
@@ -145,7 +190,7 @@ def test_voice_fallback_preserves_completed_text_without_leaking_blobs(tmp_path,
 
 def test_voice_intent_survives_restart_and_deletion_during_synthesis(tmp_path, monkeypatch):
     first = gateway_for(tmp_path)
-    settings = replace(first.settings, voice_enabled=True, voice_format="wav")
+    settings = replace(first.settings, web_audio=replace(first.settings.web_audio, voice_enabled=True, voice_format="wav"))
     owner = "1" * 64
     with closing(first.database):
         chat = first.store.web_create(owner)["id"]

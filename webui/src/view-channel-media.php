@@ -89,7 +89,13 @@ $channelMediaTitles = [
                 <?php else : ?>
                     <label class="form-field">
                         <span><?= $escape($field['label']) ?></span>
-                        <?php if (in_array($kind, ['profile', 'format'], true)) : ?>
+                        <?php if ($kind === 'narration') : ?>
+                            <select name="<?= $escape($name) ?>">
+                                <?php foreach ($field['options'] as $option) : ?>
+                                    <option value="<?= $escape($option['value']) ?>"<?= $option['value'] === $field['value'] ? ' selected' : '' ?>><?= $escape($option['label']) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        <?php elseif (in_array($kind, ['profile', 'format'], true)) : ?>
                             <select name="<?= $escape($name) ?>">
                                 <?php foreach ($field['options'] as $option) : ?>
                                     <option value="<?= $escape($option) ?>"<?= $option === $field['value'] ? ' selected' : '' ?>><?= $escape($option === '' ? 'Selecione um perfil' : $option) ?></option>

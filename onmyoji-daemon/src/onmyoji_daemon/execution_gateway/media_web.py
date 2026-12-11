@@ -48,6 +48,17 @@ AUDIO = {
     "voice_fallback_to_text": ("Entregar o texto quando a síntese falhar", "switch"),
 }
 
+NARRATION_LEVELS = {"omit": "Omitir", "mention": "Mencionar", "summary": "Resumir", "detail": "Detalhar"}
+NARRATION_FIELDS = {
+    f"narration_{kind}": (f"Leitura de {label}", "narration")
+    for kind, label in {
+        "table": "tabelas", "grid": "grades", "chart": "gráficos", "image": "imagens",
+        "code": "c?digo", "mermaid": "diagramas Mermaid", "question": "perguntas e op??es",
+        "html": "HTML", "svg": "SVG", "file": "arquivos", "audio": "áudios", "voice": "mensagens de voz",
+        "miniapp": "MiniApps", "sticker": "figurinhas",
+    }.items()
+}
+
 TELEGRAM_OPTIONS = {
     "poll_timeout": ("Espera por novas mensagens (segundos)", "number", 1, 55),
     "agent_outbound_media": ("Permitir que o agente envie mídia", "switch"),
@@ -63,7 +74,7 @@ def _fields(block: str) -> dict:
         return FILES
     if block == "telegram_audio":
         return {**AUDIO, "voice_auto_off_minutes": ("Voltar ao texto após (minutos)", "number", 1, 1440)}
-    return {key: value for key, value in AUDIO.items() if key != "voice_fallback_to_text"}
+    return {**{key: value for key, value in AUDIO.items() if key != "voice_fallback_to_text"}, **NARRATION_FIELDS}
 
 
 def _formats(block: str, value: str) -> list[str]:
@@ -101,6 +112,10 @@ def _parse(block: str, fields: dict, previous: dict, profiles: list[str]) -> dic
             if raw not in _formats(block, previous[key]):
                 raise ValueError("Formato de síntese inválido para este canal.")
             value = raw
+        elif kind == "narration":
+            value = raw if key in fields else previous[key]
+            if value not in NARRATION_LEVELS:
+                raise ValueError(f"Nível de narração inválido em {label}.")
         elif kind == "profile":
             if raw and raw not in {*profiles, previous[key]}:
                 raise ValueError("Escolha um perfil EccoVox disponível.")
@@ -144,6 +159,8 @@ def _form(settings: Settings, block: str, profiles: list[str]) -> dict:
             options = list(dict.fromkeys(["", *profiles, value]))
         if kind == "format":
             options = _formats(block, value)
+        if kind == "narration":
+            options = [{"value": option, "label": label} for option, label in NARRATION_LEVELS.items()]
         fields.append({"name": key, "label": label, "kind": kind, "value": value / MIB if kind == "size" else value,
                        "bounds": bounds, "options": options})
     return {"id": block, "revision": _revision(settings, block), "fields": fields}

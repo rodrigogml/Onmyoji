@@ -74,7 +74,7 @@ CODEX_API_PATTERN = re.compile(r"/api/codex/[a-z0-9]+(?:-[a-z0-9]+)*")
 CONVERSATION_ID = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATTERN = re.compile(
     rf"/api/conversations(?:/options|/{CONVERSATION_ID}"
-    rf"(?:/messages(?:/{CONVERSATION_ID}(?:/(?:queue|resume))?)?|/attachments(?:/{CONVERSATION_ID})?|/fork/{CONVERSATION_ID})?)?"
+    rf"(?:/messages(?:/{CONVERSATION_ID}(?:/(?:queue|resume|read))?)?|/attachments(?:/{CONVERSATION_ID})?|/fork/{CONVERSATION_ID})?)?"
 )
 PROJECT_PATTERN = re.compile(rf"/api/projects(?:/workspace/(?:validate|browse)|/{CONVERSATION_ID})?")
 OAUTH_RESULT_PATTERN = re.compile(r"/oauth/result/[a-f0-9]{32}")

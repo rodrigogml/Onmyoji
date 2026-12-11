@@ -61,6 +61,7 @@ CONVERSATION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})")
 PROJECT_PATH = re.compile(rf"/api/projects/({IDENTIFIER})")
 HISTORY_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages(?:/({IDENTIFIER}))?")
 QUEUE_ACTION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages/({IDENTIFIER})/queue")
+READ_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages/({IDENTIFIER})/read")
 RESUME_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages/({IDENTIFIER})/resume")
 FORK_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/fork/({IDENTIFIER})")
 ATTACHMENT_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/attachments(?:/({IDENTIFIER}))?")
@@ -69,7 +70,7 @@ ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict"
                 "invalid_attachments": 400, "attachment_already_sent": 409, "attachment_too_large": 413,
                 "attachment_quota_exceeded": 429,
                 "unsupported_image": 415, "unsupported_audio": 415,
-                "fork_unavailable": 409, "steer_unavailable": 409, "queue_limit": 400,
+                "fork_unavailable": 409, "steer_unavailable": 409, "voice_unavailable": 409, "queue_limit": 400,
                 "resume_unavailable": 409, "resume_in_progress": 409, "resume_superseded": 409, "resume_history_unavailable": 503,
                 "capacity_exceeded": 429, "invalid_execution_preferences": 400, "execution_options_unavailable": 503}
 RESET_ERROR_STATUS = {
@@ -709,6 +710,12 @@ class _Handler(BaseHTTPRequestHandler):
                                              steering_available=gateway.web_steering_available)
             gateway._wake_worker("web:" + queued[1])
             return 200, {"message": message}
+        reading = READ_PATH.fullmatch(path)
+        if reading:
+            if query or self._json():
+                raise ValueError
+            message = self.server.voice_replies.request(owner, reading[1], reading[2])
+            return (202 if message["voice_state"] == "pending" else 200), {"message": message}
         resume = RESUME_PATH.fullmatch(path)
         if resume:
             if query:
@@ -815,7 +822,8 @@ class _Handler(BaseHTTPRequestHandler):
             if attachment:
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
             elif (target.path in (PROJECT_WORKSPACE_PATH, PROJECT_BROWSER_PATH) or FORK_PATH.fullmatch(target.path)
-                  or QUEUE_ACTION_PATH.fullmatch(target.path) or RESUME_PATH.fullmatch(target.path)):
+                  or QUEUE_ACTION_PATH.fullmatch(target.path) or RESUME_PATH.fullmatch(target.path)
+                  or READ_PATH.fullmatch(target.path)):
                 allowed = "POST"
             elif target.path in ("/api/conversations", PROJECTS_PATH, CODEX_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
@@ -968,6 +976,7 @@ class WebConversationsServer:
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True, name="web-conversations-http")
         self.maintain_conversations = conversations_enabled or maintenance_pending
         self.voice_replies = WebVoiceReplies(gateway) if conversations_enabled else None
+        self.server.voice_replies = self.voice_replies
         self.lock = threading.Lock()
         self.closed = False
 

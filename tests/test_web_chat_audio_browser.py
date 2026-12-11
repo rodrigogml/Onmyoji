@@ -7,12 +7,14 @@ from pathlib import Path
 import shutil
 import threading
 import wave
+from uuid import uuid4
 
 import pytest
 
 from onmyoji_daemon.web_conversations.service import start_web_conversations
 from onmyoji_daemon.web_conversations.voice import EccoVoxService
 from tests.test_web_conversations_http import gateway_for, panel
+from tests.test_web_voice_replies import finish, wave_bytes
 from tests.web_admin_http import create_admin, new_browser, sign_in
 from tests.web_chromium import run_browser_check
 
@@ -296,7 +298,8 @@ def test_web_voice_records_locally_and_plays_both_directions(tmp_path, monkeypat
     owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
     (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
     gateway = gateway_for(tmp_path)
-    gateway.settings = replace(gateway.settings, voice_enabled=True, voice_profile="fixture", voice_format="wav")
+    gateway.settings = replace(gateway.settings, web_audio=replace(
+        gateway.settings.web_audio, voice_enabled=True, voice_profile="fixture", voice_format="wav"))
     store = gateway.store
     pending_read = threading.Event()
     detail = store.web_message
@@ -333,3 +336,44 @@ def test_web_voice_records_locally_and_plays_both_directions(tmp_path, monkeypat
             sign_in(browser, url, server=process)
             run_browser_check(tmp_path, url, cookies, AUDIO_CHECK)
     assert pending_read.is_set()
+
+
+def test_read_reply_button_generates_and_reuses_audio(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI indisponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    gateway.settings = replace(gateway.settings, web_audio=replace(
+        gateway.settings.web_audio, voice_enabled=True, voice_profile="fixture", voice_format="wav"))
+    synthesized = []
+
+    def synthesize(_self, _profile, text, _format, **_options):
+        synthesized.append(text)
+        return wave_bytes()
+
+    monkeypatch.setattr(EccoVoxService, "speech_bytes", synthesize)
+    browser, cookies = new_browser()
+    with closing(gateway.database):
+        identifier = gateway.store.web_create(owner, "Leitura sob demanda")["id"]
+        gateway.store.web_submit(owner, identifier, uuid4().hex, "Pergunta")
+        finish(gateway.store, identifier, "Resposta para ler.")
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, r"""
+                await command('Page.navigate', {url: base + '/?section=conversas'});
+                await waitFor("document.querySelector('[data-chat-thread]')", 'A conversa não apareceu.');
+                await evaluate("document.querySelector('[data-chat-thread]').click()");
+                const read = 'document.querySelector(\'[data-chat-message] [data-chat-message-action="read"]\')';
+                const audio = 'document.querySelector(\'[data-chat-message] audio\')';
+                await waitFor(read, 'O botão de leitura não apareceu.');
+                await evaluate('window.playCalls = 0; HTMLMediaElement.prototype.play = function () { playCalls++; return Promise.resolve(); }');
+                await evaluate(read + '.click()');
+                await waitFor(audio + '?.src.endsWith("?view=audio") && playCalls === 1', 'O áudio não começou.');
+                await evaluate(read + '.click()');
+                await waitFor('playCalls === 2', 'A segunda leitura não usou o áudio existente.');
+            """)
+    assert synthesized == ["Resposta para ler."]

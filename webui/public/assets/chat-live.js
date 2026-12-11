@@ -2173,7 +2173,58 @@ export function initializeChat(chat) {
         else if (event.deltaY > 0 && distanceFromEnd() < 1) pageAtHistoryEdge('newer');
     }, { passive: true });
     window.addEventListener('pagehide', saveAnchor);
+    async function readReply(button) {
+        const thread = active;
+        const row = button.closest('[data-chat-message]');
+        const id = row?.dataset.chatMessage;
+        if (!thread?.messages.has(id) || button.disabled) return;
+        const existing = row.querySelector('audio');
+        if (existing) {
+            if (existing.paused) void existing.play().catch(() => { existing.focus(); });
+            else existing.pause();
+            return;
+        }
+        const url = `${endpoint(thread)}/${encodeURIComponent(id)}`;
+        const label = 'Ler resposta em voz alta';
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        button.title = 'Preparando áudio';
+        status.textContent = button.title;
+        try {
+            let { message } = await request(`${url}/read`, {});
+            for (let attempt = 0; message.voice_state === 'pending' && attempt < 150; attempt += 1) {
+                if (thread.deleted || thread !== active) return;
+                await new Promise(resolve => setTimeout(resolve, 1000));
+                ({ message } = await request(url));
+            }
+            if (thread.deleted || thread !== active) return;
+            if (mergeMessage(thread, message)) renderHistory(thread);
+            const audio = row.querySelector('audio');
+            if (message.voice_state !== 'ready' || !audio) {
+                status.textContent = message.voice_state === 'pending'
+                    ? 'Áudio ainda em preparação. Clique novamente para conferir.'
+                    : 'Não foi possível gerar o áudio. Clique novamente para tentar.';
+                return;
+            }
+            status.textContent = 'Áudio pronto';
+            await audio.play().catch(() => { audio.focus(); });
+        } catch (error) {
+            if (thread === active) status.textContent = error.code === 'voice_unavailable'
+                ? 'Habilite a síntese em Áudio das conversas Web.'
+                : 'Não foi possível preparar o áudio. Clique novamente para tentar.';
+        } finally {
+            button.disabled = false;
+            button.removeAttribute('aria-busy');
+            button.title = label;
+        }
+    }
+
     history.addEventListener('click', (event) => {
+        const read = event.target.closest('[data-chat-message-action="read"]');
+        if (read) {
+            void readReply(read);
+            return;
+        }
         const copy = event.target.closest('[data-chat-message-action="copy"]');
         if (copy) {
             const message = active?.messages.get(copy.closest('[data-chat-message]')?.dataset.chatMessage);
