@@ -23,6 +23,7 @@ $chatIcon = static function (string $name) use ($icon): string {
         'back' => '<path d="M20 12H4m7-7-7 7 7 7"/>',
         'files' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/><path d="M12 12h5m-5 4h5"/>',
         'copy' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/>',
+        'wrap' => '<path d="M3 6h18M3 12h14a4 4 0 0 1 0 8h-5m3-3-3 3 3 3M3 18h5"/>',
         'speaker' => '<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13"/>',
         'chevron' => '<path d="m9 6 6 6-6 6"/>',
         'upload' => '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
@@ -32,6 +33,19 @@ $chatIcon = static function (string $name) use ($icon): string {
     };
     return $path === null ? $icon($name) : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . $path . '</svg>';
 };
+
+$renderCodeHeader = static function (string $label = '') use ($chatIcon, $escape): void { ?>
+    <div class="chat-code-header">
+        <span><?= $chatIcon('code') ?>
+            <?php if ($label === '') : ?><span data-chat-code-label>Código</span>
+            <?php else : ?><?= $escape($label) ?><?php endif; ?>
+        </span>
+        <div class="chat-code-actions">
+            <button type="button" data-chat-wrap aria-pressed="false" aria-label="Quebra automática de linha" title="Quebra automática de linha"><?= $chatIcon('wrap') ?></button>
+            <button type="button" data-chat-copy aria-label="Copiar código" title="Copiar código"><?= $chatIcon('copy') ?></button>
+        </div>
+    </div>
+<?php };
 
 $renderConversationMenu = static function (bool $live) use ($chatIcon): void { ?>
     <div class="chat-conversation-menu">
@@ -604,7 +618,7 @@ if ($chatLive ?? false) :
     </template>
     <template data-chat-code-template>
         <div class="chat-code">
-            <div class="chat-code-header"><span><?= $chatIcon('code') ?> <span data-chat-code-label>Código</span></span><button class="chat-code-copy" type="button" data-chat-copy aria-label="Copiar código"><?= $chatIcon('copy') ?><span>Copiar</span></button></div>
+            <?php $renderCodeHeader(); ?>
             <pre tabindex="0" aria-label="Código"><code></code></pre>
         </div>
     </template>
@@ -737,7 +751,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
                                         <li>Anexe dois arquivos e confira o painel <strong>Arquivos</strong>.</li>
                                     </ol>
                                     <div class="chat-code">
-                                        <div class="chat-code-header"><span><?= $chatIcon('code') ?> Shell</span><button class="chat-code-copy" type="button" data-chat-copy aria-label="Copiar código"><?= $chatIcon('copy') ?><span>Copiar</span></button></div>
+                                        <?php $renderCodeHeader('Shell'); ?>
                                         <pre tabindex="0" aria-label="Código Shell"><code><span class="chat-code-comment"># Na raiz do Onmyōji</span><?php echo "\n"; ?><span class="chat-code-command">php</span> -S 127.0.0.1:8080 -t webui/public</code></pre>
                                     </div>
                                     <div class="chat-file-card chat-message-file"><?php $renderFileCard($thread['files'][0]); ?></div>
@@ -830,7 +844,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
     <?php $renderDraftFileTemplate(); ?>
     <template data-chat-code-template>
         <div class="chat-code">
-            <div class="chat-code-header"><span><?= $chatIcon('code') ?> <span data-chat-code-label>Código</span></span><button class="chat-code-copy" type="button" data-chat-copy aria-label="Copiar código"><?= $chatIcon('copy') ?><span>Copiar</span></button></div>
+            <?php $renderCodeHeader(); ?>
             <pre tabindex="0" aria-label="Código"><code></code></pre>
         </div>
     </template>

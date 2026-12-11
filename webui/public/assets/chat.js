@@ -1,4 +1,4 @@
-import { bindCodeCopy, copyMessageText, renderMessageText } from './chat-format.js';
+import { bindCodeActions, copyMessageText, renderMessageText } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatNavigation } from './chat-navigation.js';
 import { bindConversationExport, readDemoConversationForExport } from './chat-export.js';
@@ -45,7 +45,7 @@ export function initializeChat(chat) {
     const histories = new Map([...timeline.querySelectorAll('[data-chat-history]')].map((history) => [history.dataset.chatHistory, history]));
     const filePanels = new Map([...chat.querySelectorAll('[data-chat-files]')].map((files) => [files.dataset.chatFiles, files]));
     const threads = new Map();
-    bindCodeCopy(chat);
+    bindCodeActions(chat);
     const codeTemplate = chat.querySelector('[data-chat-code-template]');
     const clock = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const sizeFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });

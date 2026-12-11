@@ -46,12 +46,31 @@ CHAT_CHECK = r"""
     await resize(320, 568);
     await waitFor(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.chat-table-scroll')]
         .some(region => region.scrollWidth > region.clientWidth)`, 'A tabela larga deve rolar dentro da mensagem no celular.');
-    await resize(3840, 2160);
+    if (!await evaluate(`(() => {
+        const block = document.querySelector('.chat-code');
+        const wrap = block.querySelector('[data-chat-wrap]');
+        const copy = block.querySelector('[data-chat-copy]');
+        const pre = block.querySelector('pre');
+        pre.firstElementChild.append('x'.repeat(200));
+        const scrolls = () => pre.scrollWidth > pre.clientWidth;
+        if (wrap.nextElementSibling !== copy || wrap.textContent.trim() || copy.textContent.trim()
+            || wrap.getAttribute('aria-pressed') !== 'false' || !scrolls()) return false;
+        wrap.click();
+        return wrap.getAttribute('aria-pressed') === 'true' && !scrolls();
+    })()`)) throw Error('O botão deve quebrar palavras longas dentro do bloco e aparecer à esquerda de copiar.');
     await evaluate("Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.fixtureClipboard = text; }}})");
     await click('[data-chat-live-history] [data-chat-copy]');
     await waitFor("document.querySelector('#portal-notifications [data-portal-notification=success] p')?.textContent === 'Código copiado.'", 'O bloco de código não confirmou a cópia.');
-    if (!await evaluate("window.fixtureClipboard === '<b>texto</b>\\n'")) throw Error('O conteúdo copiado difere do bloco.');
-    await resize(320, 568);
+    if (!await evaluate("window.fixtureClipboard === '<b>texto</b>\\n' + 'x'.repeat(200)")) throw Error('A quebra visual alterou o conteúdo copiado.');
+    await click('[data-chat-live-history] [data-chat-wrap]');
+    if (!await evaluate(`(() => {
+        const block = document.querySelector('.chat-code');
+        const pre = block.querySelector('pre');
+        const restored = block.querySelector('[data-chat-wrap]').getAttribute('aria-pressed') === 'false'
+            && pre.scrollWidth > pre.clientWidth;
+        pre.firstElementChild.lastChild.remove();
+        return restored;
+    })()`)) throw Error('Desativar a quebra deve restaurar a rolagem horizontal.');
     const userCopy = '.chat-message-user:has(h2) [data-chat-message-action="copy"]';
     await waitFor(`document.querySelector(${JSON.stringify(userCopy)})?.getBoundingClientRect().width > 0`,
         'A ação de cópia da mensagem não apareceu no celular.');

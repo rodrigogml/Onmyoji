@@ -1,4 +1,4 @@
-import { renderMessageText, messageDaySeparator, bindCodeCopy, copyMessageText } from './chat-format.js';
+import { renderMessageText, messageDaySeparator, bindCodeActions, copyMessageText } from './chat-format.js';
 import { renderResponseBlocks } from './chat-response-blocks.js';
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatGoals } from './chat-goals.js';
@@ -17,7 +17,7 @@ import { bindCatalogueMode, bindConversationLifecycle, bindConversationMenu, bin
 export function initializeChat(chat) {
     if (!chat) return;
 
-    bindCodeCopy(chat);
+    bindCodeActions(chat);
     const codeTemplate = chat.querySelector('[data-chat-code-template]');
     const catalogue = chat.querySelector('[data-chat-live-catalogue]');
     const recentTitle = chat.querySelector('[data-chat-live-recent-title]');

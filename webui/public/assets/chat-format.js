@@ -111,8 +111,14 @@ export async function copyMessageText(button, text) {
     notifyChat(button, message, { key: 'chat-message-copy' });
 }
 
-export function bindCodeCopy(chat) {
+export function bindCodeActions(chat) {
     chat.addEventListener('click', async (event) => {
+        const wrap = event.target.closest('[data-chat-wrap]');
+        if (wrap) {
+            const block = wrap.closest('.chat-code');
+            if (block) wrap.setAttribute('aria-pressed', String(block.classList.toggle('chat-code-wrapped')));
+            return;
+        }
         const button = event.target.closest('[data-chat-copy]');
         const code = button?.closest('.chat-code')?.querySelector('pre > code');
         if (!code) return;
