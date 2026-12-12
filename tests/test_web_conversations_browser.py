@@ -779,6 +779,18 @@ MOBILE_BACK_AFTER_RELOAD_CHECK = r"""
     await waitFor(`(${sameDocument}) && ${panel} === 'threads'`, 'Voltar no navegador deve abrir a nova entrada da lista.');
     await evaluate('setTimeout(() => history.forward(), 0)');
     await waitFor(intactDraft, 'Avançar no navegador deve restaurar a conversa, o texto e o anexo.');
+
+    const navigation = "document.querySelector('[data-chat-show=threads]')";
+    const arrowVisible = `${navigation}.querySelector(':scope > svg').getClientRects().length > 0`;
+    const menuVisible = `${navigation}.querySelector('span > svg').getClientRects().length > 0`;
+    await waitFor(`(${arrowVisible}) && !(${menuVisible})`, 'Uma conversa aberta deve exibir a seta no celular.');
+    await tap('[data-chat-show=threads]');
+    await waitFor(`${panel} === 'threads'`, 'O toque na seta deve abrir o catálogo.');
+    await tap('[data-chat-new]');
+    await waitFor(`${panel} === 'messages' && (${menuVisible}) && !(${arrowVisible})`,
+        'Nova conversa deve exibir o ícone de menu no celular.');
+    await tap('[data-chat-show=threads]');
+    await waitFor(`${panel} === 'threads'`, 'O toque no ícone de menu deve abrir o catálogo.');
 """
 
 

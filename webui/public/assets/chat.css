@@ -2235,6 +2235,15 @@ a.chat-file-card {
         display: inline-grid;
     }
 
+    [data-chat-live][data-chat-has-conversation] .chat-new-conversation-menu-icon,
+    [data-chat-live]:not([data-chat-has-conversation]) .chat-mobile-back > svg {
+        display: none;
+    }
+
+    .chat-new-conversation-menu-icon {
+        display: contents;
+    }
+
     .chat-pane-header {
         min-height: 4.25rem;
         padding: 0.65rem var(--chat-gutter);

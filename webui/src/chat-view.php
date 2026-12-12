@@ -21,6 +21,7 @@ $chatIcon = static function (string $name) use ($icon): string {
         'play' => '<path d="m8 5 12 7-12 7V5Z"/>',
         'send' => '<path d="m21 3-6.5 18-3.6-7.9L3 9.5 21 3Zm0 0L10.9 13.1"/>',
         'back' => '<path d="M20 12H4m7-7-7 7 7 7"/>',
+        'menu' => '<path d="M4 6h16M4 12h16M4 18h16"/>',
         'files' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/><path d="M12 12h5m-5 4h5"/>',
         'copy' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/>',
         'wrap' => '<path d="M3 6h18M3 12h14a4 4 0 0 1 0 8h-5m3-3-3 3 3 3M3 18h5"/>',
@@ -219,7 +220,10 @@ if ($chatLive ?? false) :
 
     <section class="chat-conversation" aria-labelledby="chat-current-title" data-chat-region="messages" tabindex="-1">
         <header class="chat-pane-header chat-conversation-header">
-            <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="threads" aria-label="Ver conversas" title="Ver conversas"><?= $chatIcon('back') ?></button>
+            <button class="chat-icon-button chat-mobile-back" type="button" data-chat-show="threads" aria-label="Ver conversas" title="Ver conversas">
+                <?= $chatIcon('back') ?>
+                <span class="chat-new-conversation-menu-icon"><?= $chatIcon('menu') ?></span>
+            </button>
             <div class="chat-conversation-title">
                 <h1 id="chat-current-title" data-chat-title>Conversas</h1>
                 <p class="chat-project-context" data-chat-project-context hidden>
