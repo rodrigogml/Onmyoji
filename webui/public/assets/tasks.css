@@ -1,16 +1,21 @@
 .tasks-page {
-    max-width: 75rem;
-    margin-inline: auto;
-    padding: clamp(0.75rem, 3vw, 2rem);
+    --chat-gutter: clamp(1rem, 2.7vw, 3.5rem);
     display: grid;
     gap: 1rem;
+    padding-bottom: clamp(0.75rem, 3vw, 2rem);
+}
+
+.tasks-page > :is(.tasks-quick, .tasks-feedback, .tasks-layout) {
+    width: calc(100% - 2 * clamp(0.75rem, 3vw, 2rem));
+    max-width: 75rem;
+    margin-inline: auto;
 }
 
 .tasks-page [hidden] { display: none !important; }
 .tasks-page h1, .tasks-page h2, .tasks-page h3, .tasks-page h4 { margin: 0; }
 .tasks-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .tasks-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
-.tasks-page :is(input, select, textarea, button:not(.primary-button)) {
+.tasks-page :is(input, select, textarea, button:not(.primary-button, .chat-icon-button)) {
     min-width: 0;
     max-width: 100%;
     border: 1px solid var(--border);
@@ -79,12 +84,11 @@
 .tasks-history-entry a, .tasks-history-entry button { justify-self: start; }
 .tasks-dialog [data-tasks-detail-history] > h3 { margin-block: 1rem 0.35rem; }
 
-.tasks-header .tasks-action-icon { display: none; }
+@media (max-width: 820px) {
+    .tasks-page { --chat-gutter: clamp(0.8rem, 3vw, 1.2rem); }
+}
 
 @media (max-width: 720px) {
-    .tasks-header .tasks-action-label { display: none; }
-    .tasks-header .tasks-action-icon { display: inline; font-size: 1.25rem; line-height: 1; }
-    .tasks-header .primary-button { min-width: 44px; min-height: 44px; }
     .tasks-layout { grid-template-columns: minmax(0, 1fr); }
     .tasks-views { display: flex; flex-wrap: wrap; }
     .tasks-folder-header { width: 100%; margin-top: 0.25rem; }

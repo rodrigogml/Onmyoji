@@ -51,6 +51,16 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
         await command('Page.navigate', {url: base + '/?section=tarefas'});
         await waitFor("document.querySelector('[data-tasks-dates] [aria-current=date]')", 'A régua de datas não abriu.');
+        for (const [action, dialog] of [['settings', 'settings'], ['create', 'edit']]) {
+            const button = `document.querySelector('.chat-conversation-header [data-tasks-open=${action}]')`;
+            const target = `document.querySelector('[data-tasks-dialog=${dialog}]')`;
+            if (!await evaluate(`${button}.querySelector('svg') && !${button}.textContent.trim() && ${button}.ariaLabel`)) {
+                throw Error(`A ação ${action} deve ter ícone e nome acessível na barra de Tarefas.`);
+            }
+            await evaluate(`${button}.click()`);
+            await waitFor(`${target}.open`, `A ação ${action} não abriu o diálogo.`);
+            await evaluate(`${target}.close()`);
+        }
         await evaluate(`document.querySelector('#tasks-quick-text').value = 'Revisar proposta amanhã';
             document.querySelector('[data-tasks-quick]').requestSubmit()`);
         await waitFor("document.querySelector('[data-tasks-dialog=edit]').open", 'A prévia da tarefa não abriu.');

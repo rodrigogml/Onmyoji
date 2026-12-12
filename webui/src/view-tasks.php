@@ -5,16 +5,16 @@ declare(strict_types=1);
 ?>
 <section class="tasks-page" data-tasks-workspace data-module="/<?= $escape($versionedAsset('tasks.js')) ?>"
          data-csrf="<?= $escape($csrf) ?>" aria-labelledby="tasks-title">
-    <header class="tasks-header">
-        <h1 id="tasks-title">Tarefas</h1>
-        <div class="tasks-actions">
-            <button type="button" class="primary-button secondary-button" data-tasks-open="settings" aria-label="Configurações">
-                <span class="tasks-action-label">Configurações</span>
-                <span class="tasks-action-icon" aria-hidden="true">&#9881;&#65038;</span>
+    <header class="chat-pane-header chat-conversation-header">
+        <div class="chat-conversation-title">
+            <h1 id="tasks-title">Tarefas</h1>
+        </div>
+        <div class="chat-header-actions">
+            <button type="button" class="chat-icon-button" data-tasks-open="settings" aria-label="Configurações" title="Configurações" aria-haspopup="dialog">
+                <?= $icon('settings') ?>
             </button>
-            <button type="button" class="primary-button" data-tasks-open="create" aria-label="Nova tarefa">
-                <span class="tasks-action-label">Nova tarefa</span>
-                <span class="tasks-action-icon" aria-hidden="true">+</span>
+            <button type="button" class="chat-icon-button" data-tasks-open="create" aria-label="Nova tarefa" title="Nova tarefa" aria-haspopup="dialog">
+                <?= $icon('plus') ?>
             </button>
         </div>
     </header>
