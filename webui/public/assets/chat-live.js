@@ -7,6 +7,7 @@ import { bindChatProjects } from './chat-projects.js';
 import { bindThreadSwipe } from './chat-swipe.js';
 import { bindChatNavigation } from './chat-navigation.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
+import { bindReplyAudio, narratedAttachment } from './chat-reply-audio.js';
 import { bindChatSharePicker } from './chat-share-picker.js';
 import { createCommentPanel, mergeCommentWindow, prependCommentPage, visibleActivityKinds } from './chat-activity.js';
 import { bindChatTelemetry, sameTelemetry } from './chat-telemetry.js';
@@ -865,6 +866,11 @@ export function initializeChat(chat) {
                 const forkStatus = node.querySelector('[data-chat-fork-status]');
                 const userActions = node.querySelector('[data-chat-user-message-actions]');
                 entry = { node, turn, recover, fork, forkStatus, userActions };
+                const read = node.querySelector('[data-chat-message-action="read"]');
+                if (read) {
+                    entry.read = read;
+                    entry.replyAudio = bindReplyAudio(node.querySelector('[data-chat-reply-audio]'), () => { void readReply(read); });
+                }
                 thread.messageNodes.set(item.id, entry);
             }
             entry.turn.dataset.chatSequence = item.sequence;
@@ -876,11 +882,25 @@ export function initializeChat(chat) {
             const completed = role === 'user' && (item.state === 'completed' || hasFinalReply || entry.completed === true);
             const failure = turnFailure(item);
             if (entry.item !== item || entry.completed !== completed) {
+                const narration = narratedAttachment(item);
+                if (entry.read) {
+                    entry.read.hidden = Boolean(item.intermediate);
+                    if (narration) {
+                        entry.replyAudio.setSource(narration, replyAudioUrl(thread, narration));
+                    } else if (item.voice_state === 'pending' && entry.item?.voice_state !== 'pending') {
+                        entry.replyAudio.notice('Preparando áudio…', { loading: true });
+                    } else if (item.voice_state === 'unavailable' && entry.item?.voice_state === 'pending') {
+                        entry.replyAudio.notice('Não foi possível gerar o áudio.', { retryable: true });
+                    }
+                }
                 setTime(entry.node.querySelector('[data-chat-message-time]'), item.created_at);
                 if (!entry.item || blocksChanged(entry.item.blocks, item.blocks)
                     || (item.blocks ? !sameAttachments(entry.item.attachments, item.attachments) : entry.item.text !== item.text)) {
                     const body = entry.node.querySelector('[data-chat-message-text]');
-                    if (item.blocks) renderResponseBlocks(body, item, codeTemplate, {
+                    const composed = narration && item.blocks ? {
+                        ...item, blocks: item.blocks.filter(block => block.attachment_id !== narration.id),
+                    } : item;
+                    if (composed.blocks) renderResponseBlocks(body, composed, codeTemplate, {
                         renderFile: (file, kind, caption) => attachments.renderFile(thread, file, kind, caption),
                         imageUrl: file => filesEndpoint(thread) + '/' + encodeURIComponent(file.id) + '?view=image',
                         submit: (block, value, file) => submitBlock(thread, item, block, value, file),
@@ -889,10 +909,11 @@ export function initializeChat(chat) {
                         body.replaceChildren();
                         renderMessageText(body, item.text, codeTemplate);
                     }
-                    body.hidden = !item.blocks && !item.text;
+                    body.hidden = composed.blocks ? !composed.blocks.length : !item.text;
                 }
                 if (!item.blocks && !sameAttachments(entry.item?.attachments, item.attachments)) {
-                    attachments.renderMessageFiles(thread, entry.node.querySelector('[data-chat-message-files]'), item.attachments, item.voice_note_ids);
+                    const files = narration ? item.attachments.filter(file => file.id !== narration.id) : item.attachments;
+                    attachments.renderMessageFiles(thread, entry.node.querySelector('[data-chat-message-files]'), files, item.voice_note_ids);
                 }
                 if (entry.userActions) entry.userActions.hidden = !item.text?.trim();
                 const notSent = role === 'user' && item.state === 'failed' && item.failure_code === 'input_not_sent';
@@ -2173,49 +2194,61 @@ export function initializeChat(chat) {
         else if (event.deltaY > 0 && distanceFromEnd() < 1) pageAtHistoryEdge('newer');
     }, { passive: true });
     window.addEventListener('pagehide', saveAnchor);
+    function replyAudioUrl(thread, file) {
+        return filesEndpoint(thread) + '/' + encodeURIComponent(file.id) + '?view=audio';
+    }
+
     async function readReply(button) {
         const thread = active;
         const row = button.closest('[data-chat-message]');
         const id = row?.dataset.chatMessage;
-        if (!thread?.messages.has(id) || button.disabled) return;
-        const existing = row.querySelector('audio');
-        if (existing) {
-            if (existing.paused) void existing.play().catch(() => { existing.focus(); });
-            else existing.pause();
+        const entry = thread?.messageNodes.get(id);
+        const player = entry?.replyAudio;
+        if (!player || !thread.messages.has(id) || button.disabled) return;
+        if (player.hasSource) {
+            player.toggle();
             return;
         }
-        const url = `${endpoint(thread)}/${encodeURIComponent(id)}`;
-        const label = 'Ler resposta em voz alta';
+        const originalAudio = row.querySelector('.chat-audio-card audio');
+        const existing = originalAudio && thread.messages.get(id).attachments?.find(
+            file => originalAudio.getAttribute('src') === replyAudioUrl(thread, file));
+        if (existing) {
+            originalAudio.pause();
+            originalAudio.closest('.chat-audio-card').hidden = true;
+            player.setSource(existing, replyAudioUrl(thread, existing));
+            player.play();
+            return;
+        }
         button.disabled = true;
         button.setAttribute('aria-busy', 'true');
-        button.title = 'Preparando áudio';
-        status.textContent = button.title;
+        player.notice('Preparando áudio…', { loading: true });
+        const url = `${endpoint(thread)}/${encodeURIComponent(id)}`;
         try {
-            let { message } = await request(`${url}/read`, {});
-            for (let attempt = 0; message.voice_state === 'pending' && attempt < 150; attempt += 1) {
-                if (thread.deleted || thread !== active) return;
+            let { message } = await request(endpoint(thread), { read_message_id: id });
+            for (let attempt = 0; ; attempt += 1) {
+                if (thread.deleted) return;
+                if (mergeMessage(thread, message) && thread === active) renderHistory(thread);
+                if (thread !== active || !row.isConnected) return;
+                if (message.voice_state !== 'pending' || attempt >= 150) break;
                 await new Promise(resolve => setTimeout(resolve, 1000));
+                if (thread.deleted || thread !== active || !row.isConnected) return;
                 ({ message } = await request(url));
             }
-            if (thread.deleted || thread !== active) return;
-            if (mergeMessage(thread, message)) renderHistory(thread);
-            const audio = row.querySelector('audio');
-            if (message.voice_state !== 'ready' || !audio) {
-                status.textContent = message.voice_state === 'pending'
-                    ? 'Áudio ainda em preparação. Clique novamente para conferir.'
-                    : 'Não foi possível gerar o áudio. Clique novamente para tentar.';
-                return;
+            if (message.voice_state === 'ready' && player.hasSource) player.play();
+            else {
+                player.notice(message.voice_state === 'pending' ? 'O áudio ainda está em preparação.'
+                    : 'Não foi possível gerar o áudio.', { retryable: true });
             }
-            status.textContent = 'Áudio pronto';
-            await audio.play().catch(() => { audio.focus(); });
         } catch (error) {
-            if (thread === active) status.textContent = error.code === 'voice_unavailable'
-                ? 'Habilite a síntese em Áudio das conversas Web.'
-                : 'Não foi possível preparar o áudio. Clique novamente para tentar.';
+            if (player.hasSource) return;
+            if (error.code === 'voice_unavailable') {
+                player.notice('A síntese de voz está desabilitada.', { configurable: true });
+            } else {
+                player.notice('Não foi possível preparar o áudio.', { retryable: true });
+            }
         } finally {
             button.disabled = false;
             button.removeAttribute('aria-busy');
-            button.title = label;
         }
     }
 

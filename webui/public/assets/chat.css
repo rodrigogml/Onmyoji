@@ -894,6 +894,69 @@
 }
 .chat-message-action:focus-visible { outline: 2px solid var(--selection-border); outline-offset: 2px; }
 
+.chat-reply-audio {
+    box-sizing: border-box;
+    width: min(25rem, 100%);
+    max-width: calc(100% - 1.1rem);
+    margin: 0.45rem 0 0 1.1rem;
+    padding: 0.42rem 0.55rem;
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 0.8125rem;
+    container-type: inline-size;
+}
+
+.chat-reply-audio-controls {
+    display: grid;
+    grid-template-columns: auto minmax(1rem, 1fr) auto auto auto;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.chat-reply-audio-toggle { width: 2rem; height: 2rem; color: var(--gold); }
+.chat-reply-audio-toggle > span { display: grid; place-items: center; }
+.chat-reply-audio input[type="range"] { width: 100%; margin: 0; accent-color: var(--gold); }
+.chat-reply-audio-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chat-reply-audio select {
+    width: auto;
+    padding: 0.22rem;
+    border: 1px solid var(--border);
+    border-radius: 0.35rem;
+    background: var(--field);
+    color: inherit;
+    font: inherit;
+}
+
+.chat-reply-audio-feedback {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.55rem;
+    min-height: 1.5rem;
+}
+.chat-reply-audio-controls:not([hidden]) + .chat-reply-audio-feedback { margin-top: 0.3rem; }
+.chat-reply-audio-feedback a { color: var(--gold); }
+.chat-reply-audio-spinner {
+    width: 0.9rem;
+    height: 0.9rem;
+    box-sizing: border-box;
+    border: 2px solid var(--border-strong);
+    border-inline-end-color: var(--gold);
+    border-radius: 50%;
+    animation: update-spin 0.8s linear infinite;
+}
+.chat-reply-audio-excerpt { color: var(--muted); }
+@container (max-width: 15rem) {
+    .chat-reply-audio-controls { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+    .chat-reply-audio input[type="range"] { grid-row: 2; grid-column: 1 / -1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .chat-reply-audio-spinner { animation: none; }
+}
+
 .chat-message-meta {
     display: flex;
     align-items: baseline;

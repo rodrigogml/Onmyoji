@@ -543,6 +543,32 @@ if ($chatLive ?? false) :
                             <button class="chat-message-action" type="button" data-chat-message-action="read" aria-label="Ler resposta em voz alta" title="Ler resposta em voz alta"><?= $chatIcon('speaker') ?></button>
                             <button class="chat-message-action" type="button" data-chat-message-action="fork" aria-label="Ramificar conversa a partir desta resposta" title="Ramificar conversa"><?= $icon('fork') ?></button>
                         </div>
+                        <div class="chat-reply-audio" data-chat-reply-audio role="group" aria-label="Leitura da resposta" hidden>
+                            <div class="chat-reply-audio-controls" data-chat-reply-audio-controls hidden>
+                                <button class="chat-message-action chat-reply-audio-toggle" data-chat-reply-audio-toggle
+                                        type="button" aria-label="Reproduzir" title="Reproduzir">
+                                    <span data-chat-reply-audio-play aria-hidden="true"><?= $chatIcon('play') ?></span>
+                                    <span data-chat-reply-audio-pause aria-hidden="true" hidden><?= $chatIcon('pause') ?></span>
+                                </button>
+                                <input type="range" min="0" max="0" step="0.1" value="0"
+                                       data-chat-reply-audio-seek aria-label="Posição do áudio" disabled>
+                                <span class="chat-reply-audio-time" data-chat-reply-audio-time>0:00 / —</span>
+                                <select data-chat-reply-audio-rate aria-label="Velocidade de reprodução">
+                                    <option value="1">1×</option>
+                                    <option value="1.5">1,5×</option>
+                                    <option value="2">2×</option>
+                                </select>
+                                <a class="chat-audio-download" data-chat-reply-audio-download download
+                                   aria-label="Baixar áudio" title="Baixar áudio"><?= $chatIcon('download') ?></a>
+                            </div>
+                            <div class="chat-reply-audio-feedback" data-chat-reply-audio-feedback hidden>
+                                <span class="chat-reply-audio-spinner" data-chat-reply-audio-spinner aria-hidden="true" hidden></span>
+                                <span data-chat-reply-audio-status role="status"></span>
+                                <a href="?section=audio" data-portal-nav data-chat-reply-audio-settings hidden>Configurar áudio</a>
+                                <button type="button" class="chat-message-retry" data-chat-reply-audio-retry hidden>Tentar novamente</button>
+                            </div>
+                            <span class="chat-reply-audio-excerpt" data-chat-reply-audio-excerpt hidden>Trecho da resposta</span>
+                        </div>
                         <p class="chat-feedback chat-fork-feedback" data-chat-fork-status role="status"></p>
                     <?php else : ?>
                         <?php $renderUserMessageActions(); ?>

@@ -216,7 +216,15 @@ function handleWebConversations(string $root, string $path, string $method, bool
 
     if ($method === 'POST' && $content !== null && str_ends_with($path, '/messages') && !$goal) {
         $fields = json_decode($content, true, 32);
-        if (is_array($fields) && (array_key_exists('resume_message_id', $fields) || array_key_exists('resume_token', $fields))) {
+        if (is_array($fields) && array_key_exists('read_message_id', $fields)) {
+            if ($query !== '' || count($fields) !== 1 || !is_string($fields['read_message_id'])
+                || preg_match('/\A[A-Za-z0-9_-]{16,64}\z/D', $fields['read_message_id']) !== 1) {
+                webConversationsError(400, 'invalid_request');
+            }
+            // A coleção é aceita mesmo por proxies que ainda bloqueiam novas ações em mensagens.
+            $path .= '/' . $fields['read_message_id'] . '/read';
+            $content = '{}';
+        } elseif (is_array($fields) && (array_key_exists('resume_message_id', $fields) || array_key_exists('resume_token', $fields))) {
             if ($query !== '' || count($fields) !== 2
                 || !is_string($fields['resume_message_id'] ?? null)
                 || preg_match('/\A[A-Za-z0-9_-]{16,64}\z/D', $fields['resume_message_id']) !== 1

@@ -14,7 +14,7 @@ import pytest
 from onmyoji_daemon.web_conversations.service import start_web_conversations
 from onmyoji_daemon.web_conversations.voice import EccoVoxService
 from tests.test_web_conversations_http import gateway_for, panel
-from tests.test_web_voice_replies import finish, wave_bytes
+from tests.test_web_voice_replies import finish
 from tests.web_admin_http import create_admin, new_browser, sign_in
 from tests.web_chromium import run_browser_check
 
@@ -353,7 +353,11 @@ def test_read_reply_button_generates_and_reuses_audio(tmp_path, monkeypatch):
 
     def synthesize(_self, _profile, text, _format, **_options):
         synthesized.append(text)
-        return wave_bytes()
+        audio = BytesIO()
+        with wave.open(audio, "wb") as file:
+            file.setparams((1, 2, 8000, 0, "NONE", ""))
+            file.writeframes(b"\0\0" * 8000 * 8)
+        return audio.getvalue()
 
     monkeypatch.setattr(EccoVoxService, "speech_bytes", synthesize)
     browser, cookies = new_browser()
@@ -368,12 +372,54 @@ def test_read_reply_button_generates_and_reuses_audio(tmp_path, monkeypatch):
                 await waitFor("document.querySelector('[data-chat-thread]')", 'A conversa não apareceu.');
                 await evaluate("document.querySelector('[data-chat-thread]').click()");
                 const read = 'document.querySelector(\'[data-chat-message] [data-chat-message-action="read"]\')';
-                const audio = 'document.querySelector(\'[data-chat-message] audio\')';
+                const select = name => `document.querySelector('[data-chat-reply-audio${name ? '-' + name : ''}]')`;
+                const player = select('');
+                const audio = `${player}.querySelector('audio')`;
                 await waitFor(read, 'O botão de leitura não apareceu.');
-                await evaluate('window.playCalls = 0; HTMLMediaElement.prototype.play = function () { playCalls++; return Promise.resolve(); }');
-                await evaluate(read + '.click()');
-                await waitFor(audio + '?.src.endsWith("?view=audio") && playCalls === 1', 'O áudio não começou.');
-                await evaluate(read + '.click()');
-                await waitFor('playCalls === 2', 'A segunda leitura não usou o áudio existente.');
+                await evaluate(`(() => {
+                    const fetchRequest = window.fetch;
+                    window.readRequests = 0;
+                    window.fetch = (path, options) => {
+                        if (path.endsWith('/read')) return Promise.resolve(new Response('{}', {status: 403}));
+                        if (path.endsWith('/messages') && JSON.parse(options?.body || '{}').read_message_id) {
+                            if (++readRequests === 1) return Promise.resolve(new Response('{}', {status: 503}));
+                        }
+                        return fetchRequest(path, options);
+                    };
+                    window.playCalls = 0;
+                    window.pauseCalls = 0;
+                    Object.defineProperty(HTMLMediaElement.prototype, 'paused', {get() { return !this.testPlaying; }});
+                    HTMLMediaElement.prototype.play = function () {
+                        playCalls++;
+                        this.testPlaying = true;
+                        this.dispatchEvent(new Event('play'));
+                        this.dispatchEvent(new Event('playing'));
+                        return Promise.resolve();
+                    };
+                    HTMLMediaElement.prototype.pause = function () {
+                        pauseCalls++;
+                        this.testPlaying = false;
+                        this.dispatchEvent(new Event('pause'));
+                    };
+                })()`);
+                if (!await evaluate(`(() => {
+                    ${read}.click();
+                    return !${player}.hidden && !${select('spinner')}.hidden && ${read}.disabled
+                        && ${player}.previousElementSibling.matches('.chat-message-actions');
+                })()`)) {
+                    throw new Error('O carregamento deve aparecer imediatamente abaixo das ações.');
+                }
+                await waitFor(`!${select('retry')}.hidden && ${select('spinner')}.hidden`, 'A falha deve aparecer na resposta com opção de retry.');
+                await evaluate(select('retry') + '.click()');
+                await waitFor(`${audio}?.src.endsWith("?view=audio") && playCalls === 1 && readRequests === 2
+                    && ${select('time')}.textContent === '0:00 / 0:08'`, 'O áudio não começou ou a duração não apareceu.');
+                await evaluate(select('toggle') + '.click()');
+                await waitFor(`pauseCalls === 1 && ${select('toggle')}.getAttribute('aria-label') === 'Reproduzir'`, 'A pausa não funcionou.');
+                await evaluate(`${select('rate')}.value = '1.5'; ${select('rate')}.dispatchEvent(new Event('change'));
+                    ${select('seek')}.value = '4'; ${select('seek')}.dispatchEvent(new Event('input'));`);
+                await waitFor(`${audio}.playbackRate === 1.5 && ${audio}.currentTime === 4
+                    && ${select('time')}.textContent === '0:04 / 0:08'`, 'A posição ou a velocidade não mudaram.');
+                await evaluate(select('toggle') + '.click()');
+                await waitFor('playCalls === 2 && readRequests === 2', 'A segunda leitura não usou o áudio existente.');
             """)
     assert synthesized == ["Resposta para ler."]

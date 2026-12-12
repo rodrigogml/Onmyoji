@@ -129,11 +129,13 @@ def test_web_audio_reply_is_synthesized_and_served_within_its_conversation(tmp_p
                     reply = request(browser, url, path + "/messages")[1]["messages"][-1]
                     assert reply["role"] == "assistant"
                     assert "voice_state" not in reply
-                    suffix = f"/messages/{reply['id']}/read"
-                    assert request(browser, url, "/api/conversations/" + other + suffix, {}, csrf=csrf)[0] == 404
-                    status, reading = request(browser, url, path + suffix, {}, csrf=csrf)
+                    reading_request = {"read_message_id": reply["id"]}
+                    assert request(browser, url, "/api/conversations/" + other + "/messages", reading_request, csrf=csrf)[0] == 404
+                    assert request(browser, url, path + "/messages", reading_request, csrf="invalid")[0] == 403
+                    assert request(browser, url, path + "/messages", {**reading_request, "text": "incompatível"}, csrf=csrf)[0] == 400
+                    status, reading = request(browser, url, path + "/messages", reading_request, csrf=csrf)
                     assert status == 202, reading
-                    assert request(browser, url, path + suffix, {}, csrf=csrf)[0] == 202
+                    assert request(browser, url, path + "/messages", reading_request, csrf=csrf)[0] == 202
                 assert started.wait(5)
                 reply = request(browser, url, path + "/messages")[1]["messages"][-1]
                 assert reply["role"] == "assistant" and reply["voice_state"] == "pending"
@@ -145,7 +147,7 @@ def test_web_audio_reply_is_synthesized_and_served_within_its_conversation(tmp_p
                     time.sleep(.05)
                 assert reply["voice_state"] == "ready"
                 if manual:
-                    assert request(browser, url, path + suffix, {}, csrf=csrf)[1]["message"]["voice_state"] == "ready"
+                    assert request(browser, url, path + "/messages", reading_request, csrf=csrf)[1]["message"]["voice_state"] == "ready"
                 file, = reply["attachments"]
                 assert file["media_type"] == "audio/wav" and file["size"] == len(data)
                 assert request(browser, url, path + "/attachments")[1]["attachments"] == [file]
