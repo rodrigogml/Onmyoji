@@ -51,6 +51,18 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
         await command('Page.navigate', {url: base + '/?section=tarefas'});
         await waitFor("document.querySelector('[data-tasks-dates] [aria-current=date]')", 'A régua de datas não abriu.');
+        const headerGap = `document.querySelector('.tasks-page > header').getBoundingClientRect().top
+            - document.querySelector('.topbar').getBoundingClientRect().bottom`;
+        if (Math.abs(await evaluate(headerGap)) > 1) throw Error('Há espaço acima da barra de Tarefas no celular.');
+        if (!await evaluate(`(() => {
+            const create = document.querySelector('.tasks-page [data-tasks-open=create]');
+            const reference = document.createElement('button');
+            reference.className = 'chat-new-button';
+            document.body.append(reference);
+            const sameBackground = getComputedStyle(create).backgroundColor === getComputedStyle(reference).backgroundColor;
+            reference.remove();
+            return sameBackground;
+        })()`)) throw Error('O botão de nova tarefa perdeu o estilo primário de Nova conversa.');
         for (const [action, dialog] of [['settings', 'settings'], ['create', 'edit']]) {
             const button = `document.querySelector('.chat-conversation-header [data-tasks-open=${action}]')`;
             const target = `document.querySelector('[data-tasks-dialog=${dialog}]')`;
@@ -79,4 +91,7 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         await waitFor("document.querySelector('[data-tasks-items]').textContent.includes('Revisar proposta')",
             'A tarefa não entrou em Concluídas.');
         if (!await evaluate("document.documentElement.scrollWidth <= innerWidth")) throw Error('Tarefas transbordou no celular.');
+        await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
+        await evaluate('window.scrollTo(0, 0)');
+        if (Math.abs(await evaluate(headerGap)) > 1) throw Error('Há espaço acima da barra de Tarefas no desktop.');
     """)

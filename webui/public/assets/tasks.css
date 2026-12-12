@@ -1,3 +1,7 @@
+.content:has(> #portal-view[data-portal-view="tarefas"]) {
+    padding-top: 0;
+}
+
 .tasks-page {
     --chat-gutter: clamp(1rem, 2.7vw, 3.5rem);
     display: grid;
@@ -15,7 +19,7 @@
 .tasks-page h1, .tasks-page h2, .tasks-page h3, .tasks-page h4 { margin: 0; }
 .tasks-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .tasks-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
-.tasks-page :is(input, select, textarea, button:not(.primary-button, .chat-icon-button)) {
+.tasks-page :is(input, select, textarea, button:not(.primary-button, .chat-icon-button, .chat-new-button)) {
     min-width: 0;
     max-width: 100%;
     border: 1px solid var(--border);
@@ -27,7 +31,7 @@
 }
 .tasks-page button:not(:disabled), .tasks-filters summary { cursor: pointer; }
 .tasks-page button:not(.primary-button):disabled { opacity: 0.5; }
-.tasks-page button:not(.primary-button):hover:not(:disabled) { background: var(--surface-hover); }
+.tasks-page button:not(.primary-button, .chat-icon-button, .chat-new-button):hover:not(:disabled) { background: var(--surface-hover); }
 .tasks-page :is(button, a, input, select, textarea, summary):focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .tasks-page button[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
 .tasks-page label { display: grid; gap: 0.25rem; min-width: 0; }

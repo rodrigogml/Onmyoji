@@ -13,7 +13,7 @@ declare(strict_types=1);
             <button type="button" class="chat-icon-button" data-tasks-open="settings" aria-label="Configurações" title="Configurações" aria-haspopup="dialog">
                 <?= $icon('settings') ?>
             </button>
-            <button type="button" class="chat-icon-button" data-tasks-open="create" aria-label="Nova tarefa" title="Nova tarefa" aria-haspopup="dialog">
+            <button type="button" class="chat-new-button" data-tasks-open="create" aria-label="Nova tarefa" title="Nova tarefa" aria-haspopup="dialog">
                 <?= $icon('plus') ?>
             </button>
         </div>
