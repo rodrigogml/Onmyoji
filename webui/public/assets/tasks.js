@@ -45,7 +45,11 @@ function requestId() {
 
 function installDictation(root, request, quick, feedback) {
     const control = root.querySelector('[data-tasks-dictation]');
-    const language = root.querySelector('[data-tasks-language]');
+    function label(value, recording = false) {
+        control.setAttribute('aria-label', value);
+        control.setAttribute('aria-pressed', String(recording));
+        control.title = value;
+    }
     const formats = [['audio/webm;codecs=opus', 'webm'], ['audio/ogg;codecs=opus', 'ogg'], ['audio/mp4', 'm4a']];
     const format = window.MediaRecorder && navigator.mediaDevices?.getUserMedia
         && formats.find(([mime]) => MediaRecorder.isTypeSupported(mime));
@@ -53,7 +57,7 @@ function installDictation(root, request, quick, feedback) {
     let preparing = false;
     if (!format) {
         control.disabled = true;
-        control.textContent = 'Ditado indisponível neste navegador';
+        label('Ditado indisponível neste navegador');
     }
     control.addEventListener('click', async () => {
         if (capture) {
@@ -71,7 +75,6 @@ function installDictation(root, request, quick, feedback) {
                 return;
             }
             const recorded = [];
-            const selectedLanguage = language.value;
             const recorder = new MediaRecorder(stream, { mimeType: format[0], audioBitsPerSecond: 64000 });
             const timeout = setTimeout(() => recorder.state === 'recording' && recorder.stop(), 45000);
             let size = 0;
@@ -90,10 +93,10 @@ function installDictation(root, request, quick, feedback) {
                 stream.getTracks().forEach((track) => track.stop());
                 if (!root.isConnected) return;
                 control.disabled = true;
-                control.textContent = 'Transcrevendo…';
+                label('Transcrevendo…');
                 try {
                     if (!size || size > audioLimit) throw new Error('Grave um trecho mais curto para ditar a tarefa.');
-                    const query = new URLSearchParams({ format: format[1], language: selectedLanguage });
+                    const query = new URLSearchParams({ format: format[1] });
                     const data = await request('/dictation?' + query, 'POST', new Blob(recorded));
                     quick.value = [quick.value.trim(), data.text].filter(Boolean).join(' ').slice(0, quick.maxLength);
                     quick.focus();
@@ -101,13 +104,13 @@ function installDictation(root, request, quick, feedback) {
                 } catch (error) {
                     feedback(error.message);
                 } finally {
-                    control.textContent = 'Iniciar ditado';
+                    label('Iniciar ditado');
                     control.disabled = false;
                 }
             });
             recorder.start(250);
             capture = recorder;
-            control.textContent = 'Parar ditado';
+            label('Parar ditado', true);
             control.disabled = false;
         } catch {
             stream?.getTracks().forEach((track) => track.stop());
@@ -129,6 +132,10 @@ export function initializeTasksPage(root) {
     const field = (name) => editor.elements.namedItem(name);
     const quickForm = find('quick');
     const quick = quickForm.elements.quick;
+    const suggestions = root.querySelector('#tasks-quick-options');
+    const priorityTool = find('quick-priority');
+    const folderTool = find('quick-folder');
+    const folderMenu = find('quick-folders');
     const formAction = find('action-form');
     const strip = find('dates');
     const list = find('items');
@@ -145,7 +152,12 @@ export function initializeTasksPage(root) {
     let extension;
     let openTask;
     let editing;
+    let editorRecurrence;
+    let editorDate;
+    let editorTime;
     let fromQuick = false;
+    let quickPriority;
+    let quickFolder;
     let newTags = [];
     let editRequest;
     let confirmAction;
@@ -379,6 +391,12 @@ export function initializeTasksPage(root) {
         for (const [name, choices] of Object.entries({ folder: folders, tag: tags, project: projects, state: Object.entries(states) })) {
             options(filters.find((node) => node.dataset.tasksFilter === name), choices, 'Todos');
         }
+        if (quickFolder && !folders.some(([id]) => quickFolder === id)) selectQuickFolder();
+        folderMenu.replaceChildren(...[['', 'Usar a pasta do texto'], ...folders].map(([id, label]) => (
+            button(label, () => {
+                selectQuickFolder(id || undefined, label);
+                folderMenu.hidePopover();
+            }))));
     }
 
     async function refresh(silent = false) {
@@ -419,8 +437,11 @@ export function initializeTasksPage(root) {
 
     function syncEditor() {
         const rule = field('recurrence').value;
-        for (const [name, enabled] of Object.entries({ weekday: rule === 'weekly', day: ['monthly', 'yearly'].includes(rule), month: rule === 'yearly' })) {
-            find(name).hidden = !enabled;
+        for (const [name, enabled] of Object.entries({
+            weekday: rule === 'weekly', day: ['monthly', 'yearly'].includes(rule),
+            month: rule === 'yearly', repeat_text: rule === 'custom',
+        })) {
+            find(name.replace('_', '-')).hidden = !enabled;
             field(name).required = enabled;
         }
         find('agent-fields').hidden = field('responsible').value !== 'agent';
@@ -430,6 +451,9 @@ export function initializeTasksPage(root) {
         if (!data) return;
         dialog('details').close();
         editing = item.id ? item : undefined;
+        editorRecurrence = item.recurrence;
+        editorDate = item.date ?? '';
+        editorTime = item.time ?? '';
         fromQuick = preview;
         newTags = [...(item.new_tags || [])];
         editRequest = requestId();
@@ -448,7 +472,7 @@ export function initializeTasksPage(root) {
             folder: item.folder || (view === 'folder' && folder) || 'inbox', priority: item.priority || 4,
             responsible: item.responsible || 'user', instructions: item.instructions, acceptance: item.acceptance,
             recurrence: item.recurrence?.frequency, weekday: item.recurrence?.weekday ?? 0,
-            day: item.recurrence?.day ?? 1, month: item.recurrence?.month ?? 1,
+            day: item.recurrence?.day ?? 1, month: item.recurrence?.month ?? 1, repeat_text: item.recurrence?.description,
         })) field(name).value = value ?? '';
         field('requires_validation').checked = Boolean(item.requires_validation);
         for (const entry of field('tags').options) entry.selected = [...(item.tags || []), ...newTags].includes(entry.value);
@@ -573,32 +597,73 @@ export function initializeTasksPage(root) {
         form.querySelector('[role=status]').textContent = '';
         dialog('folder').showModal();
     });
+    function selectQuickPriority(value) {
+        quickPriority = value;
+        priorityTool.textContent = value ? 'P' + value : 'P';
+        priorityTool.title = value ? 'Prioridade ' + value : 'Prioridade';
+        priorityTool.setAttribute('aria-label', priorityTool.title);
+        priorityTool.classList.toggle('tasks-tool-selected', Boolean(value));
+    }
+
+    function selectQuickFolder(id, label) {
+        quickFolder = id;
+        folderTool.title = id ? 'Pasta: ' + label : 'Pasta';
+        folderTool.setAttribute('aria-label', folderTool.title);
+        folderTool.classList.toggle('tasks-tool-selected', Boolean(id));
+    }
+
+    const priorityMenu = root.querySelector('#tasks-quick-priorities');
+    for (const choice of priorityMenu.querySelectorAll('[data-priority]')) {
+        choice.addEventListener('click', () => {
+            selectQuickPriority(Number(choice.dataset.priority) || undefined);
+            priorityMenu.hidePopover();
+        });
+    }
     quickForm.addEventListener('submit', (event) => {
         event.preventDefault();
         if (!data) return;
+        suggestions.hidden = true;
         void submitForm(quickForm, async () => {
             try {
-                const { preview, warnings } = await request('/preview', 'POST', { text: quick.value });
+                const { preview, warnings } = await request('/preview', 'POST', {
+                    text: quick.value, priority: quickPriority, folder: quickFolder,
+                });
                 openEditor(preview, warnings, true);
             } catch (error) { feedback(error.message); }
         });
     });
     quick.addEventListener('input', () => {
-        const suggestions = root.querySelector('#tasks-quick-options');
         suggestions.replaceChildren();
-        const match = quick.value.match(/(?:^|\s)([#@+\\])(?:"([^"]*)|([^\s"]*))$/);
+        suggestions.hidden = true;
+        const match = quick.value.match(/(?:^|\s)([#@%+\\])(?:"([^"]*)|([^\s"]*))$/);
         if (!data || !match) return;
         const [prefix, partial] = [match[1], match[2] || match[3] || ''];
+        const tagNames = data.tags.map((item) => item.name);
         const choices = {
             '#': data.projects.filter((item) => !item.archived).map((item) => item.name),
-            '@': data.tags.map((item) => item.name),
+            '@': tagNames,
+            '%': tagNames,
             '+': Object.values(responsible),
             '\\': data.folders.map((item) => item.path.slice(1)),
         };
         const start = quick.value.slice(0, match.index).trimEnd();
         suggestions.replaceChildren(...choices[prefix].filter((name) => name.toLocaleLowerCase('pt-BR')
             .startsWith(partial.toLocaleLowerCase('pt-BR')) && !name.includes('"')).slice(0, 20)
-            .map((name) => new Option([start, prefix + (/\s/.test(name) ? '"' + name + '"' : name)].filter(Boolean).join(' ') + ' ')));
+            .map((name) => button(name, () => {
+                quick.value = [start, prefix + (/\s/.test(name) ? '"' + name + '"' : name)].filter(Boolean).join(' ') + ' ';
+                suggestions.hidden = true;
+                quick.focus();
+            })));
+        suggestions.hidden = !suggestions.childElementCount;
+    });
+    quickForm.addEventListener('focusout', (event) => {
+        if (event.relatedTarget !== quick && !suggestions.contains(event.relatedTarget)) suggestions.hidden = true;
+    });
+    quickForm.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !suggestions.hidden) {
+            suggestions.hidden = true;
+            quick.focus();
+        }
     });
     for (const name of ['recurrence', 'responsible']) field(name).addEventListener('change', syncEditor);
     find('add-tag').addEventListener('click', async () => {
@@ -623,19 +688,35 @@ export function initializeTasksPage(root) {
                 if (editing && payload.project === editing.project) delete payload.project;
                 payload.priority = Number(field('priority').value);
                 payload.requires_validation = field('requires_validation').checked;
-                payload.tags = await Promise.all([...field('tags').selectedOptions].map(async ({ value }) => (
-                    newTags.includes(value) ? (await request('/tags', 'POST', { name: value })).id : value)));
                 const frequency = field('recurrence').value;
                 payload.recurrence = frequency ? { frequency } : null;
+                if (frequency === 'custom') {
+                    const description = field('repeat_text').value.trim();
+                    if (editorRecurrence?.description === description) {
+                        payload.recurrence = editorRecurrence;
+                    } else {
+                        const { preview, warnings } = await request('/preview', 'POST', { text: 'Tarefa ' + description });
+                        if (!preview.recurrence) throw Error(warnings[0] || 'Informe uma regra de recorrência válida.');
+                        payload.recurrence = preview.recurrence;
+                        if (!payload.date || payload.date === editorDate) payload.date = preview.date;
+                        if ((payload.time || '') === editorTime) payload.time = preview.time || null;
+                    }
+                }
                 if (frequency === 'weekly') payload.recurrence.weekday = Number(field('weekday').value);
                 if (['monthly', 'yearly'].includes(frequency)) payload.recurrence.day = Number(field('day').value);
                 if (frequency === 'yearly') payload.recurrence.month = Number(field('month').value);
+                payload.tags = await Promise.all([...field('tags').selectedOptions].map(async ({ value }) => (
+                    newTags.includes(value) ? (await request('/tags', 'POST', { name: value })).id : value)));
                 if (editing) payload.revision = editing.revision;
                 else payload.request_id = editRequest;
                 await request(editing ? '/' + editing.id : '', editing ? 'PATCH' : 'POST', payload);
             }, 'Tarefa salva.', (message) => { notice.hidden = false; notice.textContent = message; });
             if (saved) {
-                if (fromQuick) quick.value = '';
+                if (fromQuick) {
+                    quick.value = '';
+                    selectQuickPriority();
+                    selectQuickFolder();
+                }
                 dialog('edit').close();
                 feedback('Tarefa salva.');
             }

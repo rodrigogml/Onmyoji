@@ -137,10 +137,10 @@ class TasksService:
         self.wake.set()
         return result
 
-    def transcribe(self, stream, size, audio_format, language):
+    def transcribe(self, stream, size, audio_format, language=None):
         formats = {"webm", "ogg", "m4a", "mp4"}
-        if audio_format not in formats or language not in ("pt", "en"):
-            raise TasksError("Selecione um idioma e formato de áudio válidos.", "invalid_request")
+        if audio_format not in formats or language not in (None, "pt", "en"):
+            raise TasksError("Formato ou idioma de áudio inválido.", "invalid_request")
         settings = self.gateway.settings
         profile = channel_audio(settings, "web").voice_profile
         if not profile:

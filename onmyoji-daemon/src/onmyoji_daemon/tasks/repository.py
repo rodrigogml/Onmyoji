@@ -13,7 +13,7 @@ import threading
 from uuid import UUID, uuid4
 
 from . import TasksError
-from .calendar import civil_date, civil_time, instant, next_date, recurrence, zone
+from .calendar import civil_date, civil_time, following, instant, recurrence, zone
 
 
 INBOX = "inbox"
@@ -360,11 +360,15 @@ class TaskRepository:
             settings = self.settings()
             tz = zone(settings["timezone"])
             hour = civil_time(body["time"] or settings["default_time"]) if body["time"] or body["responsible"] == "agent" else None
-            body["date"] = next_date(rule, now.astimezone(tz).date(), hour, tz).isoformat()
-            self.db.execute("UPDATE tasks SET body=?,cycle=cycle+1 WHERE id=?", (json.dumps(body), row["id"]))
-            self._set_dispatch(row["id"], body, settings)
-        else:
-            self.db.execute("UPDATE tasks SET closed_at=? WHERE id=?", (now.isoformat(), row["id"]))
+            day, next_time = following(rule, civil_date(body["date"]), hour, now.astimezone(tz), tz)
+            if day is not None:
+                body["date"] = day.isoformat()
+                if next_time is not None:
+                    body["time"] = next_time
+                self.db.execute("UPDATE tasks SET body=?,cycle=cycle+1 WHERE id=?", (json.dumps(body), row["id"]))
+                self._set_dispatch(row["id"], body, settings)
+                return
+        self.db.execute("UPDATE tasks SET closed_at=? WHERE id=?", (now.isoformat(), row["id"]))
 
     def complete_user(self, owner, task, request_id, summary=None):
         identifier(request_id)

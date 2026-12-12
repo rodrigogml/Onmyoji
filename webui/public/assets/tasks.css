@@ -19,7 +19,7 @@
 .tasks-page h1, .tasks-page h2, .tasks-page h3, .tasks-page h4 { margin: 0; }
 .tasks-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .tasks-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
-.tasks-page :is(input, select, textarea, button:not(.primary-button, .chat-icon-button, .chat-new-button)) {
+.tasks-page :is(input, select, textarea:not(.chat-composer textarea), button:not(.primary-button, .chat-icon-button, .chat-new-button, .chat-send)) {
     min-width: 0;
     max-width: 100%;
     border: 1px solid var(--border);
@@ -31,12 +31,29 @@
 }
 .tasks-page button:not(:disabled), .tasks-filters summary { cursor: pointer; }
 .tasks-page button:not(.primary-button):disabled { opacity: 0.5; }
-.tasks-page button:not(.primary-button, .chat-icon-button, .chat-new-button):hover:not(:disabled) { background: var(--surface-hover); }
-.tasks-page :is(button, a, input, select, textarea, summary):focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
+.tasks-page button:not(.primary-button, .chat-icon-button, .chat-new-button, .chat-send):hover:not(:disabled) { background: var(--surface-hover); }
+.tasks-page :is(button, a, input, select, textarea:not(.chat-composer textarea), summary):focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 .tasks-page button[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
 .tasks-page label { display: grid; gap: 0.25rem; min-width: 0; }
-.tasks-quick, .tasks-results, .tasks-views { border: 1px solid var(--border); border-radius: var(--button-radius); padding: 0.9rem; }
-.tasks-quick, .tasks-results { display: grid; min-width: 0; gap: 0.65rem; }
+.tasks-results, .tasks-views { border: 1px solid var(--border); border-radius: var(--button-radius); padding: 0.9rem; }
+.tasks-results { display: grid; min-width: 0; gap: 0.65rem; }
+.tasks-quick { --chat-line-width: 75rem; max-height: none; }
+.tasks-quick textarea { color: var(--text); }
+.tasks-quick .tasks-tool-selected {
+    border-color: var(--selection-border);
+    background: var(--gold-deep);
+    color: var(--gold);
+}
+.tasks-quick-menu:popover-open, .tasks-quick-suggestions {
+    display: grid;
+    gap: 0.25rem;
+    max-width: min(25rem, calc(100vw - 2rem));
+    max-height: min(18rem, 50dvh);
+    padding: 0.35rem;
+}
+.tasks-quick-menu { position-area: block-end span-inline-end; margin: 0.3rem; }
+.tasks-quick-menu button, .tasks-quick-suggestions button { text-align: start; overflow-wrap: anywhere; }
+.tasks-quick-suggestions { position: absolute; inset: calc(100% + 0.25rem) auto auto 0; }
 .tasks-quick input { flex: 1 1 14rem; }
 .tasks-quick .tasks-actions label { display: flex; gap: 0.5rem; align-items: center; }
 .tasks-layout { display: grid; grid-template-columns: minmax(11rem, 15rem) minmax(0, 1fr); gap: 1rem; align-items: start; }

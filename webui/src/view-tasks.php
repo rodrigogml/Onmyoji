@@ -18,18 +18,30 @@ declare(strict_types=1);
             </button>
         </div>
     </header>
-    <form class="tasks-quick" data-tasks-quick>
-        <label for="tasks-quick-text">Criação rápida</label>
-        <div class="tasks-actions">
-            <input id="tasks-quick-text" name="quick" maxlength="2000" required autocomplete="off" list="tasks-quick-options"
-                   placeholder="Revisar orçamento sexta às 9h">
-            <datalist id="tasks-quick-options"></datalist>
-            <button type="submit" class="primary-button">Revisar tarefa</button>
+    <form class="tasks-quick chat-composer" data-tasks-quick aria-label="Criação rápida de tarefa">
+        <textarea id="tasks-quick-text" name="quick" rows="1" maxlength="2000" required aria-label="Texto da tarefa"
+                  placeholder="Revisar orçamento toda qua, sex às 9h"></textarea>
+        <div class="tasks-quick-suggestions chat-composer-popup" id="tasks-quick-options" aria-label="Sugestões" hidden></div>
+        <div class="chat-compose-row">
+            <div class="chat-compose-tools">
+                <button type="button" class="chat-icon-button" popovertarget="tasks-quick-priorities"
+                        aria-label="Prioridade" title="Prioridade" data-tasks-quick-priority>P</button>
+                <button type="button" class="chat-icon-button" popovertarget="tasks-quick-folders"
+                        aria-label="Pasta" title="Pasta" data-tasks-quick-folder><?= $icon('folder') ?></button>
+            </div>
+            <div class="chat-compose-tools chat-compose-tools-end">
+                <button type="button" class="chat-icon-button" data-tasks-dictation aria-label="Iniciar ditado"
+                        title="Iniciar ditado"><?= $icon('microphone') ?></button>
+                <button type="submit" class="chat-send" aria-label="Revisar tarefa" title="Revisar tarefa"><?= $icon('arrow-up') ?></button>
+            </div>
         </div>
-        <div class="tasks-actions">
-            <label>Idioma do ditado <select data-tasks-language><option value="pt">Português</option><option value="en">Inglês</option></select></label>
-            <button type="button" class="primary-button secondary-button" data-tasks-dictation>Iniciar ditado</button>
+        <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-priorities" popover="auto" aria-label="Escolher prioridade">
+            <button type="button" data-priority="">Usar a prioridade do texto</button>
+            <?php foreach ([1, 2, 3, 4] as $priority) : ?>
+                <button type="button" data-priority="<?= $priority ?>">Prioridade <?= $priority ?></button>
+            <?php endforeach; ?>
         </div>
+        <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-folders" popover="auto" aria-label="Escolher pasta" data-tasks-quick-folders></div>
     </form>
     <p class="tasks-feedback" data-tasks-feedback role="status" aria-live="polite"></p>
     <p class="tasks-feedback" data-tasks-diagnostic role="status" hidden></p>
@@ -86,7 +98,8 @@ declare(strict_types=1);
                 <label>Prioridade <select name="priority"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
                 <label>Data <input name="date" type="date"></label>
                 <label>Hora <input name="time" type="time"></label>
-                <label>Recorrência <select name="recurrence"><option value="">Nenhuma</option><option value="daily">Diária</option><option value="weekly">Semanal</option><option value="monthly">Mensal</option><option value="yearly">Anual</option></select></label>
+                <label>Recorrência <select name="recurrence"><option value="">Nenhuma</option><option value="daily">Diária</option><option value="weekly">Semanal</option><option value="monthly">Mensal</option><option value="yearly">Anual</option><option value="custom">Personalizada</option></select></label>
+                <label data-tasks-repeat-text hidden>Regra de recorrência <input name="repeat_text" maxlength="1900" placeholder="Ex.: todo primeiro dia útil"></label>
                 <label data-tasks-weekday hidden>Dia da semana <select name="weekday"><option value="0">Segunda</option><option value="1">Terça</option><option value="2">Quarta</option><option value="3">Quinta</option><option value="4">Sexta</option><option value="5">Sábado</option><option value="6">Domingo</option></select></label>
                 <label data-tasks-month hidden>Mês <input name="month" type="number" min="1" max="12"></label>
                 <label data-tasks-day hidden>Dia <input name="day" type="number" min="1" max="31"></label>

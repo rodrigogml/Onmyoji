@@ -43,6 +43,98 @@ def test_civil_calendar_preserves_nominal_rule_and_rejects_ambiguous_dates():
     assert instant(date(2027, 11, 7), civil_time("01:30"), zone("America/New_York")).hour == 5
 
 
+@pytest.mark.parametrize(("expression", "due", "hour"), [
+    ("toda quarta-feira", "2026-12-16", None),
+    ("todo qua, quarta-feira", "2026-12-16", None),
+    ("EV WED", "2026-12-16", None),
+    ("td quarta, fri às 20h", "2026-12-11", "20:00"),
+    ("todo último dia do mês", "2026-12-31", None),
+    ("todo o último dia do mês", "2026-12-31", None),
+    ("every last day of the month", "2026-12-31", None),
+    ("todo dia útil", "2026-12-10", None),
+    ("every workday", "2026-12-10", None),
+    ("todo fim de semana", "2026-12-12", None),
+    ("todo primeiro dia útil", "2027-01-01", None),
+    ("ev first workday", "2027-01-01", None),
+    ("every 15th workday, first workday, last workday", "2026-12-21", None),
+    ("todo 15º dia útil, todo primeiro dia útil, todo último dia útil", "2026-12-21", None),
+    ("every 2, 15, 27", "2026-12-15", None),
+    ("todo dia 2, 15, 27", "2026-12-15", None),
+    ("todo 14 de jan., 14 abr., 15 jun., 15 set.", "2027-01-14", None),
+    ("every 14 jan, 14 apr, 15 jun, 15 sep", "2027-01-14", None),
+    ("every 1st wed jan, 3rd thu jul", "2027-01-06", None),
+    ("every other fri", "2026-12-18", None),
+    ("toda sexta sim, sexta não", "2026-12-18", None),
+    ("semana sim, semana não", "2026-12-10", None),
+    ("toda terça-feira alternada às 07:00 começando em 1 de janeiro", "2027-01-05", "07:00"),
+    ("todos os dias por três semanas", "2026-12-10", None),
+    ("todo dia de 10 de maio até 20 de maio", "2027-05-10", None),
+    ("everyday from 10 May until 20 May", "2027-05-10", None),
+    ("todo último dia útil às 15h", "2026-12-31", "15:00"),
+    ("every fri at noon", "2026-12-11", "12:00"),
+    ("a cada 12 horas iniciando às 21h", "2026-12-10", "21:00"),
+    ("every 12 hours starting at 9pm", "2026-12-10", "21:00"),
+    ("a cada! 2 meses", "2026-12-10", None),
+    ("after 10 days", "2026-12-10", None),
+    ("a cada 3 dias úteis", "2026-12-10", None),
+    ("quarterly", "2026-12-10", None),
+    ("sem data", None, None),
+    ("tom morning", "2026-12-11", "09:00"),
+    ("in 2 hours", "2026-12-10", "16:00"),
+    ("+5 days", "2026-12-15", None),
+    ("11 jan", "2026-01-11", None),
+    ("end of month", "2026-12-31", None),
+    ("50 days before new year's eve", "2026-11-11", None),
+    ("3rd friday jan", "2027-01-15", None),
+    ("de manhã", "2026-12-10", "09:00"),
+    ("amanhã de manhã", "2026-12-11", "09:00"),
+    ("sex às 1900", "2026-12-11", "19:00"),
+])
+def test_quick_entry_recognizes_documented_dates(expression, due, hour):
+    now = datetime(2026, 12, 10, 14)
+    result = parse("Revisar " + expression, now.date(), now)
+    assert "warning" not in result
+    assert result["title"] == "Revisar"
+    assert result.get("date") == due
+    assert result.get("time") == hour
+
+
+@pytest.mark.parametrize(("expression", "done", "following_date", "following_time"), [
+    ("toda qua, fri", datetime(2026, 12, 12, 14), "2026-12-16", None),
+    ("todo último dia do mês", datetime(2027, 1, 1, 14), "2027-01-31", None),
+    ("every first workday", datetime(2027, 1, 4, 14), "2027-02-01", None),
+    ("every 3 workdays", datetime(2026, 12, 14, 14), "2026-12-15", None),
+    ("every 2 weeks", datetime(2026, 12, 15, 14), "2026-12-24", None),
+    ("every! 2 weeks", datetime(2026, 12, 15, 14), "2026-12-29", None),
+    ("every! 3 hours", datetime(2026, 12, 10, 15, 30), "2026-12-10", "18:30"),
+    ("every 3 hours", datetime(2026, 12, 10, 15, 30), "2026-12-10", "17:00"),
+    ("everyday until 11 dec", datetime(2026, 12, 11, 14), None, None),
+])
+def test_recurrence_is_preserved_through_completion(tasks, expression, done, following_date, following_time):
+    repository, current = tasks
+    repository.set_settings({"timezone": "UTC"})
+    now = datetime(2026, 12, 10, 14)
+    parsed = parse("Revisar " + expression, now.date(), now)
+    assert parsed["recurrence"]
+    item = repository.create("owner", uuid4().hex, parsed)
+    current[0] = done.replace(tzinfo=timezone.utc)
+    completed = repository.complete_user("owner", item["id"], uuid4().hex)
+    assert completed["recurrence"] == item["recurrence"]
+    if following_date is None:
+        assert completed["closed_at"]
+    else:
+        assert not completed["closed_at"]
+        assert (completed["date"], completed["time"]) == (following_date, following_time)
+
+
+def test_quick_entry_preserves_title_when_recurrence_cannot_be_scheduled():
+    today = date(2026, 12, 10)
+    assert parse("Conferir todo o estoque amanhã", today)["title"] == "Conferir todo o estoque"
+    unsupported = "Revisar every mon at 8pm, tue at 9pm"
+    preview = parse(unsupported, today)
+    assert preview["title"] == unsupported and "warning" in preview and "date" not in preview
+
+
 def test_folder_removal_moves_its_subtree_and_preserves_task_fields(tasks):
     repository, _ = tasks
     parent = repository.create_folder("Trabalho")

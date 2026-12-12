@@ -3,7 +3,7 @@
 import re
 
 from . import TasksError
-from .calendar import civil_date, parse
+from .calendar import civil_date, parse, zone
 from .repository import text
 
 
@@ -11,7 +11,9 @@ TASK_PATH = re.compile(
     r"/api/tasks(?:/(?:settings|preview|dictation|tags|folders(?:/[a-f0-9]{32}|/inbox)?|"
     r"[a-f0-9]{32}(?:/(?:run|postpone|complete|reopen|resolve))?))?"
 )
-PREFIX = re.compile(r'(?:^|\s)([#@+\\])(?:"([^"\r\n]+)"|([^\s"]+))')
+PREFIX = re.compile(r'(?:^|\s)([#@%\\]|\+(?!\d+\s+(?:days?|dias?|weeks?|semanas?|months?|meses?|years?|anos?|'
+                    r'hours?|horas?|minutes?|minutos?)\b))(?:"([^"\r\n]+)"|([^\s"]+))', re.I)
+PRIORITY = re.compile(r"(?<!\S)p([1-4])(?!\S)", re.IGNORECASE)
 MAX_DICTATION = 5 * 1024 * 1024
 
 
@@ -42,7 +44,10 @@ def _folders(items):
 
 def _preview(service, owner, fields):
     entry = text(fields.get("text"), "o texto da tarefa", 2000, required=True)
-    prefixes = {"#": "project", "@": "tags", "+": "responsible", "\\": "folder"}
+    priority = fields.get("priority")
+    if priority is not None and (type(priority) is not int or priority not in range(1, 5)):
+        raise TasksError("Informe uma prioridade de 1 a 4.", "invalid_request")
+    prefixes = {"#": "project", "@": "tags", "%": "tags", "+": "responsible", "\\": "folder"}
     selectors = {}
     for match in PREFIX.finditer(entry):
         key = prefixes[match[1]]
@@ -51,10 +56,23 @@ def _preview(service, owner, fields):
             selectors.setdefault(key, []).append(value)
         else:
             selectors[key] = value
-    parsed = parse(" ".join(PREFIX.sub(" ", entry).split()), service.repository.today())
+    task_text = PREFIX.sub(" ", entry)
+    priorities = list(PRIORITY.finditer(task_text))
+    if priorities:
+        task_text = PRIORITY.sub(" ", task_text)
+    repository = service.repository
+    now = repository.clock().astimezone(zone(repository.settings()["timezone"]))
+    parsed = parse(" ".join(task_text.split()), now.date(), now)
+    if priority is not None or priorities:
+        parsed["priority"] = priority if priority is not None else int(priorities[-1][1])
     folders, tags, projects = _catalogues(service, owner)
     warnings = [parsed.pop("warning")] if "warning" in parsed else []
-    if "folder" in selectors:
+    if fields.get("folder"):
+        match = next((folder["id"] for folder in folders if folder["id"] == fields["folder"]), None)
+        if not match:
+            raise TasksError("Pasta não encontrada.", "invalid_request")
+        parsed["folder"] = match
+    elif "folder" in selectors:
         path = "\\" + selectors["folder"]
         match = next((folder["id"] for folder in folders if folder["path"].casefold() == path.casefold()), None)
         if match:
@@ -131,15 +149,15 @@ def dispatch(service, handler, owner, path, query):
     if method not in methods(path):
         return 405, {"error": {"code": "method_not_allowed"}}
     if path == "/api/tasks/dictation":
-        if set(query) != {"format", "language"}:
-            raise TasksError("Informe o formato e o idioma da gravação.", "invalid_request")
+        if set(query) not in ({"format"}, {"format", "language"}):
+            raise TasksError("Informe o formato da gravação.", "invalid_request")
         length = handler.headers.get("Content-Length", "")
         if (not re.fullmatch(r"[0-9]{1,8}", length) or handler.headers.get("Transfer-Encoding") is not None
                 or handler.headers.get_content_type() != "application/octet-stream"):
             raise TasksError("Gravação inválida.", "invalid_request")
         if not 0 < int(length) <= MAX_DICTATION:
             raise OverflowError
-        return 200, service.transcribe(handler.rfile, int(length), query["format"], query["language"])
+        return 200, service.transcribe(handler.rfile, int(length), query["format"], query.get("language"))
     if path == "/api/tasks" and method == "GET":
         return 200, _list(service, owner, query)
     if query:
