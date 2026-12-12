@@ -30,7 +30,6 @@ function buildUpdateGuide(array $update, ?array $job, bool $hasNewerVersion, str
         'canPublish' => false,
         'publishRevision' => '',
         'publishBlocked' => '',
-        'mergeMessage' => $update['defaultMergeMessage'] ?? WEBUI_UPDATE_MERGE_MESSAGE,
         'commitMessage' => $update['defaultCommitMessage'] ?? 'Configurações do Shikigami',
         'job' => $job,
         'actions' => [],

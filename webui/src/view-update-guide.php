@@ -87,7 +87,7 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
             <?php endif; ?>
         </div>
         <?php foreach ($guideActions as $guideAction) : ?>
-            <form class="form-fields update-local-form<?= in_array($guideStage, ['local', 'merge'], true) || isset($guideAction['description']) ? '' : ' update-guide-empty-form' ?>"
+            <form class="form-fields update-local-form<?= $guideStage === 'local' || isset($guideAction['description']) ? '' : ' update-guide-empty-form' ?>"
                   id="<?= $escape('form-' . $guideAction['id'] . '-controls') ?>" method="post"
                   action="<?= $escape($sectionUrl('git')) ?>" data-portal-form data-update-worktree-form
                   data-portal-pending="<?= $escape(match ($guideStage) {
@@ -133,12 +133,6 @@ if (is_int($guideJob['finished'] ?? null) && in_array($guideJob['status'] ?? nul
                                    placeholder="<?= $escape($updateGuide['commitMessage'] ?? 'Configurações do Shikigami') ?>">
                         </label>
                     </fieldset>
-                <?php elseif ($guideStage === 'merge') : ?>
-                    <label class="form-field">
-                        <span>Mensagem do merge</span>
-                        <input type="text" name="merge_message" maxlength="240"
-                               value="<?= $escape($updateGuide['mergeMessage'] ?? WEBUI_UPDATE_MERGE_MESSAGE) ?>">
-                    </label>
                 <?php endif; ?>
                 <?php if (isset($guideAction['description'])) : ?>
                     <p class="update-local-requirements"><?= $escape($guideAction['description']) ?></p>

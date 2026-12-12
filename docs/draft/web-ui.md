@@ -54,7 +54,7 @@ Quando o envio falha depois do commit, a cópia local fica no histórico. **Tent
 
 A consulta ao upstream continua disponível quando um arquivo local impede a aplicação da atualização. O lock SQLite e os logs da sandbox gerados pelo Codex ficam fora da revisão e do backup se esses caminhos são locais ao runtime. A atualização recusa sobrescrever arquivos locais quando o upstream inclui o mesmo destino.
 
-Com a cópia local pronta, confirme a integração de `upstream/main` à branch atual. O painel sugere a mensagem **Merge de atualização do Onmyōji**. Uma mensagem personalizada é gravada em um commit de merge, inclusive quando seria possível avançar a branch diretamente.
+Com a cópia local pronta, confirme a integração de `upstream/main` à branch atual. Quando a integração gera um commit de merge, o painel usa automaticamente a mensagem **Merge de atualização do Onmyōji**.
 
 O botão **Atualizar Shikigami** acompanha as etapas da operação. A mesma execução integra o upstream e cuida do serviço e da migração quando necessários. Se o portal ficar temporariamente indisponível durante uma atualização em andamento, a espera pela reconexão aparece em **Reiniciar daemon**. Quando o portal volta a responder, o painel exibe a etapa confirmada pelo servidor. O resultado chega como notificação. Em caso de interrupção, o registro de recuperação permite retomar a etapa pendente pela mesma tela.
 

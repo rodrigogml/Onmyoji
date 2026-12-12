@@ -87,7 +87,7 @@ function updateReadReferences(string $root): array
 {
     $state = ['status' => 'unavailable', 'head' => '', 'version' => '', 'available' => '', 'missing' => 0, 'revision' => '',
         'localChanges' => [], 'localChangesCount' => 0, 'defaultCommitMessage' => WEBUI_UPDATE_LOCAL_COMMIT,
-        'defaultMergeMessage' => WEBUI_UPDATE_MERGE_MESSAGE, 'localRevision' => '', 'preparedStash' => false,
+        'localRevision' => '', 'preparedStash' => false,
         'originRemote' => '', 'originBranch' => '', 'publishRevision' => ''];
 
     try {

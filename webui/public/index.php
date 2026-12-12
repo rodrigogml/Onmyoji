@@ -340,12 +340,11 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $settingsAction = true;
             ignore_user_abort(true);
             set_time_limit(600);
-            $mergeMessage = $_POST['merge_message'] ?? '';
-            if ($action === 'update:apply' && (($_POST['preservation'] ?? '') !== '' || !is_string($mergeMessage))) {
-                throw new RuntimeException('Confira a etapa de preservação e a mensagem do merge antes de integrar a atualização.');
+            if ($action === 'update:apply' && ($_POST['preservation'] ?? '') !== '') {
+                throw new RuntimeException('Preserve as alterações locais antes de integrar o upstream.');
             }
             $success = match ($action) {
-                'update:apply' => updateStartJob($root, $revision, $localUpdate, '', $mergeMessage),
+                'update:apply' => updateEnqueueJob($root, 'merge', $revision, $localUpdate, WEBUI_UPDATE_MERGE_MESSAGE),
                 'update:resume' => updateStartDaemonJob($root, $revision, $localUpdate),
                 'update:restart-daemon' => updateEnqueueJob($root, 'restart', $revision, $localUpdate, ''),
                 'update:restore-local' => resumeLocalUpdate($root, $revision),

@@ -67,14 +67,6 @@ function updateJobPhase(array $job): string
         ? 'daemon' : 'pull';
 }
 
-function updateStartJob(string $root, string $revision, bool $local, string $preservation, string $message): string
-{
-    if ($preservation !== '') {
-        throw new RuntimeException('Preserve as alterações locais antes de integrar o upstream.');
-    }
-    return updateEnqueueJob($root, 'merge', $revision, $local, updateMergeMessage($message));
-}
-
 function updateStartDaemonJob(string $root, string $revision, bool $local): string
 {
     return updateEnqueueJob($root, 'daemon', $revision, $local, '');

@@ -2466,15 +2466,16 @@ UPDATE_GUIDE_CHECK = r"""
     })()`,
         'Preservar alterações deve ativar só a primeira etapa.');
     await evaluate('window.resumePreservation()');
-    await waitForGuide(`document.querySelector('${dialog}[data-update-guide-stage=merge] input[name=merge_message]')`,
+    await waitForGuide(`document.querySelector('${dialog}[data-update-guide-stage=merge] #update-guide-submit')`,
         'A preservação não avançou para a confirmação do merge.');
     await waitForGuide(`(() => {
         const preserved = ${phaseMatches('preserve', 'done')};
         return preserved?.querySelector('.update-progress-check')?.getClientRects().length
             && getComputedStyle(preserved.querySelector('[data-update-label]')).textDecorationLine.includes('line-through');
     })()`, 'A etapa concluída de preservação precisa aparecer riscada.');
-    const currentMergeMessage = await evaluate(`document.querySelector('${dialog} input[name=merge_message]').value`);
-    if (currentMergeMessage !== 'Merge de atualização do Onmyōji') throw new Error('A mensagem padrão de merge deve ser editável.');
+    if (await evaluate(`Boolean(document.querySelector('${dialog} input[name=merge_message]'))`)) {
+        throw new Error('A confirmação do merge não deve pedir uma mensagem.');
+    }
 
     await evaluate(`document.querySelector('${dialog} [data-portal-close-dialog]').click()`);
     await waitFor(`!document.querySelector('${dialog}') && document.activeElement.matches('${trigger}')`,
@@ -2484,11 +2485,7 @@ UPDATE_GUIDE_CHECK = r"""
         'Uma nova consulta abriu o assistente mesmo depois de fechá-lo.');
     await evaluate(`document.querySelector('${trigger}').click()`);
     await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 640, deviceScaleFactor: 1, mobile: false});
-    const confirmMerge = () => evaluate(`(() => {
-        const wizard = document.querySelector('${dialog}');
-        wizard.querySelector('input[name=merge_message]').value = 'Integra a atualização de teste';
-        wizard.querySelector('button[type=submit]').click();
-    })()`);
+    const confirmMerge = () => evaluate(`document.querySelector('${dialog} #update-guide-submit').click()`);
 
     const {writeFile} = await import('node:fs/promises');
     await writeFile('instance/tmp/web-ui/update/fixture-fail-pull', '1', 'utf8');
@@ -2651,7 +2648,7 @@ UPDATE_REVIEW_ERROR_CHECK = r"""
         dialog.querySelector('input[value=stash]').click();
         dialog.querySelector('button[type=submit]').click();
     })()`);
-    await waitFor(`document.querySelector('${guide}[data-update-guide-stage=merge] input[name=merge_message]')`,
+    await waitFor(`document.querySelector('${guide}[data-update-guide-stage=merge] #update-guide-submit')`,
         'Preservar com sucesso deveria continuar no mesmo guia com a confirmação do merge.');
 """
 
@@ -2741,7 +2738,7 @@ def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: boo
                 assert git(instance, "rev-parse", "HEAD") == initial
                 assert git(origin, "for-each-ref", "refs/heads") == ""
             else:
-                assert git(instance, "log", "-1", "--format=%s") == "Integra a atualização de teste"
+                assert git(instance, "log", "-1", "--format=%s") == "Merge de atualização do Onmyōji"
                 assert git(instance, "log", "-1", "--format=%s", "--", notes.name) == "Preserva notas da instância"
         finally:
             server.terminate()

@@ -767,11 +767,12 @@ def test_update_wizard_pushes_before_merge_and_returns_to_review_if_new_changes_
     assert 'data-update-guide-stage="local"' in web()
 
     preserve_changes(web, fields, "stash")
-    message = "Integra a revisão conferida do Shikigami"
-    status, reply = web(fields(web(), "update:apply") | {"merge_message": message}, ajax=True)
+    page = web()
+    assert 'name="merge_message"' not in page
+    status, reply = web(fields(page, "update:apply") | {"merge_message": "Mensagem de um formulário antigo"}, ajax=True)
     assert status == 200 and reply["ok"], reply.get("message")
     git(root, "merge-base", "--is-ancestor", target, "HEAD")
-    assert git(root, "show", "-s", "--format=%s", "HEAD") == message
+    assert git(root, "show", "-s", "--format=%s", "HEAD") == "Merge de atualização do Onmyōji"
     assert draft.read_text(encoding="utf-8") == "edição depois do push"
     assert git(origin, "rev-parse", "refs/heads/main") == saved
     assert git(root.parent / "upstream", "rev-parse", "HEAD") == target
