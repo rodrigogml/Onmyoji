@@ -24,10 +24,6 @@ Antes de cada commit, incremente `SETUP_VERSION` em `onmyoji-daemon/src/onmyoji_
 
 Arquivos `.proposed` fazem parte do fluxo versionado: não devem ser ignorados nem excluídos do commit enquanto aguardam avaliação. Ao criar ou atualizar uma proposta, faça o commit e o push do arquivo `.proposed` para o `origin`. A proposta só deve ser incorporada ao arquivo original após a aprovação do usuário. Depois da incorporação aprovada, exclua o arquivo `.proposed` e inclua no mesmo commit tanto a alteração do arquivo original quanto a exclusão da proposta; em seguida, faça o push desse commit.
 
-## Implantação no Akuma
-
-Após publicar cada alteração validada no `origin` do Onmyōji, atualize a instância em `C:/opt/Shikigami-Akuma`. Busque e integre `upstream/main` na branch atual do Akuma, preservando as alterações e os dados locais. Reinicie o serviço Windows `Akuma` e confirme pelo status do daemon que o processo está acessível e executa a versão publicada. Inclua a implantação e a verificação no resultado da entrega.
-
 ## Interface dos scripts de setup
 
 Consulte `docs/setup-interface.md` antes de criar ou alterar uma interação dos scripts de setup. A moldura `screen()` é exclusiva de menus navegáveis com opção explícita de voltar. Assistentes, perguntas internas, diagnósticos, listagens e resultados usam apresentação em fluxo, sem uma nova moldura.
@@ -46,4 +42,3 @@ Ao alterar arquivos `README.md`, `AGENTS.md`, `SKILL.md` ou qualquer arquivo `.m
 	7. Não considere conteúdo de arquivos `.proposed` criados por outros fluxos. O conteúdo vigente é sempre o do arquivo principal.
 	8. Quando o usuário aprovar totalmente a proposta do arquivo `.proposed`, o arquivo `.proposed` deve ser eliminado.
 	9. Se ao subir o código para o repositório existirem arquivos `.proposed` no repositório, ainda pendentes de aprovação ou descarte, avise o usuário para que pendências de edição não fiquem para trás.
-
