@@ -102,7 +102,25 @@ def test_memory_settings_and_catalog_browser(tmp_path: Path, monkeypatch) -> Non
             await waitFor(`${select(catalog)}.getAttribute('aria-selected') === 'true' && ${visible(row)} && ${select(search)}.value === 'orquidea'`,
                 'Avançar deve voltar ao catálogo preservando a busca.');
 
-            await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 820, deviceScaleFactor: 1, mobile: false});
+            for (const width of [320, 390]) {
+                await command('Emulation.setDeviceMetricsOverride', {width, height: 820, deviceScaleFactor: 1, mobile: false});
+                for (const tab of [settings, catalog]) {
+                    await click(tab);
+                    const cleanJoin = await evaluate(`(() => {
+                        const tab = ${select(tab)};
+                        const wrapper = document.getElementById(tab.getAttribute('aria-controls'));
+                        const panel = wrapper.querySelector('.content-panel');
+                        const tabs = tab.parentElement.getBoundingClientRect();
+                        const card = panel.getBoundingClientRect();
+                        return getComputedStyle(wrapper).borderBlockStartWidth === '0px'
+                            && parseFloat(getComputedStyle(panel).borderTopLeftRadius) > 0
+                            && tab.getBoundingClientRect().right <= card.right
+                            && Math.abs(tabs.bottom - card.top) <= 1
+                            && document.documentElement.scrollWidth <= innerWidth;
+                    })()`);
+                    if (!cleanJoin) throw Error(`A junção da aba ${tab} excede o painel em ${width}px.`);
+                }
+            }
             await focus(row);
             if (!await evaluate(`document.activeElement === ${select(row)}`)) throw Error('Ver instrução deve aceitar foco.');
             await press('Enter', 13);

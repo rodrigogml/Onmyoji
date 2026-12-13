@@ -12,7 +12,6 @@
 
 .memory-tab-content {
     min-inline-size: 0;
-    border-block-start: 1px solid var(--border);
 }
 
 .memory-settings-fields {
