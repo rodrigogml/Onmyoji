@@ -19,15 +19,20 @@ declare(strict_types=1);
         </div>
     </header>
     <form class="tasks-quick chat-composer" data-tasks-quick aria-label="Criação rápida de tarefa">
-        <textarea id="tasks-quick-text" name="quick" rows="1" maxlength="2000" required aria-label="Texto da tarefa"
-                  placeholder="Revisar orçamento toda qua, sex às 9h"></textarea>
+        <div class="tasks-quick-entry">
+            <div class="tasks-quick-highlight" data-tasks-quick-highlight aria-hidden="true"></div>
+            <textarea id="tasks-quick-text" name="quick" rows="1" maxlength="2000" required aria-label="Texto da tarefa"
+                      placeholder="Revisar orçamento toda qua, sex às 9h"></textarea>
+        </div>
         <div class="tasks-quick-suggestions chat-composer-popup" id="tasks-quick-options" aria-label="Sugestões" hidden></div>
         <div class="chat-compose-row">
             <div class="chat-compose-tools">
                 <button type="button" class="chat-icon-button" popovertarget="tasks-quick-priorities"
-                        aria-label="Prioridade" title="Prioridade" data-tasks-quick-priority>P</button>
+                        aria-label="Prioridade padrão" title="Prioridade padrão" data-tasks-quick-priority data-priority="0"><?= $icon('flag') ?></button>
                 <button type="button" class="chat-icon-button" popovertarget="tasks-quick-folders"
                         aria-label="Pasta" title="Pasta" data-tasks-quick-folder><?= $icon('folder') ?></button>
+                <button type="button" class="chat-icon-button" popovertarget="tasks-quick-projects"
+                        aria-label="Projeto" title="Projeto" data-tasks-quick-project><?= $icon('projects') ?></button>
             </div>
             <div class="chat-compose-tools chat-compose-tools-end">
                 <button type="button" class="chat-icon-button" data-tasks-dictation aria-label="Iniciar ditado"
@@ -36,12 +41,14 @@ declare(strict_types=1);
             </div>
         </div>
         <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-priorities" popover="auto" aria-label="Escolher prioridade">
-            <button type="button" data-priority="">Usar a prioridade do texto</button>
-            <?php foreach ([1, 2, 3, 4] as $priority) : ?>
-                <button type="button" data-priority="<?= $priority ?>">Prioridade <?= $priority ?></button>
+            <?php foreach ([1, 2, 3, 4, 0] as $priority) : ?>
+                <button type="button" data-priority="<?= $priority ?>"><?= $icon('flag') ?>
+                    <?= $priority ? 'Prioridade ' . $priority : 'Prioridade padrão' ?>
+                </button>
             <?php endforeach; ?>
         </div>
         <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-folders" popover="auto" aria-label="Escolher pasta" data-tasks-quick-folders></div>
+        <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-projects" popover="auto" aria-label="Escolher Projeto" data-tasks-quick-projects></div>
     </form>
     <p class="tasks-feedback" data-tasks-feedback role="status" aria-live="polite"></p>
     <p class="tasks-feedback" data-tasks-diagnostic role="status" hidden></p>

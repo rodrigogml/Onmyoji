@@ -7,6 +7,8 @@ const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: 'num
 const fullDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'full', timeZone: 'UTC' });
 const compactDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeZone: 'UTC' });
 const audioLimit = 5 * 1024 * 1024;
+// Mesmo limite de token e formatos do analisador do Gateway em tasks/web.py.
+const quickCommand = /(?<!\S)(?:p([1-4])|([#@%\\]|\+(?!\d+\s+(?:days?|dias?|weeks?|semanas?|months?|meses?|years?|anos?|hours?|horas?|minutes?|minutos?)\b))(?:"([^"\r\n]+)"|([^\s"]+)))(?!\S)/gi;
 
 function element(tag, value, className) {
     const node = document.createElement(tag);
@@ -99,6 +101,7 @@ function installDictation(root, request, quick, feedback) {
                     const query = new URLSearchParams({ format: format[1] });
                     const data = await request('/dictation?' + query, 'POST', new Blob(recorded));
                     quick.value = [quick.value.trim(), data.text].filter(Boolean).join(' ').slice(0, quick.maxLength);
+                    quick.dispatchEvent(new Event('input'));
                     quick.focus();
                     feedback('Confira o texto transcrito e revise a tarefa.');
                 } catch (error) {
@@ -132,10 +135,15 @@ export function initializeTasksPage(root) {
     const field = (name) => editor.elements.namedItem(name);
     const quickForm = find('quick');
     const quick = quickForm.elements.quick;
+    const highlight = find('quick-highlight');
     const suggestions = root.querySelector('#tasks-quick-options');
     const priorityTool = find('quick-priority');
-    const folderTool = find('quick-folder');
-    const folderMenu = find('quick-folders');
+    const priorityMenu = root.querySelector('#tasks-quick-priorities');
+    const priorityChoices = [...priorityMenu.querySelectorAll('[data-priority]')];
+    const quickTools = {
+        folder: { control: find('quick-folder'), menu: find('quick-folders'), label: 'Pasta' },
+        project: { control: find('quick-project'), menu: find('quick-projects'), label: 'Projeto' },
+    };
     const formAction = find('action-form');
     const strip = find('dates');
     const list = find('items');
@@ -156,8 +164,7 @@ export function initializeTasksPage(root) {
     let editorDate;
     let editorTime;
     let fromQuick = false;
-    let quickPriority;
-    let quickFolder;
+    let quickSelections = {};
     let newTags = [];
     let editRequest;
     let confirmAction;
@@ -391,12 +398,22 @@ export function initializeTasksPage(root) {
         for (const [name, choices] of Object.entries({ folder: folders, tag: tags, project: projects, state: Object.entries(states) })) {
             options(filters.find((node) => node.dataset.tasksFilter === name), choices, 'Todos');
         }
-        if (quickFolder && !folders.some(([id]) => quickFolder === id)) selectQuickFolder();
-        folderMenu.replaceChildren(...[['', 'Usar a pasta do texto'], ...folders].map(([id, label]) => (
-            button(label, () => {
-                selectQuickFolder(id || undefined, label);
-                folderMenu.hidePopover();
-            }))));
+        for (const [key, tool] of Object.entries(quickTools)) {
+            tool.choices = key === 'folder' ? folders : data.projects.filter(({ archived }) => !archived)
+                .map(({ id, name }) => [id, name]);
+            if (!tool.choices.some(([id]) => quickSelections[key] === id)) delete quickSelections[key];
+            const choices = [['', key === 'folder' ? 'Pasta padrão' : 'Sem Projeto'], ...tool.choices];
+            tool.menu.replaceChildren(...choices.map(([id, label]) => {
+                const choice = button(label, () => {
+                    quickSelections[key] = id || undefined;
+                    syncQuickCommands();
+                    tool.menu.hidePopover();
+                });
+                choice.dataset.value = id;
+                return choice;
+            }));
+        }
+        syncQuickCommands();
     }
 
     async function refresh(silent = false) {
@@ -597,25 +614,63 @@ export function initializeTasksPage(root) {
         form.querySelector('[role=status]').textContent = '';
         dialog('folder').showModal();
     });
-    function selectQuickPriority(value) {
-        quickPriority = value;
-        priorityTool.textContent = value ? 'P' + value : 'P';
-        priorityTool.title = value ? 'Prioridade ' + value : 'Prioridade';
+    function syncQuickHighlight() {
+        highlight.style.width = quick.clientWidth + 'px';
+        highlight.scrollTop = quick.scrollTop;
+    }
+
+    function syncQuickCommands() {
+        const selected = { ...quickSelections };
+        const content = document.createDocumentFragment();
+        let offset = 0;
+        for (const match of quick.value.matchAll(quickCommand)) {
+            const [token, priority, prefix, quoted, bare] = match;
+            const value = (quoted ?? bare ?? '').trim();
+            if (priority) {
+                selected.priority = Number(priority);
+            } else if (prefix === '#' || prefix === '\\') {
+                const key = prefix === '#' ? 'project' : 'folder';
+                const name = (key === 'folder' ? '\\' + value : value).toLowerCase();
+                const matches = quickTools[key].choices?.filter(([, label]) => label.toLowerCase() === name) ?? [];
+                selected[key] = matches.length === 1 ? matches[0][0] : quickSelections[key];
+                if (matches.length !== 1) continue;
+            } else if (!value || prefix === '+' && !/^(usuário|usuario|user|agente|agent)$/i.test(value)) {
+                continue;
+            }
+            content.append(quick.value.slice(offset, match.index), element('mark', token));
+            offset = match.index + token.length;
+        }
+        const rest = quick.value.slice(offset);
+        content.append(rest.endsWith('\n') ? rest + '\u200b' : rest);
+        highlight.replaceChildren(content);
+        syncQuickHighlight();
+
+        const priority = selected.priority ?? 0;
+        priorityTool.dataset.priority = String(priority);
+        priorityTool.title = priority ? 'Prioridade ' + priority : 'Prioridade padrão';
         priorityTool.setAttribute('aria-label', priorityTool.title);
-        priorityTool.classList.toggle('tasks-tool-selected', Boolean(value));
+        for (const choice of priorityChoices) {
+            choice.setAttribute('aria-pressed', String(Number(choice.dataset.priority) === priority));
+        }
+        for (const [key, { control, menu, label, choices }] of Object.entries(quickTools)) {
+            const value = selected[key];
+            const name = choices?.find(([id]) => id === value)?.[1];
+            control.title = name ? label + ': ' + name : label;
+            control.setAttribute('aria-label', control.title);
+            control.classList.toggle('tasks-tool-selected', Boolean(value));
+            for (const choice of menu.querySelectorAll('[data-value]')) {
+                choice.setAttribute('aria-pressed', String(choice.dataset.value === (value ?? '')));
+            }
+        }
     }
 
-    function selectQuickFolder(id, label) {
-        quickFolder = id;
-        folderTool.title = id ? 'Pasta: ' + label : 'Pasta';
-        folderTool.setAttribute('aria-label', folderTool.title);
-        folderTool.classList.toggle('tasks-tool-selected', Boolean(id));
-    }
-
-    const priorityMenu = root.querySelector('#tasks-quick-priorities');
-    for (const choice of priorityMenu.querySelectorAll('[data-priority]')) {
+    quick.addEventListener('scroll', syncQuickHighlight);
+    const highlightSize = new ResizeObserver(syncQuickHighlight);
+    highlightSize.observe(quick);
+    for (const choice of priorityChoices) {
         choice.addEventListener('click', () => {
-            selectQuickPriority(Number(choice.dataset.priority) || undefined);
+            quickSelections.priority = Number(choice.dataset.priority) || undefined;
+            syncQuickCommands();
             priorityMenu.hidePopover();
         });
     }
@@ -626,13 +681,14 @@ export function initializeTasksPage(root) {
         void submitForm(quickForm, async () => {
             try {
                 const { preview, warnings } = await request('/preview', 'POST', {
-                    text: quick.value, priority: quickPriority, folder: quickFolder,
+                    text: quick.value, ...quickSelections,
                 });
                 openEditor(preview, warnings, true);
             } catch (error) { feedback(error.message); }
         });
     });
     quick.addEventListener('input', () => {
+        syncQuickCommands();
         suggestions.replaceChildren();
         suggestions.hidden = true;
         const match = quick.value.match(/(?:^|\s)([#@%+\\])(?:"([^"]*)|([^\s"]*))$/);
@@ -651,6 +707,7 @@ export function initializeTasksPage(root) {
             .startsWith(partial.toLocaleLowerCase('pt-BR')) && !name.includes('"')).slice(0, 20)
             .map((name) => button(name, () => {
                 quick.value = [start, prefix + (/\s/.test(name) ? '"' + name + '"' : name)].filter(Boolean).join(' ') + ' ';
+                syncQuickCommands();
                 suggestions.hidden = true;
                 quick.focus();
             })));
@@ -714,8 +771,8 @@ export function initializeTasksPage(root) {
             if (saved) {
                 if (fromQuick) {
                     quick.value = '';
-                    selectQuickPriority();
-                    selectQuickFolder();
+                    quickSelections = {};
+                    syncQuickCommands();
                 }
                 dialog('edit').close();
                 feedback('Tarefa salva.');
@@ -749,7 +806,10 @@ export function initializeTasksPage(root) {
     installDictation(root, request, quick, feedback);
     void refresh();
     const poll = setInterval(() => {
-        if (!root.isConnected) clearInterval(poll);
+        if (!root.isConnected) {
+            clearInterval(poll);
+            highlightSize.disconnect();
+        }
         else if (!document.hidden) void refresh(true);
     }, 4000);
 }

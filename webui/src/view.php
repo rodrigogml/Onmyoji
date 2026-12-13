@@ -23,6 +23,7 @@ $icon = static function (string $name): string {
     $path = match ($name) {
         'overview' => '<rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/>',
         'projects' => '<circle cx="12" cy="7.5" r="2.5"/><path d="M12 2.5V5m-1.2 4.7L5 21m8.2-11.3L19 21M7.8 15.5h8.4"/>',
+        'flag' => '<path d="M5 22V3.5"/><path d="M5 4c5-5 9 3 15 0v11c-6 3-10-5-15 0Z" fill="currentColor"/>',
         'instance' => '<path d="m12 3 8.5 4.7v8.6L12 21l-8.5-4.7V7.7L12 3Z"/><path d="m3.5 7.7 8.5 4.8 8.5-4.8M12 12.5V21m-4.2-15.6 8.4 4.7"/>',
         'code' => '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-12-2 14"/>',
         'agent' => '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 4v3M2 11v5m20-5v5m-12 1h4"/><circle cx="9" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.25" fill="currentColor" stroke="none"/>',

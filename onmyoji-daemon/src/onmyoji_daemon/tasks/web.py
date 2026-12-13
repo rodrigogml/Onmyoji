@@ -11,9 +11,12 @@ TASK_PATH = re.compile(
     r"/api/tasks(?:/(?:settings|preview|dictation|tags|folders(?:/[a-f0-9]{32}|/inbox)?|"
     r"[a-f0-9]{32}(?:/(?:run|postpone|complete|reopen|resolve))?))?"
 )
-PREFIX = re.compile(r'(?:^|\s)([#@%\\]|\+(?!\d+\s+(?:days?|dias?|weeks?|semanas?|months?|meses?|years?|anos?|'
-                    r'hours?|horas?|minutes?|minutos?)\b))(?:"([^"\r\n]+)"|([^\s"]+))', re.I)
-PRIORITY = re.compile(r"(?<!\S)p([1-4])(?!\S)", re.IGNORECASE)
+# Os limites e as alternativas também são usados pelo destaque em tasks.js.
+COMMAND = re.compile(
+    r'(?<!\S)(?:p(?P<priority>[1-4])|(?P<prefix>[#@%\\]|\+(?!\d+\s+(?:days?|dias?|weeks?|semanas?|'
+    r'months?|meses?|years?|anos?|hours?|horas?|minutes?|minutos?)\b))'
+    r'(?:"(?P<quoted>[^"\r\n]+)"|(?P<bare>[^\s"]+)))(?!\S)', re.I,
+)
 MAX_DICTATION = 5 * 1024 * 1024
 
 
@@ -49,30 +52,25 @@ def _preview(service, owner, fields):
         raise TasksError("Informe uma prioridade de 1 a 4.", "invalid_request")
     prefixes = {"#": "project", "@": "tags", "%": "tags", "+": "responsible", "\\": "folder"}
     selectors = {}
-    for match in PREFIX.finditer(entry):
-        key = prefixes[match[1]]
-        value = (match[2] or match[3]).strip()
+    for match in COMMAND.finditer(entry):
+        if match["priority"]:
+            priority = int(match["priority"])
+            continue
+        key = prefixes[match["prefix"]]
+        value = (match["quoted"] or match["bare"]).strip()
         if key == "tags":
             selectors.setdefault(key, []).append(value)
         else:
             selectors[key] = value
-    task_text = PREFIX.sub(" ", entry)
-    priorities = list(PRIORITY.finditer(task_text))
-    if priorities:
-        task_text = PRIORITY.sub(" ", task_text)
+    task_text = COMMAND.sub(" ", entry)
     repository = service.repository
     now = repository.clock().astimezone(zone(repository.settings()["timezone"]))
     parsed = parse(" ".join(task_text.split()), now.date(), now)
-    if priority is not None or priorities:
-        parsed["priority"] = priority if priority is not None else int(priorities[-1][1])
+    if priority is not None:
+        parsed["priority"] = priority
     folders, tags, projects = _catalogues(service, owner)
     warnings = [parsed.pop("warning")] if "warning" in parsed else []
-    if fields.get("folder"):
-        match = next((folder["id"] for folder in folders if folder["id"] == fields["folder"]), None)
-        if not match:
-            raise TasksError("Pasta não encontrada.", "invalid_request")
-        parsed["folder"] = match
-    elif "folder" in selectors:
+    if "folder" in selectors:
         path = "\\" + selectors["folder"]
         match = next((folder["id"] for folder in folders if folder["path"].casefold() == path.casefold()), None)
         if match:
@@ -86,6 +84,14 @@ def _preview(service, owner, fields):
             parsed["project"] = matches[0]
         else:
             warnings.append("Selecione o Projeto no formulário.")
+    for key, catalogue, error in (
+        ("folder", folders, "Pasta não encontrada."),
+        ("project", [project for project in projects if not project["archived"]], "Projeto não encontrado."),
+    ):
+        if key not in parsed and fields.get(key):
+            if not any(item["id"] == fields[key] for item in catalogue):
+                raise TasksError(error, "invalid_request")
+            parsed[key] = fields[key]
     if "responsible" in selectors:
         value = {"usuário": "user", "usuario": "user", "user": "user", "agente": "agent", "agent": "agent"}.get(
             selectors["responsible"].casefold())

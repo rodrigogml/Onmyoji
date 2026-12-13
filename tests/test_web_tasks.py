@@ -24,6 +24,8 @@ def tasks_panel(tmp_path, monkeypatch):
     shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
     gateway = gateway_for(tmp_path)
     create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    gateway.store.projects.create(owner, "Revisão P4")
     browser, cookies = new_browser()
     with closing(gateway.database), closing(start_web_conversations(gateway)):
         with panel(php, tmp_path, monkeypatch) as (url, process):
@@ -59,6 +61,10 @@ def test_quick_entry_accepts_mixed_syntax_and_automatic_dictation(tasks_panel, m
     assert preview["recurrence"]["selectors"] == [{"kind": "weekday", "value": 2}, {"kind": "weekday", "value": 4}]
     status, data = request(browser, url, "/api/tasks/preview", {"text": "Revisar +5 days"}, csrf=csrf)
     assert status == 200 and not data["warnings"] and data["preview"]["date"]
+    status, data = request(browser, url, "/api/tasks/preview",
+                           {"text": "P4 Revisar P10 P11 P2x p1 no caixa P3", "priority": 2}, csrf=csrf)
+    assert status == 200
+    assert data["preview"] == {"title": "Revisar P10 P11 P2x no caixa", "priority": 3}
 
     def transcribe_auto(self, stream, size, audio_format, language):
         assert stream.read(size) == b"audio"
@@ -77,6 +83,7 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
     url, browser, cookies, csrf = tasks_panel
     status, folder = request(browser, url, "/api/tasks/folders", {"name": "Financeiro"}, csrf=csrf)
     assert status == 201
+    [project] = request(browser, url, "/api/tasks")[1]["projects"]
     run_browser_check(tmp_path, url, cookies, r"""
         await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
         await command('Page.navigate', {url: base + '/?section=tarefas'});
@@ -120,22 +127,53 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         await evaluate("document.querySelector('[data-tasks-view=completed]').click()");
         await waitFor("document.querySelector('[data-tasks-items]').textContent.includes('Revisar proposta')",
             'A tarefa não entrou em Concluídas.');
-        if (!await evaluate("document.querySelector('[data-tasks-quick].chat-composer > textarea') && !document.querySelector('[data-tasks-language]')")) {
+        if (!await evaluate("document.querySelector('[data-tasks-quick].chat-composer textarea') && !document.querySelector('[data-tasks-language]')")) {
             throw Error('A criação rápida deve usar o compositor sem seletor de idioma.');
+        }
+        async function typePrompt(value) {
+            await evaluate(`(() => {
+                const input = document.querySelector('#tasks-quick-text');
+                input.value = ${JSON.stringify(value)};
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            })()`);
+        }
+        const priority = "document.querySelector('[data-tasks-quick-priority]')";
+        const marks = "[...document.querySelectorAll('[data-tasks-quick-highlight] mark')].map(mark => mark.textContent)";
+        for (const [value, expected] of [['P1 Revisar', 1], ['Revisar p2 hoje', 2], ['Revisar P3', 3], ['Revisar P4', 4]]) {
+            await typePrompt(value);
+            if (Number(await evaluate(`${priority}.dataset.priority`)) !== expected || (await evaluate(marks)).length !== 1) {
+                throw Error('Uma prioridade isolada não atualizou a bandeira e o destaque.');
+            }
+        }
+        await typePrompt('Revisar P10 P11 P4x XP1 P2,');
+        if (await evaluate(`${priority}.dataset.priority`) !== '0' || (await evaluate(marks)).length) {
+            throw Error('Uma prioridade embutida em outra palavra foi reconhecida incorretamente.');
+        }
+        if (!await evaluate(`${priority}.querySelector('svg') && !${priority}.textContent.trim()`)) {
+            throw Error('O botão fechado deve mostrar somente a bandeira.');
         }
         await evaluate("document.querySelector('[data-tasks-quick-priority]').click()");
         await waitFor("document.querySelector('#tasks-quick-priorities').matches(':popover-open')", 'O menu de prioridade não abriu.');
-        await evaluate("document.querySelector('[data-priority=\"2\"]').click()");
+        if (!await evaluate("Array.from(document.querySelectorAll('#tasks-quick-priorities button')).every(button => button.querySelector('svg') && button.textContent.trim())")) {
+            throw Error('O menu de prioridade deve mostrar bandeira e texto em cada opção.');
+        }
+        await evaluate("document.querySelector('#tasks-quick-priorities [data-priority=\"2\"]').click()");
         await evaluate("document.querySelector('[data-tasks-quick-folder]').click()");
         await waitFor("document.querySelector('#tasks-quick-folders').matches(':popover-open')", 'O menu de pastas não abriu.');
         await evaluate(`Array.from(document.querySelectorAll('#tasks-quick-folders button'))
             .find((button) => button.textContent.includes('Financeiro')).click()`);
-        await evaluate(`document.querySelector('#tasks-quick-text').value = 'Conferir extrato ev wed, sex at 8am p1';
-            document.querySelector('[data-tasks-quick]').requestSubmit()`);
+        await typePrompt('Conferir P1 extrato #"Revisão P4" ev wed, sex at 8am');
+        if (await evaluate(`${priority}.dataset.priority`) !== '1'
+            || (await evaluate(marks)).join('|') !== 'P1|#"Revisão P4"'
+            || !await evaluate("document.querySelector('[data-tasks-quick-project]').ariaLabel.includes('Revisão P4')")) {
+            throw Error('A prioridade do texto ou o projeto não apareceu na barra de ferramentas.');
+        }
+        await evaluate("document.querySelector('[data-tasks-quick]').requestSubmit()");
         await waitFor("document.querySelector('[data-tasks-dialog=edit]').open", 'A prévia bilíngue não abriu.');
         if (!await evaluate(`(() => {
             const fields = document.querySelector('[data-tasks-editor]').elements;
-            return fields.priority.value === '2' && fields.folder.selectedOptions[0].textContent.includes('Financeiro')
+            return fields.priority.value === '1' && fields.folder.selectedOptions[0].textContent.includes('Financeiro')
+                && fields.project.selectedOptions[0].textContent === 'Revisão P4'
                 && fields.time.value === '08:00' && fields.recurrence.value === 'custom';
         })()`)) throw Error('As escolhas da barra ou a recorrência se perderam na prévia.');
         await evaluate("document.querySelector('[data-tasks-editor]').requestSubmit()");
@@ -148,5 +186,6 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
     status, saved = request(browser, url, "/api/tasks?view=folder&folder=" + folder["id"])
     assert status == 200
     [item] = saved["items"]
-    assert item["title"] == "Conferir extrato" and item["priority"] == 2
+    assert item["title"] == "Conferir extrato" and item["priority"] == 1
+    assert item["project"] == project["id"]
     assert item["recurrence"]["selectors"] == [{"kind": "weekday", "value": 2}, {"kind": "weekday", "value": 4}]
