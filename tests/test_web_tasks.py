@@ -79,6 +79,27 @@ def test_quick_entry_accepts_mixed_syntax_and_automatic_dictation(tasks_panel, m
         assert json.load(response)["text"] == "Revisar ev wed"
 
 
+def test_prompt_folder_path_is_created_only_with_a_valid_task_and_can_be_retried(tasks_panel):
+    url, browser, _, csrf = tasks_panel
+    status, result = request(browser, url, "/api/tasks/preview",
+                             {"text": r"Conferir /pasta/sub\ pasta P2 ev wed, fri"}, csrf=csrf)
+    assert status == 200 and not result["warnings"]
+    assert result["preview"]["folder_path"] == ["pasta", "sub pasta"]
+    assert [folder["name"] for folder in request(browser, url, "/api/tasks")[1]["folders"]] == ["Inbox"]
+    invalid = {**result["preview"], "title": "", "request_id": uuid4().hex}
+    assert request(browser, url, "/api/tasks", invalid, csrf=csrf)[0] == 400
+    assert [folder["name"] for folder in request(browser, url, "/api/tasks")[1]["folders"]] == ["Inbox"]
+    payload = {**result["preview"], "request_id": uuid4().hex}
+    status, saved = request(browser, url, "/api/tasks", payload, csrf=csrf)
+    assert status == 201 and saved["title"] == "Conferir" and saved["priority"] == 2
+    assert request(browser, url, "/api/tasks", payload, csrf=csrf)[1]["id"] == saved["id"]
+    folder = next(folder for folder in request(browser, url, "/api/tasks")[1]["folders"] if folder["id"] == saved["folder"])
+    assert folder["path"] == r"\pasta\sub pasta"
+    status, existing = request(browser, url, "/api/tasks/preview",
+                               {"text": r"Conferir /PASTA/Sub\ Pasta"}, csrf=csrf)
+    assert status == 200 and existing["preview"] == {"title": "Conferir", "folder": saved["folder"]}
+
+
 def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tmp_path):
     url, browser, cookies, csrf = tasks_panel
     status, folder = request(browser, url, "/api/tasks/folders", {"name": "Financeiro"}, csrf=csrf)
@@ -90,7 +111,16 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         await waitFor("document.querySelector('[data-tasks-dates] [aria-current=date]')", 'A régua de datas não abriu.');
         const headerGap = `document.querySelector('.tasks-page > header').getBoundingClientRect().top
             - document.querySelector('.topbar').getBoundingClientRect().bottom`;
+        const fullWidth = `(() => {
+            const bar = document.querySelector('.tasks-page > header').getBoundingClientRect();
+            const main = document.querySelector('#main-content').getBoundingClientRect();
+            return Math.abs(bar.left - main.left) < 1 && Math.abs(bar.right - main.right) < 1;
+        })()`;
         if (Math.abs(await evaluate(headerGap)) > 1) throw Error('Há espaço acima da barra de Tarefas no celular.');
+        if (!await evaluate(fullWidth)) throw Error('Há margens laterais na barra de Tarefas no celular.');
+        if (await evaluate("document.querySelector('[data-tasks-quick]').getClientRects().length")) {
+            throw Error('O compositor apareceu fora do diálogo.');
+        }
         if (!await evaluate(`(() => {
             const create = document.querySelector('.tasks-page [data-tasks-open=create]');
             const reference = document.createElement('button');
@@ -100,7 +130,7 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
             reference.remove();
             return sameBackground;
         })()`)) throw Error('O botão de nova tarefa perdeu o estilo primário de Nova conversa.');
-        for (const [action, dialog] of [['settings', 'settings'], ['create', 'edit']]) {
+        for (const [action, dialog] of [['settings', 'settings'], ['create', 'quick']]) {
             const button = `document.querySelector('.chat-conversation-header [data-tasks-open=${action}]')`;
             const target = `document.querySelector('[data-tasks-dialog=${dialog}]')`;
             if (!await evaluate(`${button}.querySelector('svg') && !${button}.textContent.trim() && ${button}.ariaLabel`)) {
@@ -110,6 +140,17 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
             await waitFor(`${target}.open`, `A ação ${action} não abriu o diálogo.`);
             await evaluate(`${target}.close()`);
         }
+        await evaluate("document.querySelector('[data-tasks-open=create]').click()");
+        await evaluate(`Object.defineProperties(visualViewport, {
+            height: { configurable: true, value: 355 }, offsetTop: { configurable: true, value: 25 }
+        }); visualViewport.dispatchEvent(new Event('resize'));`);
+        await waitFor(`(() => {
+            const modal = document.querySelector('[data-tasks-dialog=quick]:modal');
+            const rect = modal?.getBoundingClientRect();
+            return rect && rect.top >= 25 && rect.bottom <= 380 && Math.abs((rect.top + rect.bottom) / 2 - 202.5) < 1;
+        })()`, 'O diálogo não foi centralizado na área acima do teclado.');
+        await evaluate(`delete visualViewport.height; delete visualViewport.offsetTop;
+            visualViewport.dispatchEvent(new Event('resize'));`);
         await evaluate(`document.querySelector('#tasks-quick-text').value = 'Revisar proposta amanhã';
             document.querySelector('[data-tasks-quick]').requestSubmit()`);
         await waitFor("document.querySelector('[data-tasks-dialog=edit]').open", 'A prévia da tarefa não abriu.');
@@ -127,6 +168,7 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         await evaluate("document.querySelector('[data-tasks-view=completed]').click()");
         await waitFor("document.querySelector('[data-tasks-items]').textContent.includes('Revisar proposta')",
             'A tarefa não entrou em Concluídas.');
+        await evaluate("document.querySelector('[data-tasks-open=create]').click()");
         if (!await evaluate("document.querySelector('[data-tasks-quick].chat-composer textarea') && !document.querySelector('[data-tasks-language]')")) {
             throw Error('A criação rápida deve usar o compositor sem seletor de idioma.');
         }
@@ -162,28 +204,44 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         await waitFor("document.querySelector('#tasks-quick-folders').matches(':popover-open')", 'O menu de pastas não abriu.');
         await evaluate(`Array.from(document.querySelectorAll('#tasks-quick-folders button'))
             .find((button) => button.textContent.includes('Financeiro')).click()`);
-        await typePrompt('Conferir P1 extrato #"Revisão P4" ev wed, sex at 8am');
+        await typePrompt('Conferir P1 extrato /Financeiro/sub\\ pasta #"Revisão P4" ev wed, sex at 8am');
         if (await evaluate(`${priority}.dataset.priority`) !== '1'
-            || (await evaluate(marks)).join('|') !== 'P1|#"Revisão P4"'
+            || (await evaluate(marks)).join('|') !== 'P1|/Financeiro/sub\\ pasta|#"Revisão P4"'
             || !await evaluate("document.querySelector('[data-tasks-quick-project]').ariaLabel.includes('Revisão P4')")) {
             throw Error('A prioridade do texto ou o projeto não apareceu na barra de ferramentas.');
         }
+        await waitFor(`(() => {
+            const summary = document.querySelector('[data-tasks-quick-summary]').textContent;
+            return summary.includes('será criada') && summary.includes('quarta-feira e sexta-feira')
+                && summary.includes('Primeira ocorrência:') && summary.includes('08:00')
+                && document.querySelector('[data-tasks-quick-date]').ariaLabel.includes('08:00');
+        })()`, 'A prévia ao digitar não exibiu a pasta e a recorrência.');
         await evaluate("document.querySelector('[data-tasks-quick]').requestSubmit()");
         await waitFor("document.querySelector('[data-tasks-dialog=edit]').open", 'A prévia bilíngue não abriu.');
         if (!await evaluate(`(() => {
             const fields = document.querySelector('[data-tasks-editor]').elements;
-            return fields.priority.value === '1' && fields.folder.selectedOptions[0].textContent.includes('Financeiro')
+            return fields.priority.value === '1' && fields.folder.selectedOptions[0].textContent.startsWith('Criar /Financeiro/')
                 && fields.project.selectedOptions[0].textContent === 'Revisão P4'
                 && fields.time.value === '08:00' && fields.recurrence.value === 'custom';
         })()`)) throw Error('As escolhas da barra ou a recorrência se perderam na prévia.');
+        await evaluate("document.querySelector('[data-tasks-dialog=edit] [data-tasks-cancel]').click()");
+        await waitFor("document.querySelector('[data-tasks-dialog=quick]').open", 'Cancelar a revisão não trouxe o rascunho de volta.');
+        if (!await evaluate("document.querySelector('#tasks-quick-text').value.includes('Conferir P1 extrato')")) {
+            throw Error('Cancelar a revisão limpou o rascunho.');
+        }
+        await evaluate("document.querySelector('[data-tasks-quick]').requestSubmit()");
+        await waitFor("document.querySelector('[data-tasks-dialog=edit]').open", 'A revisão não reabriu.');
         await evaluate("document.querySelector('[data-tasks-editor]').requestSubmit()");
         await waitFor("!document.querySelector('[data-tasks-dialog=edit]').open", 'A regra personalizada não foi salva.');
         if (!await evaluate("document.documentElement.scrollWidth <= innerWidth")) throw Error('Tarefas transbordou no celular.');
         await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
         await evaluate('window.scrollTo(0, 0)');
         if (Math.abs(await evaluate(headerGap)) > 1) throw Error('Há espaço acima da barra de Tarefas no desktop.');
+        if (!await evaluate(fullWidth)) throw Error('Há margens laterais na barra de Tarefas no desktop.');
     """)
-    status, saved = request(browser, url, "/api/tasks?view=folder&folder=" + folder["id"])
+    [child] = [item for item in request(browser, url, "/api/tasks")[1]["folders"] if item["parent"] == folder["id"]]
+    assert child["name"] == "sub pasta"
+    status, saved = request(browser, url, "/api/tasks?view=folder&folder=" + child["id"])
     assert status == 200
     [item] = saved["items"]
     assert item["title"] == "Conferir extrato" and item["priority"] == 1

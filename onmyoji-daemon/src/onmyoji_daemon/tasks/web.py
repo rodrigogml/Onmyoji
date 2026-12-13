@@ -3,8 +3,8 @@
 import re
 
 from . import TasksError
-from .calendar import civil_date, parse, zone
-from .repository import text
+from .calendar import civil_date, civil_time, parse, zone
+from .repository import folder_parts, text
 
 
 TASK_PATH = re.compile(
@@ -13,7 +13,7 @@ TASK_PATH = re.compile(
 )
 # Os limites e as alternativas também são usados pelo destaque em tasks.js.
 COMMAND = re.compile(
-    r'(?<!\S)(?:p(?P<priority>[1-4])|(?P<prefix>[#@%\\]|\+(?!\d+\s+(?:days?|dias?|weeks?|semanas?|'
+    r'(?<!\S)(?:p(?P<priority>[1-4])|/(?P<folder>(?:\\ |[^\s"\\])+)|(?P<prefix>[#@%\\]|\+(?!\d+\s+(?:days?|dias?|weeks?|semanas?|'
     r'months?|meses?|years?|anos?|hours?|horas?|minutes?|minutos?)\b))'
     r'(?:"(?P<quoted>[^"\r\n]+)"|(?P<bare>[^\s"]+)))(?!\S)', re.I,
 )
@@ -52,16 +52,22 @@ def _preview(service, owner, fields):
         raise TasksError("Informe uma prioridade de 1 a 4.", "invalid_request")
     prefixes = {"#": "project", "@": "tags", "%": "tags", "+": "responsible", "\\": "folder"}
     selectors = {}
+    slash_folder = False
     for match in COMMAND.finditer(entry):
         if match["priority"]:
             priority = int(match["priority"])
             continue
-        key = prefixes[match["prefix"]]
-        value = (match["quoted"] or match["bare"]).strip()
+        if match["folder"]:
+            key, value = "folder", match[0]
+        else:
+            key = prefixes[match["prefix"]]
+            value = (match["quoted"] or match["bare"]).strip()
         if key == "tags":
             selectors.setdefault(key, []).append(value)
         else:
             selectors[key] = value
+        if key == "folder":
+            slash_folder = match["folder"] is not None
     task_text = COMMAND.sub(" ", entry)
     repository = service.repository
     now = repository.clock().astimezone(zone(repository.settings()["timezone"]))
@@ -71,10 +77,14 @@ def _preview(service, owner, fields):
     folders, tags, projects = _catalogues(service, owner)
     warnings = [parsed.pop("warning")] if "warning" in parsed else []
     if "folder" in selectors:
-        path = "\\" + selectors["folder"]
+        value = selectors["folder"]
+        parts = folder_parts(value[1:].replace(r"\ ", " ").split("/")) if slash_folder else None
+        path = "\\" + "\\".join(parts) if parts else "\\" + value
         match = next((folder["id"] for folder in folders if folder["path"].casefold() == path.casefold()), None)
         if match:
             parsed["folder"] = match
+        elif parts:
+            parsed["folder_path"] = parts
         else:
             warnings.append("Pasta não encontrada. Escolha uma pasta no formulário.")
     if "project" in selectors:
@@ -88,7 +98,7 @@ def _preview(service, owner, fields):
         ("folder", folders, "Pasta não encontrada."),
         ("project", [project for project in projects if not project["archived"]], "Projeto não encontrado."),
     ):
-        if key not in parsed and fields.get(key):
+        if key not in parsed and not (key == "folder" and "folder_path" in parsed) and fields.get(key):
             if not any(item["id"] == fields[key] for item in catalogue):
                 raise TasksError(error, "invalid_request")
             parsed[key] = fields[key]
@@ -103,6 +113,10 @@ def _preview(service, owner, fields):
         names = {name.casefold(): name for name in selectors["tags"]}
         parsed["tags"] = [tag["id"] for tag in tags if tag["name"].casefold() in names]
         parsed["new_tags"] = [name for key, name in names.items() if all(t["name"].casefold() != key for t in tags)]
+    if "date" not in parsed and fields.get("date"):
+        parsed["date"] = civil_date(fields["date"]).isoformat()
+        if fields.get("time"):
+            parsed["time"] = civil_time(fields["time"]).strftime("%H:%M")
     return {"preview": parsed, "warnings": warnings}
 
 

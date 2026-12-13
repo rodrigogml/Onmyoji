@@ -59,6 +59,15 @@ def text(value, label, limit, *, required=False):
     return value.strip()
 
 
+def folder_parts(value):
+    if not isinstance(value, list) or not 1 <= len(value) <= 100:
+        raise TasksError("Informe um caminho de pasta válido.", "invalid_folder")
+    names = [text(name, "um nome de pasta", 100, required=True) for name in value]
+    if any(name in {".", ".."} or "/" in name or "\\" in name for name in names):
+        raise TasksError("Informe um caminho de pasta válido.", "invalid_folder")
+    return names
+
+
 class TaskRepository:
     """Persiste baixas por ciclo e a intenção de disparo na mesma transação."""
 
@@ -130,9 +139,20 @@ class TaskRepository:
                 raise TasksError("Pasta superior não encontrada.", "not_found")
             if self.db.execute("SELECT 1 FROM folders WHERE parent IS ? AND name_key=?", (parent, name.casefold())).fetchone():
                 raise TasksError("Já existe uma pasta com esse nome.", "conflict")
-            item = {"id": uuid4().hex, "parent": parent, "name": name}
-            self.db.execute("INSERT INTO folders VALUES (?,?,?,?)", (*item.values(), name.casefold()))
-            return item
+            return self._insert_folder(name, parent)
+
+    def _insert_folder(self, name, parent):
+        item = {"id": uuid4().hex, "parent": parent, "name": name}
+        self.db.execute("INSERT INTO folders VALUES (?,?,?,?)", (*item.values(), name.casefold()))
+        return item
+
+    def _ensure_folder_path(self, parts):
+        parent = None
+        for name in folder_parts(parts):
+            row = self.db.execute("SELECT id FROM folders WHERE parent IS ? AND name_key=?",
+                                  (parent, name.casefold())).fetchone()
+            parent = row["id"] if row else self._insert_folder(name, parent)["id"]
+        return parent
 
     def delete_folder(self, folder):
         if folder == INBOX:
@@ -265,6 +285,9 @@ class TaskRepository:
                 if prior["fingerprint"] != fingerprint:
                     raise TasksError("A solicitação já criou outra tarefa.", "conflict")
                 return self._public(prior)
+            if "folder_path" in fields:
+                fields = dict(fields)
+                fields["folder"] = self._ensure_folder_path(fields.pop("folder_path"))
             body = self._fields(fields, {})
             task = uuid4().hex
             folder, tags = body.pop("folder"), body.pop("tags")

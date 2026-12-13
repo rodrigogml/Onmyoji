@@ -8,7 +8,51 @@ const fullDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'full', timeZone:
 const compactDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeZone: 'UTC' });
 const audioLimit = 5 * 1024 * 1024;
 // Mesmo limite de token e formatos do analisador do Gateway em tasks/web.py.
-const quickCommand = /(?<!\S)(?:p([1-4])|([#@%\\]|\+(?!\d+\s+(?:days?|dias?|weeks?|semanas?|months?|meses?|years?|anos?|hours?|horas?|minutes?|minutos?)\b))(?:"([^"\r\n]+)"|([^\s"]+)))(?!\S)/gi;
+const quickCommand = /(?<!\S)(?:p(?<priority>[1-4])|\/(?<folder>(?:\\ |[^\s"\\])+)|(?<prefix>[#@%\\]|\+(?!\d+\s+(?:days?|dias?|weeks?|semanas?|months?|meses?|years?|anos?|hours?|horas?|minutes?|minutos?)\b))(?:"(?<quoted>[^"\r\n]+)"|(?<bare>[^\s"]+)))(?!\S)/gi;
+
+const weekdayNames = ['segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
+const monthFormat = new Intl.DateTimeFormat('pt-BR', { month: 'long', timeZone: 'UTC' });
+const recurrenceList = new Intl.ListFormat('pt-BR');
+
+function escapedFolder(parts) {
+    return '/' + parts.map((name) => name.replaceAll(' ', '\\ ')).join('/');
+}
+
+function describeSchedule({ date, time, recurrence }) {
+    if (!date) return 'Sem data';
+    const first = fullDate.format(new Date(date)) + (time ? ' às ' + time : '');
+    if (!recurrence) return first;
+    const { frequency, unit, interval, selectors, until, from_completion: fromCompletion } = recurrence;
+    let repeat = {
+        daily: 'Todos os dias', weekly: 'Em ' + weekdayNames[recurrence.weekday] + ', toda semana',
+        monthly: 'Todo dia ' + recurrence.day + ' do mês',
+    }[frequency];
+    if (frequency === 'yearly') {
+        repeat = 'Todo ano em ' + recurrence.day + ' de ' + monthFormat.format(new Date(Date.UTC(2000, recurrence.month - 1)));
+    }
+    if (unit === 'calendar') {
+        repeat = (interval === 1 ? 'Repete em ' : 'Repete a cada ' + interval + ' semanas em ')
+            + recurrenceList.format(selectors.map(({ kind, value, weekday, month }) => {
+                const position = value === -1 ? 'último' : value + 'º';
+                const day = {
+                    weekday: weekdayNames[value],
+                    workday: position + ' dia útil do mês',
+                    day: value === -1 ? 'último dia do mês' : 'dia ' + value,
+                    ordinal: position + ' ' + weekdayNames[weekday],
+                }[kind];
+                return month ? day + ' de ' + monthFormat.format(new Date(Date.UTC(2000, month - 1))) : day;
+            }));
+    } else if (unit) {
+        const [singular, plural] = {
+            days: ['dia', 'dias'], workdays: ['dia útil', 'dias úteis'], weeks: ['semana', 'semanas'],
+            months: ['mês', 'meses'], years: ['ano', 'anos'], hours: ['hora', 'horas'],
+        }[unit];
+        repeat = 'Repete a cada ' + (interval === 1 ? singular : interval + ' ' + plural);
+    }
+    if (fromCompletion) repeat += ' após a conclusão';
+    if (until) repeat += ' até ' + compactDate.format(new Date(until));
+    return repeat + '. Primeira ocorrência: ' + first + '.';
+}
 
 function element(tag, value, className) {
     const node = document.createElement(tag);
@@ -47,6 +91,7 @@ function requestId() {
 
 function installDictation(root, request, quick, feedback) {
     const control = root.querySelector('[data-tasks-dictation]');
+    const modal = control.closest('dialog');
     function label(value, recording = false) {
         control.setAttribute('aria-label', value);
         control.setAttribute('aria-pressed', String(recording));
@@ -57,6 +102,7 @@ function installDictation(root, request, quick, feedback) {
         && formats.find(([mime]) => MediaRecorder.isTypeSupported(mime));
     let capture;
     let preparing = false;
+    let session = 0;
     if (!format) {
         control.disabled = true;
         label('Ditado indisponível neste navegador');
@@ -69,11 +115,14 @@ function installDictation(root, request, quick, feedback) {
         if (preparing) return;
         preparing = true;
         control.disabled = true;
+        const current = session;
+        const active = () => root.isConnected && modal.open && current === session;
         let stream;
         try {
             stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            if (!root.isConnected) {
+            if (!active()) {
                 stream.getTracks().forEach((track) => track.stop());
+                control.disabled = false;
                 return;
             }
             const recorded = [];
@@ -87,25 +136,29 @@ function installDictation(root, request, quick, feedback) {
             });
             recorder.addEventListener('error', () => {
                 stream.getTracks().forEach((track) => track.stop());
-                feedback('Não foi possível gravar o ditado.');
+                if (active()) feedback('Não foi possível gravar o ditado.');
             });
             recorder.addEventListener('stop', async () => {
                 capture = undefined;
                 clearTimeout(timeout);
                 stream.getTracks().forEach((track) => track.stop());
-                if (!root.isConnected) return;
+                if (!active()) {
+                    label('Iniciar ditado');
+                    return;
+                }
                 control.disabled = true;
                 label('Transcrevendo…');
                 try {
                     if (!size || size > audioLimit) throw new Error('Grave um trecho mais curto para ditar a tarefa.');
                     const query = new URLSearchParams({ format: format[1] });
                     const data = await request('/dictation?' + query, 'POST', new Blob(recorded));
+                    if (!active()) return;
                     quick.value = [quick.value.trim(), data.text].filter(Boolean).join(' ').slice(0, quick.maxLength);
                     quick.dispatchEvent(new Event('input'));
                     quick.focus();
                     feedback('Confira o texto transcrito e revise a tarefa.');
                 } catch (error) {
-                    feedback(error.message);
+                    if (active()) feedback(error.message);
                 } finally {
                     label('Iniciar ditado');
                     control.disabled = false;
@@ -118,10 +171,14 @@ function installDictation(root, request, quick, feedback) {
         } catch {
             stream?.getTracks().forEach((track) => track.stop());
             control.disabled = false;
-            feedback('Não foi possível acessar o microfone.');
+            if (active()) feedback('Não foi possível acessar o microfone.');
         } finally {
             preparing = false;
         }
+    });
+    modal.addEventListener('close', () => {
+        session += 1;
+        if (capture?.state === 'recording') capture.stop();
     });
     document.addEventListener('portal:section', () => {
         if (!root.isConnected && capture?.state === 'recording') capture.stop();
@@ -135,6 +192,12 @@ export function initializeTasksPage(root) {
     const field = (name) => editor.elements.namedItem(name);
     const quickForm = find('quick');
     const quick = quickForm.elements.quick;
+    const quickModal = dialog('quick');
+    const quickNotice = find('quick-feedback');
+    const quickSummary = find('quick-summary');
+    const dateTool = find('quick-date');
+    const plannedDate = quickForm.elements.planned_date;
+    const plannedTime = quickForm.elements.planned_time;
     const highlight = find('quick-highlight');
     const suggestions = root.querySelector('#tasks-quick-options');
     const priorityTool = find('quick-priority');
@@ -163,8 +226,14 @@ export function initializeTasksPage(root) {
     let editorRecurrence;
     let editorDate;
     let editorTime;
+    let editorFolderPath;
     let fromQuick = false;
     let quickSelections = {};
+    let quickKey;
+    let quickPreview;
+    let previewTimer;
+    let previewRequest;
+    let reviewRequest;
     let newTags = [];
     let editRequest;
     let confirmAction;
@@ -172,12 +241,12 @@ export function initializeTasksPage(root) {
     let pressTimer;
     let pressed;
 
-    async function request(path = '', method = 'GET', body = undefined) {
+    async function request(path = '', method = 'GET', body = undefined, signal = undefined) {
         const headers = { Accept: 'application/json' };
         if (method !== 'GET') headers['X-CSRF-Token'] = root.dataset.csrf;
         if (body !== undefined) headers['Content-Type'] = body instanceof Blob ? 'application/octet-stream' : 'application/json';
         const response = await fetch('/api/tasks' + path, {
-            method, headers, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body), cache: 'no-store',
+            method, headers, signal, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body), cache: 'no-store',
         });
         const result = await response.json().catch(() => ({}));
         if (response.ok) return result;
@@ -471,6 +540,7 @@ export function initializeTasksPage(root) {
         editorRecurrence = item.recurrence;
         editorDate = item.date ?? '';
         editorTime = item.time ?? '';
+        editorFolderPath = item.folder_path;
         fromQuick = preview;
         newTags = [...(item.new_tags || [])];
         editRequest = requestId();
@@ -482,11 +552,14 @@ export function initializeTasksPage(root) {
             projectOptions = [...projectOptions, [item.project, 'Projeto indisponível']];
         }
         options(field('project'), projectOptions, 'Sem Projeto');
-        options(field('folder'), data.folders.map(({ id, path }) => [id, path]));
+        const folderChoices = data.folders.map(({ id, path }) => [id, path]);
+        if (editorFolderPath) folderChoices.push(['new-folder', 'Criar ' + escapedFolder(editorFolderPath)]);
+        options(field('folder'), folderChoices);
         options(field('tags'), [...data.tags.map(({ id, name }) => [id, name]), ...newTags.map((name) => [name, name])]);
         for (const [name, value] of Object.entries({
             title: item.title, description: item.description, date: item.date, time: item.time, project: item.project,
-            folder: item.folder || (view === 'folder' && folder) || 'inbox', priority: item.priority || 4,
+            folder: editorFolderPath ? 'new-folder' : item.folder || (view === 'folder' && folder) || 'inbox',
+            priority: item.priority || 4,
             responsible: item.responsible || 'user', instructions: item.instructions, acceptance: item.acceptance,
             recurrence: item.recurrence?.frequency, weekday: item.recurrence?.weekday ?? 0,
             day: item.recurrence?.day ?? 1, month: item.recurrence?.month ?? 1, repeat_text: item.recurrence?.description,
@@ -594,7 +667,26 @@ export function initializeTasksPage(root) {
     find('earlier').addEventListener('click', () => data && expandDays(-1));
     find('later').addEventListener('click', () => data && expandDays(1));
     find('extend').addEventListener('click', () => extension && selectDay(extension, true, true));
-    root.querySelector('[data-tasks-open=create]').addEventListener('click', () => openEditor());
+    function openQuick() {
+        quickModal.showModal();
+        syncQuickCommands();
+    }
+
+    root.querySelector('[data-tasks-open=create]').addEventListener('click', openQuick);
+    quickModal.addEventListener('close', () => {
+        if (quickModal.open) return;
+        clearTimeout(previewTimer);
+        previewRequest?.abort();
+        reviewRequest?.abort();
+        quickKey = undefined;
+        quickPreview = undefined;
+        quickNotice.textContent = '';
+    });
+    dialog('edit').addEventListener('close', () => {
+        if (!fromQuick || dialog('edit').open) return;
+        fromQuick = false;
+        if (root.isConnected) openQuick();
+    });
     root.querySelector('[data-tasks-open=settings]').addEventListener('click', () => {
         if (!data) return;
         const form = find('settings');
@@ -619,20 +711,92 @@ export function initializeTasksPage(root) {
         highlight.scrollTop = quick.scrollTop;
     }
 
+    function quickPayload() {
+        return { text: quick.value, ...quickSelections };
+    }
+
+    function queueQuickPreview() {
+        const key = quickModal.open && quick.value.trim() ? JSON.stringify(quickPayload()) : '';
+        if (key === quickKey) return;
+        quickKey = key;
+        quickPreview = undefined;
+        quickNotice.textContent = '';
+        clearTimeout(previewTimer);
+        previewRequest?.abort();
+        if (!key) return;
+        previewTimer = setTimeout(async () => {
+            const controller = new AbortController();
+            previewRequest = controller;
+            try {
+                const result = await request('/preview', 'POST', JSON.parse(key), controller.signal);
+                if (controller.signal.aborted || !quickModal.open || key !== quickKey) return;
+                quickPreview = result.preview;
+                quickNotice.textContent = result.warnings.join(' ');
+                syncQuickCommands();
+            } catch (error) {
+                if (!controller.signal.aborted && quickModal.open && key === quickKey) quickNotice.textContent = error.message;
+            }
+        }, 180);
+    }
+
+    function setQuickTool(control, label, value) {
+        control.title = value ? label + ': ' + value : label;
+        control.setAttribute('aria-label', control.title);
+        control.classList.toggle('tasks-tool-selected', Boolean(value));
+        const caption = control.querySelector('span');
+        caption.textContent = value ?? '';
+        caption.hidden = !value;
+    }
+
+    function renderQuickSummary(selected) {
+        const contents = document.createDocumentFragment();
+        function row(tool, label, value) {
+            const heading = element('dt', null);
+            heading.append(tool.querySelector('svg').cloneNode(true), label);
+            contents.append(heading, element('dd', value));
+        }
+        if (selected.priority) row(priorityTool, 'Prioridade', 'P' + selected.priority);
+        if (selected.folderName) row(quickTools.folder.control, 'Pasta', selected.newFolder
+            ? 'A pasta ' + selected.folderName + ' será criada.' : selected.folderName);
+        if (selected.projectName) row(quickTools.project.control, 'Projeto', selected.projectName);
+        const schedule = quickPreview ?? quickSelections;
+        const date = schedule.date;
+        const dateLabel = date ? compactDate.format(new Date(date)) + (schedule.time ? ' às ' + schedule.time : '')
+            : date === null ? 'Sem data' : undefined;
+        setQuickTool(dateTool, 'Data', dateLabel);
+        if (document.activeElement !== plannedDate) plannedDate.value = date ?? '';
+        if (document.activeElement !== plannedTime) plannedTime.value = schedule.time ?? '';
+        if (dateLabel) row(dateTool, 'Data', describeSchedule(schedule));
+        quickSummary.replaceChildren(contents);
+        quickSummary.hidden = !quickSummary.childElementCount;
+    }
+
     function syncQuickCommands() {
         const selected = { ...quickSelections };
         const content = document.createDocumentFragment();
         let offset = 0;
         for (const match of quick.value.matchAll(quickCommand)) {
-            const [token, priority, prefix, quoted, bare] = match;
+            const [token] = match;
+            const { priority, folder: slashFolder, prefix, quoted, bare } = match.groups;
             const value = (quoted ?? bare ?? '').trim();
             if (priority) {
                 selected.priority = Number(priority);
+            } else if (slashFolder) {
+                const path = slashFolder.replaceAll('\\ ', ' ').split('/').map((part) => part.trim());
+                if (!path.every((part) => part && part !== '.' && part !== '..' && part.length <= 100)) continue;
+                const name = ('\\' + path.join('\\')).toLowerCase();
+                selected.folder = quickTools.folder.choices?.find(([, label]) => label.toLowerCase() === name)?.[0];
+                selected.folderName = escapedFolder(path);
+                selected.newFolder = !selected.folder;
             } else if (prefix === '#' || prefix === '\\') {
                 const key = prefix === '#' ? 'project' : 'folder';
                 const name = (key === 'folder' ? '\\' + value : value).toLowerCase();
                 const matches = quickTools[key].choices?.filter(([, label]) => label.toLowerCase() === name) ?? [];
                 selected[key] = matches.length === 1 ? matches[0][0] : quickSelections[key];
+                if (key === 'folder') {
+                    selected.folderName = undefined;
+                    selected.newFolder = false;
+                }
                 if (matches.length !== 1) continue;
             } else if (!value || prefix === '+' && !/^(usuário|usuario|user|agente|agent)$/i.test(value)) {
                 continue;
@@ -654,14 +818,15 @@ export function initializeTasksPage(root) {
         }
         for (const [key, { control, menu, label, choices }] of Object.entries(quickTools)) {
             const value = selected[key];
-            const name = choices?.find(([id]) => id === value)?.[1];
-            control.title = name ? label + ': ' + name : label;
-            control.setAttribute('aria-label', control.title);
-            control.classList.toggle('tasks-tool-selected', Boolean(value));
+            const name = selected[key + 'Name'] || choices?.find(([id]) => id === value)?.[1];
+            selected[key + 'Name'] = name;
+            setQuickTool(control, label, name);
             for (const choice of menu.querySelectorAll('[data-value]')) {
                 choice.setAttribute('aria-pressed', String(choice.dataset.value === (value ?? '')));
             }
         }
+        queueQuickPreview();
+        renderQuickSummary(selected);
     }
 
     quick.addEventListener('scroll', syncQuickHighlight);
@@ -674,17 +839,39 @@ export function initializeTasksPage(root) {
             priorityMenu.hidePopover();
         });
     }
+    for (const input of [plannedDate, plannedTime]) {
+        input.addEventListener('change', () => {
+            quickSelections.date = plannedDate.value || undefined;
+            quickSelections.time = plannedDate.value && plannedTime.value || undefined;
+            syncQuickCommands();
+        });
+    }
+    find('quick-clear-date').addEventListener('click', () => {
+        delete quickSelections.date;
+        delete quickSelections.time;
+        syncQuickCommands();
+        root.querySelector('#tasks-quick-schedule').hidePopover();
+    });
     quickForm.addEventListener('submit', (event) => {
         event.preventDefault();
-        if (!data) return;
+        if (!data) {
+            quickNotice.textContent = 'Aguarde o carregamento de Tarefas.';
+            return;
+        }
         suggestions.hidden = true;
         void submitForm(quickForm, async () => {
+            const controller = new AbortController();
+            reviewRequest = controller;
             try {
-                const { preview, warnings } = await request('/preview', 'POST', {
-                    text: quick.value, ...quickSelections,
-                });
+                const { preview, warnings } = await request('/preview', 'POST', quickPayload(), controller.signal);
+                if (controller.signal.aborted || !quickModal.open || !root.isConnected) return;
+                quickModal.close();
                 openEditor(preview, warnings, true);
-            } catch (error) { feedback(error.message); }
+            } catch (error) {
+                if (!controller.signal.aborted) quickNotice.textContent = error.message;
+            } finally {
+                reviewRequest = undefined;
+            }
         });
     });
     quick.addEventListener('input', () => {
@@ -747,6 +934,10 @@ export function initializeTasksPage(root) {
                 payload.requires_validation = field('requires_validation').checked;
                 const frequency = field('recurrence').value;
                 payload.recurrence = frequency ? { frequency } : null;
+                if (payload.folder === 'new-folder' && editorFolderPath) {
+                    payload.folder_path = editorFolderPath;
+                    delete payload.folder;
+                }
                 if (frequency === 'custom') {
                     const description = field('repeat_text').value.trim();
                     if (editorRecurrence?.description === description) {
@@ -772,6 +963,7 @@ export function initializeTasksPage(root) {
                 if (fromQuick) {
                     quick.value = '';
                     quickSelections = {};
+                    fromQuick = false;
                     syncQuickCommands();
                 }
                 dialog('edit').close();
@@ -803,12 +995,15 @@ export function initializeTasksPage(root) {
             }
         });
     });
-    installDictation(root, request, quick, feedback);
+    installDictation(root, request, quick, (message) => { quickNotice.textContent = message; });
     void refresh();
     const poll = setInterval(() => {
         if (!root.isConnected) {
             clearInterval(poll);
             highlightSize.disconnect();
+            previewRequest?.abort();
+            reviewRequest?.abort();
+            clearTimeout(previewTimer);
         }
         else if (!document.hidden) void refresh(true);
     }, 4000);
