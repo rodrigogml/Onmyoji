@@ -266,6 +266,15 @@ EXPRESSION = re.compile(
     rf"(?:^|\s)(?P<value>{RECURRENCE}|{RELATIVE}|{SPECIAL_DATES}|{ABSOLUTE}|{WEEKDAY_EXPRESSION})"
     rf"{TIME_SUFFIX}$", re.IGNORECASE,
 )
+LEADING_DATE = re.compile(
+    rf"(?:{RELATIVE}|{SPECIAL_DATES}|{ABSOLUTE}|{HOUR}|(?:na|no|next|pr[oó]xim[oa]) (?:{WORD_DAY})(?:-feira| feira)?"
+    rf"|(?:{WORD_DAY})(?:-feira| feira)|(?:de|pela|in the) (?:{PART_WORD})|(?:às|as|at|ao|à))(?=\s|$|[.!?])",
+    re.IGNORECASE,
+)
+SCHEDULE_CONTINUATION = re.compile(
+    rf"^(?:[,;]|(?:às|as|at|ao|à)\s+(?:\d|{HOUR}(?:\s|$)|(?:{'|'.join(SPOKEN_HOUR)})(?:\s|$)))",
+    re.IGNORECASE,
+)
 
 
 def _selector(value):
@@ -492,8 +501,8 @@ def following(rule, due, hour, now, tz):
     return rules.next_day(rule, after, anchor, lambda day: hour is None or instant(day, hour, tz) is not None), None
 
 
-def parse(text: str, today: date, now: datetime | None = None) -> dict:
-    """Interpreta o sufixo de data em português ou inglês, preservando o título."""
+def _parse_suffix(text: str, today: date, now: datetime | None) -> dict:
+    """Interpreta o sufixo de data em português ou inglês."""
     original = text.strip()
     text = original.rstrip(".!?")
     text = re.sub(r"(\b(?:às|as|at)\s+)(\d{2})(\d{2})$", r"\1\2:\3", text, flags=re.I)
@@ -545,3 +554,45 @@ def parse(text: str, today: date, now: datetime | None = None) -> dict:
     except (OverflowError, ValueError, TasksError) as error:
         return {**result, "warning": str(error) if isinstance(error, TasksError) else "Escolha uma data válida no formulário."}
     return result
+
+
+def _parse_schedule(value, today, now):
+    # A marca serve de título para reutilizar a gramática de sufixos.
+    result = _parse_suffix("Tarefa " + value, today, now)
+    if result["title"] == "Tarefa" and ("date" in result or "warning" in result):
+        return {key: value for key, value in result.items() if key != "title"}
+    return None
+
+
+def parse(text: str, today: date, now: datetime | None = None, *, allow_schedule_only: bool = False) -> dict:
+    """Interpreta a data no fim ou no início do texto, preservando o título."""
+    original = text.strip()
+    marker = REPEAT_START.match(original)
+    explicit_repeat = marker and _normalized(marker[0]) not in REPEAT_WORDS and _looks_recurring(marker, original)
+    leading_date = LEADING_DATE.match(original)
+    # Abreviações como "tom" também podem iniciar um título comum em português.
+    leading_date = leading_date and leading_date[0].casefold() not in {"tom", "tod"}
+    if (allow_schedule_only or explicit_repeat or leading_date) and original:
+        schedule = _parse_schedule(original, today, now)
+        if schedule and allow_schedule_only:
+            return {**schedule, "title": ""}
+        if schedule and "warning" not in schedule:
+            return {"title": original}
+
+    suffix = _parse_suffix(original, today, now)
+    if not explicit_repeat and (not leading_date or "date" in suffix or "warning" in suffix):
+        return suffix
+
+    # Procura a maior expressão completa: "ev wed, fri" antes de "revisar".
+    for boundary in reversed(list(re.finditer(r"\s+", original))):
+        prefix, title = original[:boundary.start()], original[boundary.end():]
+        if SCHEDULE_CONTINUATION.match(title) or (
+            explicit_repeat and (BOUNDARY.match(" " + _normalized(title)) or re.match(r"(?:e|and)\s", title, re.I))
+        ):
+            continue
+        if schedule := _parse_schedule(prefix, today, now):
+            return {**schedule, "title": title}
+
+    if explicit_repeat and "date" not in suffix:
+        return {"title": original, "warning": "Recorrência não reconhecida. Confira a regra no formulário."}
+    return suffix

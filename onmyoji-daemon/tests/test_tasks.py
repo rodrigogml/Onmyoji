@@ -135,6 +135,51 @@ def test_quick_entry_preserves_title_when_recurrence_cannot_be_scheduled():
     assert preview["title"] == unsupported and "warning" in preview and "date" not in preview
 
 
+@pytest.mark.parametrize(("expression", "title"), [
+    ("ev wed, fri", "revisar"),
+    ("toda quarta-feira e sexta às 9h", "Revisar o contrato"),
+    ("toda terça-feira alternada às 07:00 começando em 1 de janeiro", "Conferir logs"),
+    ("hoje às nove", "Pagar"),
+    ("tomorrow morning", "Revisar"),
+    ("13/12/2026", "Conferir andamento"),
+    ("+7 dias", "Verificar data"),
+    ("na quarta-feira", "Verificar logs"),
+    ("no date", "Organizar"),
+])
+def test_quick_entry_recognizes_a_schedule_before_the_title(expression, title):
+    now = datetime(2026, 12, 13, 10)
+    suffix = parse(f"{title} {expression}", now.date(), now)
+    prefix = parse(f"{expression} {title}", now.date(), now)
+    assert prefix == suffix and prefix["title"] == title and "date" in prefix
+
+
+def test_quick_entry_can_explain_a_schedule_without_a_title_while_typing():
+    today = date(2026, 12, 13)
+    expression = "ev wed, fri"
+    assert parse(expression, today) == {"title": expression}
+    preview = parse(expression, today, allow_schedule_only=True)
+    assert preview == {
+        "title": "", "date": "2026-12-16",
+        "recurrence": {
+            "frequency": "custom", "unit": "calendar", "interval": 1,
+            "start": "2026-12-13", "description": "ev wed, fri",
+            "selectors": [{"kind": "weekday", "value": 2}, {"kind": "weekday", "value": 4}],
+        },
+    }
+    assert parse("amanhã", today, allow_schedule_only=True)["date"] == "2026-12-14"
+
+
+def test_quick_entry_handles_ambiguous_leading_words_and_invalid_recurrence():
+    today = date(2026, 12, 13)
+    assert parse("Ter reunião", today) == {"title": "Ter reunião"}
+    assert parse("Tom de voz no vídeo", today) == {"title": "Tom de voz no vídeo"}
+    assert parse("Daily report", today) == {"title": "Daily report"}
+    assert parse("Hoje revisar tudo sexta", today)["title"] == "Hoje revisar tudo"
+    assert parse("ev wed, fri revisar sexta", today)["title"] == "revisar sexta"
+    assert "warning" in parse("ev wed, inválido revisar", today)
+    assert "warning" in parse("ev wed, fri às 99:99 revisar", today)
+
+
 def test_folder_removal_moves_its_subtree_and_preserves_task_fields(tasks):
     repository, _ = tasks
     parent = repository.create_folder("Trabalho")

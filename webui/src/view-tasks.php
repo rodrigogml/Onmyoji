@@ -44,7 +44,7 @@ declare(strict_types=1);
                                 aria-label="Projeto" title="Projeto" data-tasks-quick-project><?= $icon('projects') ?><span hidden></span></button>
                         <button type="button" class="chat-icon-button" popovertarget="tasks-quick-owners"
                                 aria-label="Responsável: Você" title="Responsável: Você" data-tasks-quick-owner>
-                            <?= $icon('user') ?><img src="?asset=logo" width="24" height="24" alt="" hidden><span>Você</span>
+                            <?= $icon('user') ?><img src="?asset=logo" width="24" height="24" alt="" hidden>
                         </button>
                         <button type="button" class="chat-icon-button" popovertarget="tasks-quick-schedule"
                                 aria-label="Data" title="Data" data-tasks-quick-date><?= $icon('calendar') ?><span hidden></span></button>
@@ -62,8 +62,12 @@ declare(strict_types=1);
                         </button>
                     <?php endforeach; ?>
                 </div>
-                <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-folders" popover="auto" aria-label="Escolher pasta" data-tasks-quick-folders></div>
-                <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-projects" popover="auto" aria-label="Escolher Projeto" data-tasks-quick-projects></div>
+                <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-folders" popover="auto" aria-label="Escolher pasta" data-tasks-quick-folders>
+                    <p role="status">Carregando pastas…</p>
+                </div>
+                <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-projects" popover="auto" aria-label="Escolher Projeto" data-tasks-quick-projects>
+                    <p role="status">Carregando projetos…</p>
+                </div>
                 <div class="chat-composer-popup tasks-quick-menu tasks-quick-owners" id="tasks-quick-owners" popover="auto" aria-label="Escolher responsável" data-tasks-quick-owners>
                     <button type="button" data-value="user"><?= $icon('user') ?> Você</button>
                     <button type="button" data-value="agent"><img src="?asset=logo" width="24" height="24" alt=""> <?= $escape($brandName) ?></button>
@@ -74,10 +78,14 @@ declare(strict_types=1);
                     </label>
                     <p class="tasks-feedback" data-tasks-date-feedback role="status"></p>
                     <div class="tasks-date-shortcuts">
-                        <button type="button" data-date-shortcut="today">Hoje</button>
-                        <button type="button" data-date-shortcut="tomorrow">Amanhã</button>
-                        <button type="button" data-date-shortcut="next-week">Próxima semana</button>
-                        <button type="button" data-date-shortcut="seven-days">+7 dias</button>
+                        <button type="button" class="chat-icon-button" data-date-shortcut="today"
+                                aria-label="Hoje" title="Hoje"><?= $icon('calendar-today') ?></button>
+                        <button type="button" class="chat-icon-button" data-date-shortcut="tomorrow"
+                                aria-label="Amanhã" title="Amanhã"><?= $icon('sunrise') ?></button>
+                        <button type="button" class="chat-icon-button" data-date-shortcut="next-week"
+                                aria-label="Próxima semana" title="Próxima semana"><?= $icon('calendar-week') ?></button>
+                        <button type="button" class="chat-icon-button" data-date-shortcut="seven-days"
+                                aria-label="+7 dias" title="+7 dias"><?= $icon('calendar-plus') ?></button>
                     </div>
                     <div class="tasks-date-month">
                         <button type="button" class="chat-icon-button" data-tasks-calendar-previous aria-label="Mês anterior"><?= $icon('arrow-left') ?></button>

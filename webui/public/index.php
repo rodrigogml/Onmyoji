@@ -21,7 +21,8 @@ require __DIR__ . '/../src/miniapps-catalog.php';
 $miniAppLaunch = [];
 preg_match('~\A/apps/(' . WEB_MINI_APP_SLUG . ')/?\z~D', $path, $miniAppLaunch);
 $opensMiniApp = webMiniAppSlug($miniAppLaunch[1] ?? null);
-$conversationApi = preg_match(WEB_CONVERSATIONS_PATH, $path) === 1 || preg_match(WEB_TASKS_PATH, $path) === 1;
+$taskPanelRoute = $path === '/' && array_key_exists('tasks-api', $_GET);
+$conversationApi = $taskPanelRoute || preg_match(WEB_CONVERSATIONS_PATH, $path) === 1 || preg_match(WEB_TASKS_PATH, $path) === 1;
 $skillsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'skills' && array_key_exists('api', $_GET);
 $notesApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'notas' && array_key_exists('api', $_GET);
 $daemonApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'daemon' && ($_GET['api'] ?? null) === 'daemon';
@@ -62,6 +63,9 @@ if ($opensMiniApp) {
     webMiniAppLaunch($root, $miniAppLaunch[1], $method);
 }
 if ($conversationApi) {
+    if ($taskPanelRoute) {
+        handleWebTasksPanelRoute($root, $method, $secure);
+    }
     handleWebConversations($root, $path, $method, $secure);
 }
 require __DIR__ . '/../src/skills.php';

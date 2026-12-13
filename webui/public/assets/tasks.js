@@ -21,7 +21,7 @@ function escapedFolder(parts) {
 function describeSchedule({ date, time, recurrence }) {
     if (!date) return 'Sem data';
     const first = fullDate.format(new Date(date)) + (time ? ' às ' + time : '');
-    if (!recurrence) return first;
+    if (!recurrence) return 'Início: ' + first + '.';
     const { frequency, unit, interval, selectors, until, from_completion: fromCompletion } = recurrence;
     let repeat = {
         daily: 'Todos os dias', weekly: 'Em ' + weekdayNames[recurrence.weekday] + ', toda semana',
@@ -223,6 +223,7 @@ export function initializeTasksPage(root) {
     const feedback = (value) => { find('feedback').textContent = value; };
     let data;
     let loadError;
+    let usePanelRoute = false;
     let view = 'period';
     let folder;
     let anchor;
@@ -256,9 +257,25 @@ export function initializeTasksPage(root) {
         const headers = { Accept: 'application/json' };
         if (method !== 'GET') headers['X-CSRF-Token'] = root.dataset.csrf;
         if (body !== undefined) headers['Content-Type'] = body instanceof Blob ? 'application/octet-stream' : 'application/json';
-        const response = await fetch('/api/tasks' + path, {
-            method, headers, signal, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body), cache: 'no-store',
-        });
+        const resource = '/api/tasks' + path;
+        const payload = body === undefined || body instanceof Blob ? body : JSON.stringify(body);
+        function send() {
+            if (!usePanelRoute) return fetch(resource, { method, headers, signal, body: payload, cache: 'no-store' });
+            const [route, query] = resource.split('?', 2);
+            const params = new URLSearchParams({ 'tasks-api': route });
+            if (query) params.set('tasks-query', query);
+            const override = method === 'PATCH' || method === 'DELETE';
+            if (override) params.set('tasks-method', method);
+            return fetch('/?' + params, { method: override ? 'POST' : method, headers, signal, body: payload, cache: 'no-store' });
+        }
+        let response = await send();
+        if (!usePanelRoute && path === '' && method === 'GET' && response.status === 404
+            && !response.headers.get('Content-Type')?.includes('json')) {
+            // Só a consulta inicial pode detectar a rejeição do lançador e ser repetida.
+            usePanelRoute = true;
+            quickKey = undefined;
+            response = await send();
+        }
         const result = await response.json().catch(() => ({}));
         if (response.ok) return result;
         const fallback = {
@@ -495,6 +512,11 @@ export function initializeTasksPage(root) {
                 choice.dataset.value = id;
                 return choice;
             }));
+            if (key === 'project' && !tool.choices.length) {
+                const empty = element('p', 'Nenhum projeto ativo.');
+                empty.setAttribute('role', 'status');
+                tool.menu.prepend(empty);
+            }
         }
         syncQuickCommands();
         if (quickModal.open && document.activeElement === quick) updateSuggestions();
@@ -535,6 +557,10 @@ export function initializeTasksPage(root) {
             if (!data) {
                 loadError = error.message;
                 list.textContent = 'Aguardando o serviço de Tarefas.';
+                for (const { menu } of Object.values(quickTools)) {
+                    const status = menu.querySelector('[role="status"]');
+                    if (status) status.textContent = loadError;
+                }
                 if (quickModal.open) quickNotice.textContent = loadError;
             }
             if (!silent || !data) {
@@ -744,7 +770,7 @@ export function initializeTasksPage(root) {
     }
 
     function queueQuickPreview() {
-        const live = quickPayload();
+        const live = { ...quickPayload(), draft: true };
         if (!live.text.trim() && live.date_text) live.text = 'Tarefa';
         const key = quickModal.open && live.text.trim() ? JSON.stringify(live) : '';
         if (key === quickKey) return;
@@ -784,8 +810,10 @@ export function initializeTasksPage(root) {
         control.setAttribute('aria-label', control.title);
         control.classList.toggle('tasks-tool-selected', Boolean(value));
         const caption = control.querySelector('span');
-        caption.textContent = value ?? '';
-        caption.hidden = !value;
+        if (caption) {
+            caption.textContent = value ?? '';
+            caption.hidden = !value;
+        }
     }
 
     function renderQuickSummary(selected) {

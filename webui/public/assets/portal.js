@@ -74,6 +74,9 @@ import { initializeDaemon } from './daemon-controls.js';
 
     visualViewport?.addEventListener('resize', fitOpenDialog);
     visualViewport?.addEventListener('scroll', fitOpenDialog);
+    document.addEventListener('toggle', (event) => {
+        if (event.newState === 'open' && event.target.matches?.(fittedDialogSelector)) fitOpenDialog();
+    }, true);
     document.addEventListener('focusin', (event) => {
         if (event.target.closest(fittedDialogSelector)) fitOpenDialog();
     });

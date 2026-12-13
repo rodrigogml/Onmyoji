@@ -3,7 +3,9 @@
 from contextlib import closing
 import json
 from pathlib import Path
+import re
 import shutil
+from urllib.parse import urlencode
 from urllib.request import Request
 from uuid import uuid4
 
@@ -14,10 +16,11 @@ from onmyoji_daemon.tasks.service import TasksService
 from tests.test_web_conversations_http import gateway_for, panel, request
 from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in
 from tests.web_chromium import run_browser_check
+from webui import start
 
 
 @pytest.fixture
-def tasks_panel(tmp_path, monkeypatch):
+def tasks_panel(tmp_path, monkeypatch, request):
     php = shutil.which("php")
     if not php:
         pytest.skip("PHP CLI não disponível.")
@@ -29,6 +32,8 @@ def tasks_panel(tmp_path, monkeypatch):
     create_admin(php, tmp_path)
     owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
     gateway.store.projects.create(owner, "Revisão P4")
+    if getattr(request, "param", False):
+        monkeypatch.setattr(start, "TASK_PATH", re.compile(r"(?!)"))
     browser, cookies = new_browser()
     with closing(gateway.database), closing(start_web_conversations(gateway)):
         with panel(php, tmp_path, monkeypatch, proxied=True) as (url, process):
@@ -123,6 +128,52 @@ def test_preview_validates_assignee_project_and_schedule_through_panel_proxy(tas
     status, result = request(browser, url, "/api/tasks/preview", {"text": "Revisar +Você"}, csrf=csrf)
     assert status == 200 and result["preview"]["responsible"] == "user"
 
+    status, result = request(browser, url, "/api/tasks/preview", {"text": "p3 ev wed, fri revisar"}, csrf=csrf)
+    assert status == 200 and result["preview"]["title"] == "revisar" and result["preview"]["priority"] == 3
+    assert result["preview"]["date"] and result["preview"]["recurrence"]["unit"] == "calendar"
+    status, result = request(browser, url, "/api/tasks/preview", {"text": "amanhã", "draft": True}, csrf=csrf)
+    assert status == 200 and result["preview"]["date"] and result["preview"]["title"] == ""
+    assert request(browser, url, "/api/tasks/preview", {"text": "amanhã"}, csrf=csrf)[0] == 400
+
+
+@pytest.mark.parametrize("tasks_panel", [True], indirect=True)
+def test_tasks_recover_through_an_already_open_launcher(tasks_panel, tmp_path):
+    url, browser, cookies, csrf = tasks_panel
+
+    def location(path, method=None):
+        values = {"tasks-api": "/api/tasks" + path}
+        if method:
+            values["tasks-method"] = method
+        return "/?" + urlencode(values)
+
+    assert open_panel(browser, url, "/api/tasks")[0] == 404
+    assert request(new_browser()[0], url, location(""))[0] == 401
+    assert request(browser, url, location("/settings", "PATCH"), {"timezone": "UTC"})[0] == 403
+    assert request(browser, url, location("/settings", "PATCH"), {"timezone": "UTC"}, csrf=csrf)[0] == 200
+    assert request(browser, url, location("/settings", "PATCH"))[0] == 400
+    status, folder = request(browser, url, location("/folders"), {"name": "Temporária"}, csrf=csrf)
+    assert status == 201
+    assert request(browser, url, location("/folders/" + folder["id"], "DELETE"), method="POST", csrf=csrf)[0] == 200
+    run_browser_check(tmp_path, url, cookies, r"""
+        await command('Page.navigate', {url: base + '/?section=tarefas'});
+        await waitFor("document.querySelector('[data-tasks-dates] [aria-current=date]')", 'Tarefas não carregou pelo lançador anterior.');
+        await evaluate("document.querySelector('[data-tasks-open=create]').click()");
+        await evaluate("document.querySelector('[data-tasks-quick-project]').click()");
+        await waitFor("document.querySelector('#tasks-quick-projects:popover-open').textContent.includes('Revisão P4')", 'Projetos não carregou.');
+        await evaluate(`document.querySelector('#tasks-quick-projects').hidePopover();
+            const input = document.querySelector('#tasks-quick-text');
+            input.value = 'p3 ev wed, fri revisar';
+            input.dispatchEvent(new Event('input', { bubbles: true }));`);
+        await waitFor("document.querySelector('[data-tasks-quick-summary]').textContent.includes('Primeira ocorrência:')",
+            'A data inicial não foi explicada.');
+        await evaluate("document.querySelector('[data-tasks-quick]').requestSubmit()");
+        await waitFor("document.querySelector('[data-tasks-dialog=edit]').open", 'A revisão não abriu.');
+        await evaluate("document.querySelector('[data-tasks-editor]').requestSubmit()");
+        await waitFor("!document.querySelector('[data-tasks-dialog=edit]').open", 'A gravação pelo lançador anterior falhou.');
+    """)
+    [item] = request(browser, url, location(""))[1]["items"]
+    assert item["title"] == "revisar" and item["priority"] == 3
+
 
 def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tmp_path):
     url, browser, cookies, csrf = tasks_panel
@@ -204,6 +255,16 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
             })()`);
         }
         const menu = '#tasks-quick-options:not([hidden])';
+        await evaluate("document.querySelector('[data-tasks-quick-project]').click()");
+        await waitFor("document.querySelector('#tasks-quick-projects:popover-open button[data-value]:not([data-value=\"\"])')?.textContent.includes('Revisão P4')",
+            'O botão de projetos não mostrou os projetos ativos.');
+        await evaluate("document.querySelector('#tasks-quick-projects').hidePopover()");
+        if (!await evaluate("document.querySelector('[data-tasks-quick-owner]').textContent.trim() === ''")) {
+            throw Error('O botão de responsável deve exibir somente o ícone.');
+        }
+        await typePrompt('amanhã');
+        await waitFor("document.querySelector('[data-tasks-quick-summary]').textContent.includes('Início:')",
+            'Digitar só a data não mostrou a explicação.');
         await typePrompt('Revisar #');
         await waitFor(`document.querySelector('${menu} [role=option]')?.textContent.includes('Revisão P4')`,
             'O menu de projetos não abriu com #.');
@@ -234,7 +295,7 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         await evaluate("document.querySelector('[data-tasks-quick-date]').click()");
         await waitFor("document.querySelector('#tasks-quick-schedule:popover-open [data-tasks-calendar-days] button')",
             'O calendário no seletor de data não abriu.');
-        const shortcuts = await evaluate("[...document.querySelectorAll('[data-date-shortcut]')].map(button => button.textContent)");
+        const shortcuts = await evaluate("[...document.querySelectorAll('[data-date-shortcut]')].filter(button => button.querySelector('svg') && !button.textContent.trim()).map(button => button.ariaLabel)");
         if (shortcuts.join('|') !== 'Hoje|Amanhã|Próxima semana|+7 dias') throw Error('Faltam atalhos de data.');
         const exactDay = await evaluate("document.querySelector('[data-tasks-calendar-days] [data-date]').dataset.date");
         await evaluate("document.querySelector('[data-tasks-calendar-days] [data-date]').click()");

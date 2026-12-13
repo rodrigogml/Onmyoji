@@ -126,7 +126,23 @@ function webConversationsDownload($stream, array $fields, string $query, int $st
 }
 
 /** Encaminha operações de conversa e do Codex usando a identidade da sessão autenticada. */
-function handleWebConversations(string $root, string $path, string $method, bool $secure): never
+/** Permite que um lançador aberto antes da introdução de /api/tasks chegue ao mesmo handler. */
+function handleWebTasksPanelRoute(string $root, string $method, bool $secure): never
+{
+    header('Content-Type: application/json; charset=UTF-8');
+    $resource = $_GET['tasks-api'] ?? null;
+    $query = $_GET['tasks-query'] ?? '';
+    $override = $_GET['tasks-method'] ?? null;
+    if (!is_string($resource) || preg_match(WEB_TASKS_PATH, $resource) !== 1 || !is_string($query)
+        || !in_array($method, ['GET', 'POST'], true)
+        || ($override !== null && ($method !== 'POST' || !in_array($override, ['PATCH', 'DELETE'], true)))) {
+        webConversationsError(400, 'invalid_request');
+    }
+
+    handleWebConversations($root, $resource, $override ?? $method, $secure, $query);
+}
+
+function handleWebConversations(string $root, string $path, string $method, bool $secure, ?string $queryOverride = null): never
 {
     header('Content-Type: application/json; charset=UTF-8');
     $usage = $path === '/api/codex/usage';
@@ -167,7 +183,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         webConversationsError(401, 'unauthorized');
     }
 
-    $query = $_SERVER['QUERY_STRING'] ?? '';
+    $query = $queryOverride ?? ($_SERVER['QUERY_STRING'] ?? '');
     $goal = str_ends_with($path, '/messages') && $query === 'goal=1';
     $itemQuery = $method === 'GET' && (
         ($file && in_array($query, ['view=image', 'view=thumbnail', 'view=audio', 'view=sticker'], true))

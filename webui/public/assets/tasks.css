@@ -129,7 +129,11 @@ dialog.tasks-quick-dialog { width: min(39rem, calc(100% - 1rem)); }
     max-height: min(18rem, 50dvh);
     padding: 0.35rem;
 }
-.tasks-quick-menu { position-area: block-end span-inline-end; margin: 0.3rem; }
+.tasks-quick-menu {
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline;
+    margin: 0.3rem;
+}
 .tasks-quick-menu button, .tasks-quick-suggestions button { text-align: start; overflow-wrap: anywhere; }
 .tasks-quick-suggestions { position: static; order: 1; max-height: min(11rem, 30dvh); }
 .tasks-quick-suggestions [role="option"], .tasks-quick-owners button {
@@ -144,6 +148,7 @@ dialog.tasks-quick-dialog { width: min(39rem, calc(100% - 1rem)); }
 }
 .tasks-date-picker:popover-open {
     position-area: none;
+    position-try-fallbacks: none;
     inset: var(--portal-viewport-center, 50%) 0 auto;
     translate: 0 -50%;
     margin: 0 auto;
@@ -153,7 +158,8 @@ dialog.tasks-quick-dialog { width: min(39rem, calc(100% - 1rem)); }
     padding: .65rem;
     gap: .5rem;
 }
-.tasks-date-shortcuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
+.tasks-date-shortcuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
+.tasks-quick-menu > [role="status"] { padding: .35rem .55rem; color: var(--muted); font-size: .875rem; }
 .tasks-date-month { display: flex; justify-content: space-between; align-items: center; gap: .45rem; }
 .tasks-date-month strong { text-transform: capitalize; text-align: center; }
 .tasks-date-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .15rem; text-align: center; }

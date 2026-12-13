@@ -78,10 +78,10 @@ def _preview(service, owner, fields):
                          "invalid_request")
     repository = service.repository
     now = repository.clock().astimezone(zone(repository.settings()["timezone"]))
-    parsed = parse(" ".join(task_text.split()), now.date(), now)
+    parsed = parse(" ".join(task_text.split()), now.date(), now, allow_schedule_only=True)
     if "warning" in parsed:
         raise TasksError(parsed["warning"], "invalid_request")
-    text(parsed["title"], "um título", 240, required=True)
+    text(parsed["title"], "um título", 240, required=fields.get("draft") is not True)
     if priority is not None:
         parsed["priority"] = priority
     folders, tags, projects = _catalogues(service, owner)
