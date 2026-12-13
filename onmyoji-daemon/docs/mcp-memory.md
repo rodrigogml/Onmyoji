@@ -4,9 +4,15 @@ A memória do Onmyōji conserva somente regras atuais capazes de orientar decis�
 
 ## Estado e armazenamento
 
-O único controle funcional fica em `configs/mcp/memory.toml`: habilitação e limite padrão de resultados por busca, configurável de 1 a 50 no setup MCP. Cada chamada pode solicitar de 1 a 50 resultados; quando `limit` não é informado, aplica-se o limite configurado. Não há perfis. A base privada fica em `configs/mcp/memory/instructions.sqlite3`; somente o servidor MCP a acessa, independentemente do sandbox concedido ao agente.
+O único controle funcional fica em `configs/mcp/memory.toml`: habilitação e limite padrão de resultados por busca, configurável de 1 a 50 no setup MCP ou no portal administrativo. Cada chamada pode solicitar de 1 a 50 resultados. Quando `limit` não é informado, aplica-se o limite configurado. A base privada fica em `configs/mcp/memory/instructions.sqlite3` e é acessada pelo serviço de memória do Onmyōji. O agente usa as ferramentas MCP para consultar e alterar instruções.
 
 Cada instrução contém `id`, `applies_when`, `instruction` e `keywords`. Não existem status, datas, origem, confiança, racionalidade, categoria, arquivo ou restauração. O servidor impede duas instruções com a mesma condição normalizada e atualiza o índice de busca na mesma transação da criação, revisão ou exclusão.
+
+## Administração no portal
+
+Abra **Configurações → MCP: Ferramentas → Memória**. Na aba **Configurações**, o operador ativa a publicação das ferramentas e dos workflows e escolhe o limite padrão das buscas do agente. Na aba **Memórias**, o operador pode listar, buscar, editar e excluir instruções, inclusive com o MCP inativo.
+
+A listagem e a busca administrativa exibem 20 instruções por página. As edições preservam o identificador da regra e verificam se a versão consultada ainda está vigente antes de alterar o conteúdo. A exclusão exige confirmação no detalhe da instrução e remove o registro definitivamente.
 
 ## Superfície publicada
 

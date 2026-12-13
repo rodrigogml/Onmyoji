@@ -36,6 +36,10 @@ class McpConfigurationError(ValueError):
     """Informa um erro seguro de configuração que pode ser exibido ao operador."""
 
 
+class MemoryConfigurationConflict(McpConfigurationError):
+    """A configuração da memória mudou desde que foi consultada."""
+
+
 def empty_credentials() -> dict[str, Any]:
     return {"schema_version": 1, "defaults": {"timeout_seconds": 30}, "vaults": {}, "profiles": {}}
 
@@ -93,6 +97,12 @@ def empty_eccovox() -> dict[str, Any]:
 def empty_memory() -> dict[str, Any]:
     """Modelo simples da memória de instruções, sem perfis ou ciclo de vida."""
     return {"schema_version": 1, "enabled": False, "max_results": 50}
+
+
+def memory_configuration_revision(document: dict[str, Any]) -> str:
+    """Identifica os controles vigentes da memória para uma gravação condicional."""
+    values = [document[key] for key in empty_memory()]
+    return hashlib.sha256(json.dumps(values, default=str).encode("utf-8")).hexdigest()
 
 
 def empty_data_tables() -> dict[str, Any]:
@@ -486,10 +496,13 @@ class McpConfiguration:
         self._save(self.eccovox_path, self._render_eccovox(data))
         McpReconciliation(self.root).mark_pending()
 
-    def save_memory(self, data: dict[str, Any]) -> None:
-        self._validate_memory(data)
-        self._save(self.memory_path, self._render_memory(data))
-        McpReconciliation(self.root).mark_pending()
+    def save_memory(self, data: dict[str, Any], *, expected_revision: str | None = None) -> None:
+        self.validate_memory(data)
+        with McpReconciliation(self.root).configuration_update() as mark_pending:
+            if expected_revision is not None and memory_configuration_revision(self.memory()) != expected_revision:
+                raise MemoryConfigurationConflict("As configurações da memória mudaram. Consulte os valores atuais antes de salvar.")
+            mark_pending()
+            self._save(self.memory_path, self._render_memory(data))
 
     def save_data_tables(self, data: dict[str, Any]) -> None:
         data = copy.deepcopy(data)
@@ -980,10 +993,10 @@ class McpConfiguration:
                     raise McpConfigurationError("Raízes de arquivos EccoVox inválidas.")
 
     @staticmethod
-    def _validate_memory(data: dict[str, Any]) -> None:
-        if data.get("schema_version") != 1 or type(data.get("enabled")) is not bool:
+    def validate_memory(data: dict[str, Any]) -> None:
+        if type(data.get("schema_version")) is not int or data["schema_version"] != 1 or type(data.get("enabled")) is not bool:
             raise McpConfigurationError("Configuração da memória MCP inválida.")
-        if not isinstance(data.get("max_results"), int) or not 1 <= data["max_results"] <= 50:
+        if type(data.get("max_results")) is not int or not 1 <= data["max_results"] <= 50:
             raise McpConfigurationError("O limite de resultados da memória deve estar entre 1 e 50.")
 
     @staticmethod

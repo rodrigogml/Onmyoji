@@ -1,0 +1,68 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/python-operation.php';
+
+function handleMcpMemoryApi(string $root, string $method): never
+{
+    if ($method !== 'POST') {
+        header('Allow: POST');
+        portalJson(['ok' => false, 'code' => 'invalid_method', 'message' => 'Envie uma operação de memória por POST.'], 405);
+    }
+
+    $maxInputBytes = 24 * 1024;
+    $contentType = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0]));
+    if ($contentType !== 'application/json') {
+        portalJson(['ok' => false, 'code' => 'invalid_form', 'message' => 'Envie os dados da memória em JSON.'], 415);
+    }
+    $raw = file_get_contents('php://input', false, null, 0, $maxInputBytes + 1);
+    if ($raw === false || strlen($raw) > $maxInputBytes) {
+        portalJson(['ok' => false, 'code' => 'invalid_form', 'message' => 'Os dados da memória excedem o limite permitido.'], 413);
+    }
+    $form = json_decode($raw, true, 8);
+    if (!is_array($form) || array_is_list($form)) {
+        portalJson(['ok' => false, 'code' => 'invalid_form', 'message' => 'Dados da memória inválidos.'], 400);
+    }
+    $csrf = $form['csrf'] ?? null;
+    if (!is_string($csrf) || !hash_equals($_SESSION['csrf'], $csrf)) {
+        portalJson(['ok' => false, 'code' => 'invalid_csrf', 'message' => 'Sessão inválida. Recarregue a página.'], 403);
+    }
+    $action = $form['action'] ?? null;
+    $fields = match ($action) {
+        'status' => [],
+        'save' => ['enabled', 'max_results', 'revision'],
+        'list' => ['query', 'offset'],
+        'get' => ['id'],
+        'revise' => ['id', 'revision', 'applies_when', 'instruction', 'keywords'],
+        'delete' => ['id', 'revision'],
+        default => null,
+    };
+    if ($fields === null) {
+        portalJson(['ok' => false, 'code' => 'invalid_form', 'message' => 'Operação de memória inválida.'], 400);
+    }
+
+    session_write_close();
+    if (in_array($action, ['save', 'revise', 'delete'], true)) {
+        ignore_user_abort(true);
+    }
+    try {
+        $input = array_intersect_key($form, array_fill_keys($fields, true));
+        $data = webPythonOperation($root, readInstance($root), 'onmyoji_daemon.mcp.memory.web', 'da memória',
+            $action, 25, $input, sensitiveFields: ['query', 'applies_when', 'instruction'], maxInputBytes: $maxInputBytes,
+            maxOutputBytes: 384 * 1024);
+    } catch (WebPythonOperationException $error) {
+        $status = match ($error->reason) {
+            'stale_revision', 'duplicate_condition' => 409,
+            'not_found' => 404,
+            'invalid_form' => 400,
+            'invalid_config', 'invalid_id', 'invalid_query', 'invalid_applies_when', 'invalid_instruction', 'invalid_keywords' => 422,
+            default => 503,
+        };
+        portalJson(['ok' => false, 'code' => $error->reason, 'message' => $error->getMessage()], $status);
+    } catch (RuntimeException) {
+        portalJson(['ok' => false, 'code' => 'unavailable',
+            'message' => 'Não foi possível concluir a operação da memória. Verifique o estado antes de tentar novamente.'], 503);
+    }
+    portalJson(['ok' => true, 'data' => $data]);
+}

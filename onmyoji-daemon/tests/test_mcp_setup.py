@@ -281,7 +281,8 @@ def test_memory_menu_enter_keeps_current_search_limit_of_fifty(monkeypatch):
 
     module.memory_menu(config)
 
-    config.save_memory.assert_called_once_with({"schema_version": 1, "enabled": True, "max_results": 50})
+    expected = {"schema_version": 1, "enabled": True, "max_results": 50}
+    config.save_memory.assert_called_once_with(expected, expected_revision=module.memory_configuration_revision(expected))
     assert "Quantidade máxima por busca (1 a 50) [50]: " in labels
 
 
@@ -297,6 +298,34 @@ def test_memory_menu_cancel_search_limit_without_saving(monkeypatch, value):
 
     config.save_memory.assert_not_called()
     assert config.memory.return_value["max_results"] == 10
+
+
+def test_memory_instruction_menu_preserves_a_concurrent_revision(monkeypatch, capsys, tmp_path):
+    module = setup_module()
+    config = module.McpConfiguration(tmp_path)
+    service = module.MemoryService(tmp_path)
+    initial = {
+        "applies_when": "Quando revisar os compromissos da semana.",
+        "instruction": "Consulte os compromissos da agenda.",
+        "keywords": ["agenda", "semana", "compromissos"],
+        "confirm": True,
+    }
+    identifier = service.invoke("learn_instruction", initial)["instruction"]["id"]
+    updated = "Consulte os compromissos do calendário compartilhado."
+    answers = iter(["1", "Quando revisar todas as agendas.", "x"])
+
+    def answer(label):
+        if label.startswith("Nova condição de aplicação"):
+            service.invoke("revise_instruction", {**initial, "id": identifier, "instruction": updated})
+        return next(answers)
+
+    monkeypatch.setattr(module, "prompt", answer)
+    module.manage_memory_instruction(config, identifier)
+
+    active = service.invoke("get_instruction", {"id": identifier})["instruction"]
+    assert active["instruction"] == updated
+    assert active["applies_when"] == initial["applies_when"]
+    assert "A memória mudou desde que foi aberta." in capsys.readouterr().out
 
 
 def test_spotify_removal_is_case_insensitive(monkeypatch, capsys):

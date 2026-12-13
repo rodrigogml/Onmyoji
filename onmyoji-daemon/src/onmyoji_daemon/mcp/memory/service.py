@@ -23,7 +23,9 @@ class MemoryService:
         if arguments.get("confirm") is not True:
             raise MemoryError("A escrita exige confirm=true depois de aplicar o workflow de memória.")
 
-    def invoke(self, operation: str, arguments: dict[str, Any]) -> dict[str, object]:
+    def invoke(
+        self, operation: str, arguments: dict[str, Any], *, expected_revision: str | None = None,
+    ) -> dict[str, object]:
         try:
             if operation == "search_instructions":
                 limit = arguments.get("limit", self.max_results)
@@ -36,8 +38,13 @@ class MemoryService:
                 return self.store.list(limit, offset)
             self._confirmed(arguments)
             if operation == "learn_instruction": return self.store.learn(arguments.get("applies_when"), arguments.get("instruction"), arguments.get("keywords"))
-            if operation == "revise_instruction": return self.store.revise(arguments.get("id"), arguments.get("applies_when"), arguments.get("instruction"), arguments.get("keywords"))
-            if operation == "delete_instruction": return self.store.delete(arguments.get("id"))
+            if operation == "revise_instruction":
+                return self.store.revise(
+                    arguments.get("id"), arguments.get("applies_when"), arguments.get("instruction"),
+                    arguments.get("keywords"), expected_revision=expected_revision,
+                )
+            if operation == "delete_instruction":
+                return self.store.delete(arguments.get("id"), expected_revision=expected_revision)
             raise MemoryError("Operação de memória indisponível.")
         except MemoryStoreError as error:
             raise MemoryError(str(error)) from error

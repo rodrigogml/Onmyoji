@@ -1,0 +1,173 @@
+.memory-workspace [hidden] {
+    display: none;
+}
+
+.memory-tabs a[aria-selected="true"] {
+    color: var(--text);
+    border-color: var(--border);
+    border-block-end-color: var(--surface);
+    background: var(--surface);
+    box-shadow: inset 0 2px var(--primary);
+}
+
+.memory-tab-content {
+    min-inline-size: 0;
+    border-block-start: 1px solid var(--border);
+}
+
+.memory-settings-fields {
+    margin: 0;
+    border: 0;
+}
+
+.memory-settings-fields .form-field {
+    max-inline-size: 39rem;
+}
+
+.memory-settings-fields input[type="number"] {
+    max-inline-size: 9rem;
+}
+
+.memory-activation-details {
+    max-inline-size: 49rem;
+}
+
+.memory-activation-details p,
+.memory-feedback p,
+#memory-delete-details p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+#memory-config-state {
+    margin-block-end: 0.2rem;
+    color: var(--muted);
+}
+
+#memory-enabled-state {
+    margin-inline-start: 0.45rem;
+    color: var(--text);
+}
+
+.memory-search {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 0.35rem 0.65rem;
+    padding: 0.85rem clamp(0.95rem, 1.65vw, 1.65rem);
+}
+
+.memory-search > small {
+    grid-column: 1 / -1;
+}
+
+.memory-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.memory-feedback,
+.memory-current-version {
+    padding: 0.65rem clamp(0.95rem, 1.65vw, 1.65rem);
+}
+
+.memory-feedback > :not([hidden]) + :not([hidden]),
+.memory-settings-conflict .memory-actions {
+    margin-block-start: 0.45rem;
+}
+
+.memory-feedback > .memory-actions:not(:has(> :not([hidden]))),
+.memory-feedback:not(:has(> :not([hidden], .memory-actions), .memory-actions > :not([hidden]))) {
+    display: none;
+}
+
+.memory-error {
+    color: var(--red);
+}
+
+.memory-table td {
+    vertical-align: top;
+}
+
+.memory-table td .primary-button {
+    white-space: nowrap;
+}
+
+.memory-table :is([data-memory-condition], [data-memory-excerpt], [data-memory-terms]) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+}
+
+.memory-table .catalog-row-detail {
+    margin-block-start: 0.25rem;
+}
+
+.memory-detail {
+    padding-block: 0.75rem;
+}
+
+.memory-detail div + div {
+    margin-block-start: 1rem;
+}
+
+.memory-detail dt {
+    font-weight: 620;
+}
+
+.memory-detail dd {
+    margin: 0.3rem 0 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.memory-current-version {
+    border-block-start: 1px solid var(--border);
+}
+
+.memory-current-version h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.memory-current-version .memory-detail {
+    padding-inline: 0;
+}
+
+#memory-dialog :is(.panel-header, .form-footer) {
+    flex-shrink: 0;
+}
+
+#memory-dialog textarea {
+    resize: vertical;
+    font-size: max(1rem, 16px);
+}
+
+.memory-dialog-actions {
+    border-block-start: 1px solid var(--border);
+}
+
+#memory-delete {
+    margin-inline-end: auto;
+}
+
+@media (max-width: 560px) {
+    .memory-search {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .memory-search .memory-actions {
+        grid-row: 3;
+    }
+
+    .memory-table td .primary-button {
+        white-space: normal;
+        padding-inline: 0.5rem;
+    }
+
+    #memory-delete {
+        margin-inline-end: 0;
+    }
+}

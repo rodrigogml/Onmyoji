@@ -27,7 +27,7 @@ from setupOnmyoji import Ui, alert, flow_choice, flow_heading, install_linux_pac
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError, ssh_revision
+from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError, memory_configuration_revision, ssh_revision
 from onmyoji_daemon.config_publication import apply_shared_file_mode, operational_file_mode
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
 from onmyoji_daemon.mcp.credentials import profile_operations as keepass_profiles
@@ -54,6 +54,7 @@ from onmyoji_daemon.mcp.google.oauth import authorize as authorize_google
 from onmyoji_daemon.mcp.spotify import SpotifyError, SpotifyService
 from onmyoji_daemon.mcp.spotify.oauth import authorize as authorize_spotify
 from onmyoji_daemon.mcp.memory import MemoryError, MemoryService
+from onmyoji_daemon.mcp.memory.store import instruction_revision
 from onmyoji_daemon.mcp.data_tables import DataTablesError, SchemaCatalog
 from onmyoji_daemon.mcp.btg.configuration import BtgConfigurationError, DEFAULT_SCOPES, MONITOR_DEFAULTS, validate_profile as validate_btg_profile
 from onmyoji_daemon.mcp.runtime import McpRuntimeError, ensure_mcp_runtime
@@ -2385,6 +2386,7 @@ def manage_memory_instruction(config: McpConfiguration, identifier: str) -> None
     while True:
         try: entry = service.invoke("get_instruction", {"id": identifier})["instruction"]
         except MemoryError as error: result(False, str(error)); return
+        revision = instruction_revision(entry)
         screen("MCP · Memória · Instrução", str(entry["applies_when"]))
         item("1.", "Quando aplicar", str(entry["applies_when"])); item("2.", "Instrução", str(entry["instruction"])); item("3.", "Palavras-chave", ", ".join(entry["keywords"])); item("4.", "Excluir definitivamente"); item("X.", "Voltar")
         choice = prompt("Opção: ").strip().casefold()
@@ -2392,7 +2394,10 @@ def manage_memory_instruction(config: McpConfiguration, identifier: str) -> None
         if choice == "4":
             confirmation = ask("Digite REMOVER para excluir definitivamente")
             if confirmation is None or confirmation.casefold() != "remover": result(False, "Instrução não removida."); continue
-            try: service.invoke("delete_instruction", {"id": identifier, "confirm": True}); result(True, "Instrução removida definitivamente."); return
+            try:
+                service.invoke("delete_instruction", {"id": identifier, "confirm": True}, expected_revision=revision)
+                result(True, "Instrução removida definitivamente.")
+                return
             except MemoryError as error: result(False, str(error)); continue
         if choice not in {"1", "2", "3"}: alert("Opção inválida. Escolha uma das alternativas ou cancele."); continue
         applies_when, instruction, keywords = str(entry["applies_when"]), str(entry["instruction"]), list(entry["keywords"])
@@ -2409,7 +2414,10 @@ def manage_memory_instruction(config: McpConfiguration, identifier: str) -> None
             if value is None: continue
             keywords = [part.strip() for part in value.split(",") if part.strip()]
         try:
-            service.invoke("revise_instruction", {"id": identifier, "applies_when": applies_when, "instruction": instruction, "keywords": keywords, "confirm": True}); result(True, "Instrução atualizada.")
+            service.invoke("revise_instruction", {
+                "id": identifier, "applies_when": applies_when, "instruction": instruction, "keywords": keywords, "confirm": True,
+            }, expected_revision=revision)
+            result(True, "Instrução atualizada.")
         except MemoryError as error: result(False, str(error))
 
 
@@ -2430,6 +2438,7 @@ def memory_menu(config: McpConfiguration) -> None:
     """Configura o serviço único de memória e sua recuperação contextual."""
     while True:
         data = config.memory(); enabled = data["enabled"] is True
+        revision = memory_configuration_revision(data)
         screen("MCP · Memória", "Livro de instruções atuais do Shikigami")
         item("1.", "Desabilitar" if enabled else "Habilitar", "Publica ou remove as ferramentas e workflows MCP na próxima sessão do Codex")
         item("2.", "Máximo de resultados", str(data["max_results"])); item("3.", "Gerenciar instruções"); item("X.", "Voltar")
@@ -2437,14 +2446,14 @@ def memory_menu(config: McpConfiguration) -> None:
         if choice in {"x", "\x1b"}: return
         if choice == "1":
             data["enabled"] = not enabled
-            try: config.save_memory(data); result(True, "Memória habilitada; ferramentas e workflows MCP estarão disponíveis na próxima sessão do Codex." if not enabled else "Memória desabilitada; suas ferramentas e workflows MCP não serão publicados na próxima sessão do Codex.")
+            try: config.save_memory(data, expected_revision=revision); result(True, "Memória habilitada; ferramentas e workflows MCP estarão disponíveis na próxima sessão do Codex." if not enabled else "Memória desabilitada; suas ferramentas e workflows MCP não serão publicados na próxima sessão do Codex.")
             except McpConfigurationError as error: result(False, str(error))
         elif choice == "2":
             value = ask("Quantidade máxima por busca (1 a 50)", str(data["max_results"]), True)
             if value is None: continue
             if not value.isdigit() or not 1 <= int(value) <= 50: result(False, "Informe um número entre 1 e 50."); continue
             data["max_results"] = int(value)
-            try: config.save_memory(data); result(True, "Limite de busca atualizado.")
+            try: config.save_memory(data, expected_revision=revision); result(True, "Limite de busca atualizado.")
             except McpConfigurationError as error: result(False, str(error))
         elif choice == "3": memory_instructions_menu(config)
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")

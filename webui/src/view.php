@@ -185,6 +185,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <script src="<?= $escape($versionedAsset('keepass-entry-path.js')) ?>" defer></script>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('mcp-ssh.css')) ?>">
     <script src="<?= $escape($versionedAsset('mcp-ssh.js')) ?>" defer></script>
+    <script src="<?= $escape($versionedAsset('mcp-memory.js')) ?>" defer></script>
     <script src="<?= $escape($versionedAsset('mcp-email-monitor.js')) ?>" defer></script>
     <script src="<?= $escape($versionedAsset('mcp-email-signature.js')) ?>" type="module"></script>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('chat.css')) ?>">
@@ -197,6 +198,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <link rel="stylesheet" href="<?= $escape($versionedAsset('keepass.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('keepass-vault.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('portal.css')) ?>">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('mcp-memory.css')) ?>">
     <link rel="stylesheet" href="assets/portal-notifications.css">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('codex-settings.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('daemon-controls.css')) ?>">

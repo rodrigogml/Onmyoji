@@ -26,6 +26,7 @@ $conversationApi = $taskPanelRoute || preg_match(WEB_CONVERSATIONS_PATH, $path) 
 $skillsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'skills' && array_key_exists('api', $_GET);
 $notesApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'notas' && array_key_exists('api', $_GET);
 $daemonApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'daemon' && ($_GET['api'] ?? null) === 'daemon';
+$memoryApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-memory' && ($_GET['api'] ?? null) === 'memory';
 $signaturePrepare = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-email' && ($_GET['signature_prepare'] ?? null) === '1';
 $emailMonitorEditor = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-email' && array_key_exists('monitor_editor', $_GET);
 if (!$conversationApi && !$opensMiniApp && !in_array($path, ['/', '/index.php'], true)) {
@@ -34,24 +35,24 @@ if (!$conversationApi && !$opensMiniApp && !in_array($path, ['/', '/index.php'],
 }
 
 $method = $_SERVER['REQUEST_METHOD'];
-if (!$conversationApi && !in_array($method, ['GET', 'HEAD', 'POST'], true)) {
+if (!$conversationApi && !$memoryApi && !in_array($method, ['GET', 'HEAD', 'POST'], true)) {
     header('Allow: GET, HEAD, POST');
     http_response_code(405);
     exit;
 }
 
-if (!$conversationApi && !$skillsApi && !$notesApi && !$opensMiniApp && isset($_GET['asset'])) {
+if (!$conversationApi && !$skillsApi && !$notesApi && !$memoryApi && !$opensMiniApp && isset($_GET['asset'])) {
     require_once __DIR__ . '/../src/skin.php';
     skinPublicAsset($root, skinLoad($root), $_GET['asset'], $method);
 }
 
 require __DIR__ . '/../src/auth.php';
 requireWebAdministrator(
-    $root, $secure, $method, $conversationApi || $skillsApi || $notesApi || $daemonApi || $signaturePrepare || $emailMonitorEditor,
+    $root, $secure, $method, $conversationApi || $skillsApi || $notesApi || $daemonApi || $memoryApi || $signaturePrepare || $emailMonitorEditor,
     $opensMiniApp ? '/apps/' . $miniAppLaunch[1] : null,
 );
 
-if (!$conversationApi && !$opensMiniApp && isset($_GET['skin-preview'])) {
+if (!$conversationApi && !$memoryApi && !$opensMiniApp && isset($_GET['skin-preview'])) {
     require_once __DIR__ . '/../src/skin-editor.php';
     skinPreviewAsset($root, $_GET['skin-preview'], $_GET['image'] ?? null, $method);
 }
@@ -70,6 +71,10 @@ if ($conversationApi) {
 }
 require __DIR__ . '/../src/skills.php';
 require __DIR__ . '/../src/portal.php';
+if ($memoryApi) {
+    require __DIR__ . '/../src/mcp-memory.php';
+    handleMcpMemoryApi($root, $method);
+}
 if ($skillsApi) {
     require __DIR__ . '/../src/skills-api.php';
     handleSkillsApi($root, $method, $secure, $_GET['api']);
@@ -126,6 +131,7 @@ $sections = [
     'telegram' => ['label' => 'Telegram', 'group' => 'Canais de comunicação', 'icon' => 'telegram', 'menu' => 'settings'],
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
     'mcp-ssh' => ['label' => 'SSH', 'group' => 'MCP: Ferramentas', 'icon' => 'terminal', 'menu' => 'settings'],
+    'mcp-memory' => ['label' => 'Memória', 'group' => 'MCP: Ferramentas', 'icon' => 'file', 'menu' => 'settings'],
     'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'vintem', 'menu' => 'settings'],
     'mcp-nfse' => ['label' => 'NFS-e Nacional', 'group' => 'MCP: Integrações', 'icon' => 'file', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
@@ -163,6 +169,10 @@ if ($section !== 'keepass' || !is_string($keepassProfile) || preg_match('/\A[A-Z
     $keepassProfile = '';
 }
 $returnToSection = '?section=' . $section . ($section === 'cloudflare' ? '&tab=' . $cloudflareTab : '');
+$memoryTab = ($_GET['tab'] ?? null) === 'memorias' ? 'memorias' : 'configuracoes';
+if ($section === 'mcp-memory' && $memoryTab === 'memorias') {
+    $returnToSection .= '&tab=memorias';
+}
 $schedulerTab = $section === 'agendamentos' && ($_GET['schedules_tab'] ?? '') === 'service';
 if ($schedulerTab) {
     $returnToSection .= '&schedules_tab=service';
@@ -647,7 +657,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || $isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
+$enabled = $isPublicationSettings || $isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
     case 'notas':
