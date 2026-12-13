@@ -2,7 +2,6 @@ const states = {
     open: 'Aberta', scheduled: 'Agendada', pending: 'Na fila', running: 'Em execução',
     waiting: 'Aguardando o usuário', finished: 'Finalizada', failed: 'Falhou', uncertain: 'Resultado incerto',
 };
-const responsible = { user: 'Usuário', agent: 'Agente' };
 const dayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 const fullDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'full', timeZone: 'UTC' });
 const compactDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeZone: 'UTC' });
@@ -12,6 +11,7 @@ const quickCommand = /(?<!\S)(?:p(?<priority>[1-4])|\/(?<folder>(?:\\ |[^\s"\\])
 
 const weekdayNames = ['segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
 const monthFormat = new Intl.DateTimeFormat('pt-BR', { month: 'long', timeZone: 'UTC' });
+const calendarMonthFormat = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const recurrenceList = new Intl.ListFormat('pt-BR');
 
 function escapedFolder(parts) {
@@ -188,6 +188,11 @@ function installDictation(root, request, quick, feedback) {
 export function initializeTasksPage(root) {
     const find = (name) => root.querySelector('[data-tasks-' + name + ']');
     const dialog = (name) => root.querySelector('[data-tasks-dialog="' + name + '"]');
+    const responsible = { user: 'Você', agent: root.dataset.tasksAgent };
+    const responsibleAliases = new Map([
+        [responsible.agent.toLowerCase(), 'agent'], ['onmyōji', 'agent'], ['agente', 'agent'], ['agent', 'agent'],
+        ['usuário', 'user'], ['usuario', 'user'], ['user', 'user'], ['você', 'user'], ['voce', 'user'],
+    ]);
     const editor = find('editor');
     const field = (name) => editor.elements.namedItem(name);
     const quickForm = find('quick');
@@ -196,8 +201,11 @@ export function initializeTasksPage(root) {
     const quickNotice = find('quick-feedback');
     const quickSummary = find('quick-summary');
     const dateTool = find('quick-date');
-    const plannedDate = quickForm.elements.planned_date;
+    const datePicker = root.querySelector('#tasks-quick-schedule');
+    const dateText = quickForm.elements.date_text;
     const plannedTime = quickForm.elements.planned_time;
+    const ownerTool = find('quick-owner');
+    const ownerMenu = find('quick-owners');
     const highlight = find('quick-highlight');
     const suggestions = root.querySelector('#tasks-quick-options');
     const priorityTool = find('quick-priority');
@@ -214,6 +222,7 @@ export function initializeTasksPage(root) {
     const viewButtons = [...root.querySelectorAll('[data-tasks-view]')];
     const feedback = (value) => { find('feedback').textContent = value; };
     let data;
+    let loadError;
     let view = 'period';
     let folder;
     let anchor;
@@ -234,6 +243,8 @@ export function initializeTasksPage(root) {
     let previewTimer;
     let previewRequest;
     let reviewRequest;
+    let calendarMonth;
+    let suggestionIndex = -1;
     let newTags = [];
     let editRequest;
     let confirmAction;
@@ -252,9 +263,12 @@ export function initializeTasksPage(root) {
         if (response.ok) return result;
         const fallback = {
             401: 'Volte a entrar no painel para acessar Tarefas.', 403: 'Atualize a página para renovar sua sessão.',
+            404: 'A rota de Tarefas não está disponível neste painel.',
             409: 'Os dados mudaram. Atualize a lista e tente novamente.', 503: 'O serviço de Tarefas está indisponível.',
         };
-        throw new Error(result.error?.message || fallback[response.status] || 'Não foi possível concluir a operação.');
+        const error = new Error(result.error?.message || fallback[response.status] || 'Não foi possível concluir a operação.');
+        error.code = result.error?.code;
+        throw error;
     }
 
     function selectDay(day, extend = false, focus = false) {
@@ -483,6 +497,7 @@ export function initializeTasksPage(root) {
             }));
         }
         syncQuickCommands();
+        if (quickModal.open && document.activeElement === quick) updateSuggestions();
     }
 
     async function refresh(silent = false) {
@@ -501,6 +516,11 @@ export function initializeTasksPage(root) {
             }
             const changed = JSON.stringify(data) !== JSON.stringify(updated);
             data = updated;
+            if (loadError) {
+                if (find('feedback').textContent === loadError) feedback('');
+                if (quickNotice.textContent === loadError) quickNotice.textContent = '';
+                loadError = undefined;
+            }
             const diagnostic = find('diagnostic');
             diagnostic.textContent = data.diagnostic || '';
             diagnostic.hidden = !data.diagnostic;
@@ -512,9 +532,13 @@ export function initializeTasksPage(root) {
             }
             if (openTask && dialog('details').open && !dialog('action').open) await showDetails(openTask, true);
         } catch (error) {
-            if (!silent) {
+            if (!data) {
+                loadError = error.message;
+                list.textContent = 'Aguardando o serviço de Tarefas.';
+                if (quickModal.open) quickNotice.textContent = loadError;
+            }
+            if (!silent || !data) {
                 feedback(error.message);
-                if (!data) list.textContent = 'Aguardando o serviço de Tarefas.';
             }
         } finally {
             refreshing = false;
@@ -670,6 +694,10 @@ export function initializeTasksPage(root) {
     function openQuick() {
         quickModal.showModal();
         syncQuickCommands();
+        if (!data) {
+            quickNotice.textContent = loadError || 'Carregando Tarefas…';
+            void refresh();
+        }
     }
 
     root.querySelector('[data-tasks-open=create]').addEventListener('click', openQuick);
@@ -716,11 +744,15 @@ export function initializeTasksPage(root) {
     }
 
     function queueQuickPreview() {
-        const key = quickModal.open && quick.value.trim() ? JSON.stringify(quickPayload()) : '';
+        const live = quickPayload();
+        if (!live.text.trim() && live.date_text) live.text = 'Tarefa';
+        const key = quickModal.open && live.text.trim() ? JSON.stringify(live) : '';
         if (key === quickKey) return;
         quickKey = key;
         quickPreview = undefined;
         quickNotice.textContent = '';
+        find('date-feedback').textContent = '';
+        dateText.removeAttribute('aria-invalid');
         clearTimeout(previewTimer);
         previewRequest?.abort();
         if (!key) return;
@@ -734,9 +766,17 @@ export function initializeTasksPage(root) {
                 quickNotice.textContent = result.warnings.join(' ');
                 syncQuickCommands();
             } catch (error) {
-                if (!controller.signal.aborted && quickModal.open && key === quickKey) quickNotice.textContent = error.message;
+                if (!controller.signal.aborted && quickModal.open && key === quickKey) showQuickError(error);
             }
         }, 180);
+    }
+
+    function showQuickError(error) {
+        quickNotice.textContent = error.message;
+        if (error.code === 'invalid_schedule') {
+            find('date-feedback').textContent = error.message;
+            dateText.setAttribute('aria-invalid', 'true');
+        }
     }
 
     function setQuickTool(control, label, value) {
@@ -752,23 +792,64 @@ export function initializeTasksPage(root) {
         const contents = document.createDocumentFragment();
         function row(tool, label, value) {
             const heading = element('dt', null);
-            heading.append(tool.querySelector('svg').cloneNode(true), label);
+            heading.append(tool.querySelector('svg:not([hidden]), img:not([hidden])').cloneNode(true), label);
             contents.append(heading, element('dd', value));
         }
         if (selected.priority) row(priorityTool, 'Prioridade', 'P' + selected.priority);
         if (selected.folderName) row(quickTools.folder.control, 'Pasta', selected.newFolder
             ? 'A pasta ' + selected.folderName + ' será criada.' : selected.folderName);
         if (selected.projectName) row(quickTools.project.control, 'Projeto', selected.projectName);
+        row(ownerTool, 'Responsável', responsible[selected.responsible || 'user']);
         const schedule = quickPreview ?? quickSelections;
         const date = schedule.date;
         const dateLabel = date ? compactDate.format(new Date(date)) + (schedule.time ? ' às ' + schedule.time : '')
             : date === null ? 'Sem data' : undefined;
         setQuickTool(dateTool, 'Data', dateLabel);
-        if (document.activeElement !== plannedDate) plannedDate.value = date ?? '';
         if (document.activeElement !== plannedTime) plannedTime.value = schedule.time ?? '';
         if (dateLabel) row(dateTool, 'Data', describeSchedule(schedule));
+        if (date && dateTool.dataset.date !== date && datePicker.matches(':popover-open')) {
+            calendarMonth = date.slice(0, 7) + '-01';
+            paintQuickCalendar();
+        }
+        dateTool.dataset.date = date ?? '';
         quickSummary.replaceChildren(contents);
         quickSummary.hidden = !quickSummary.childElementCount;
+    }
+
+    function applyExactDate(date) {
+        quickSelections.date = date;
+        delete quickSelections.date_text;
+        dateText.value = '';
+        syncQuickCommands();
+        datePicker.hidePopover();
+    }
+
+    function paintQuickCalendar() {
+        if (!calendarMonth) return;
+        const month = new Date(calendarMonth);
+        find('calendar-month').textContent = calendarMonthFormat.format(month);
+        const firstDay = month.getUTCDay();
+        const content = document.createDocumentFragment();
+        for (const label of ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']) content.append(element('span', label));
+        for (let index = 0; index < firstDay; index++) content.append(element('span'));
+        const numberOfDays = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 0)).getUTCDate();
+        for (let index = 0; index < numberOfDays; index++) {
+            const date = shiftDay(calendarMonth, index);
+            const choice = button(String(index + 1), () => applyExactDate(date));
+            choice.dataset.date = date;
+            choice.ariaLabel = fullDate.format(new Date(date));
+            choice.setAttribute('aria-pressed', String(date === (quickPreview?.date ?? quickSelections.date)));
+            if (date === data?.today) choice.setAttribute('aria-current', 'date');
+            content.append(choice);
+        }
+        find('calendar-days').replaceChildren(content);
+    }
+
+    function moveQuickCalendar(offset) {
+        const month = new Date(calendarMonth);
+        month.setUTCMonth(month.getUTCMonth() + offset);
+        calendarMonth = month.toISOString().slice(0, 10);
+        paintQuickCalendar();
     }
 
     function syncQuickCommands() {
@@ -781,6 +862,10 @@ export function initializeTasksPage(root) {
             const value = (quoted ?? bare ?? '').trim();
             if (priority) {
                 selected.priority = Number(priority);
+            } else if (prefix === '+') {
+                const owner = responsibleAliases.get(value.toLowerCase());
+                selected.responsible = owner || quickSelections.responsible;
+                if (!owner) continue;
             } else if (slashFolder) {
                 const path = slashFolder.replaceAll('\\ ', ' ').split('/').map((part) => part.trim());
                 if (!path.every((part) => part && part !== '.' && part !== '..' && part.length <= 100)) continue;
@@ -798,7 +883,7 @@ export function initializeTasksPage(root) {
                     selected.newFolder = false;
                 }
                 if (matches.length !== 1) continue;
-            } else if (!value || prefix === '+' && !/^(usuário|usuario|user|agente|agent)$/i.test(value)) {
+            } else if (!value) {
                 continue;
             }
             content.append(quick.value.slice(offset, match.index), element('mark', token));
@@ -825,6 +910,14 @@ export function initializeTasksPage(root) {
                 choice.setAttribute('aria-pressed', String(choice.dataset.value === (value ?? '')));
             }
         }
+        const owner = selected.responsible || 'user';
+        setQuickTool(ownerTool, 'Responsável', responsible[owner]);
+        ownerTool.classList.toggle('tasks-tool-selected', owner === 'agent');
+        ownerTool.querySelector('svg').toggleAttribute('hidden', owner === 'agent');
+        ownerTool.querySelector('img').hidden = owner !== 'agent';
+        for (const choice of ownerMenu.querySelectorAll('button')) {
+            choice.setAttribute('aria-pressed', String(choice.dataset.value === owner));
+        }
         queueQuickPreview();
         renderQuickSummary(selected);
     }
@@ -839,26 +932,58 @@ export function initializeTasksPage(root) {
             priorityMenu.hidePopover();
         });
     }
-    for (const input of [plannedDate, plannedTime]) {
-        input.addEventListener('change', () => {
-            quickSelections.date = plannedDate.value || undefined;
-            quickSelections.time = plannedDate.value && plannedTime.value || undefined;
+    for (const choice of ownerMenu.querySelectorAll('button')) {
+        choice.addEventListener('click', () => {
+            quickSelections.responsible = choice.dataset.value;
             syncQuickCommands();
+            ownerMenu.hidePopover();
+        });
+    }
+    datePicker.addEventListener('toggle', (event) => {
+        if (event.newState !== 'open') return;
+        const selected = quickPreview?.date || quickSelections.date || data?.today || new Date().toISOString();
+        calendarMonth = selected.slice(0, 7) + '-01';
+        paintQuickCalendar();
+    });
+    dateText.addEventListener('input', () => {
+        quickSelections.date_text = dateText.value.trim() || undefined;
+        delete quickSelections.date;
+        syncQuickCommands();
+    });
+    dateText.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        if (quickPreview && Object.hasOwn(quickPreview, 'date')) datePicker.hidePopover();
+    });
+    plannedTime.addEventListener('change', () => {
+        quickSelections.time = plannedTime.value || undefined;
+        syncQuickCommands();
+    });
+    find('calendar-previous').addEventListener('click', () => moveQuickCalendar(-1));
+    find('calendar-next').addEventListener('click', () => moveQuickCalendar(1));
+    for (const shortcut of datePicker.querySelectorAll('[data-date-shortcut]')) {
+        shortcut.addEventListener('click', () => {
+            const today = data?.today || new Date().toISOString().slice(0, 10);
+            const monday = 7 - (new Date(today).getUTCDay() + 6) % 7;
+            const offset = { today: 0, tomorrow: 1, 'next-week': monday, 'seven-days': 7 }[shortcut.dataset.dateShortcut];
+            applyExactDate(shiftDay(today, offset));
         });
     }
     find('quick-clear-date').addEventListener('click', () => {
         delete quickSelections.date;
+        delete quickSelections.date_text;
         delete quickSelections.time;
+        dateText.value = '';
         syncQuickCommands();
         root.querySelector('#tasks-quick-schedule').hidePopover();
     });
     quickForm.addEventListener('submit', (event) => {
         event.preventDefault();
         if (!data) {
-            quickNotice.textContent = 'Aguarde o carregamento de Tarefas.';
+            quickNotice.textContent = loadError || 'Aguarde o carregamento de Tarefas.';
             return;
         }
-        suggestions.hidden = true;
+        hideSuggestions();
         void submitForm(quickForm, async () => {
             const controller = new AbortController();
             reviewRequest = controller;
@@ -868,45 +993,96 @@ export function initializeTasksPage(root) {
                 quickModal.close();
                 openEditor(preview, warnings, true);
             } catch (error) {
-                if (!controller.signal.aborted) quickNotice.textContent = error.message;
+                if (!controller.signal.aborted) showQuickError(error);
             } finally {
                 reviewRequest = undefined;
             }
         });
     });
+    function hideSuggestions() {
+        suggestions.hidden = true;
+        suggestionIndex = -1;
+        quick.removeAttribute('aria-activedescendant');
+    }
+
+    function chooseSuggestion(index) {
+        suggestionIndex = index;
+        for (const [position, choice] of [...suggestions.children].entries()) {
+            choice.setAttribute('aria-selected', String(position === index));
+        }
+        const choice = suggestions.children[index];
+        quick.setAttribute('aria-activedescendant', choice.id);
+        choice.scrollIntoView({ block: 'nearest' });
+    }
+
+    function updateSuggestions() {
+        hideSuggestions();
+        suggestions.replaceChildren();
+        const caret = quick.selectionStart;
+        const before = quick.value.slice(0, caret);
+        const path = before.match(/(?:^|\s)(\/)((?:\\ |[^\s"\\])*)$/);
+        const match = path ?? before.match(/(?:^|\s)([#@%+\\])(?:"([^"]*)|([^\s"]*))$/);
+        if (!match) return;
+        const [, prefix, quoted, bare] = match;
+        const partial = (quoted ?? bare ?? '').toLowerCase();
+        const folders = quickTools.folder.choices ?? [];
+        const tags = data?.tags ?? [];
+        const quote = (name) => /\s/.test(name) ? '"' + name + '"' : name;
+        const choices = {
+            '#': (quickTools.project.choices ?? []).map(([, label]) => [label, '#' + quote(label), quickTools.project.control.querySelector('svg')]),
+            '@': tags.map(({ name }) => [name, '@' + quote(name)]),
+            '%': tags.map(({ name }) => [name, '%' + quote(name)]),
+            '+': Object.entries(responsible).map(([id, name]) => [
+                name, '+' + (name.includes('"') ? id : quote(name)), ownerMenu.querySelector('[data-value=' + id + '] :is(img, svg)'),
+            ]),
+            '/': folders.map(([, label]) => {
+                const escaped = escapedFolder(label.slice(1).split('\\'));
+                return [escaped, escaped, quickTools.folder.control.querySelector('svg')];
+            }),
+            '\\': folders.map(([, label]) => [label.slice(1), '\\' + quote(label.slice(1))]),
+        }[prefix];
+        const start = match.index + match[0].indexOf(prefix);
+        const needle = prefix === '/' ? '/' + partial : partial;
+        for (const [name, command, icon] of choices.filter(([label]) => label.toLowerCase().startsWith(needle)).slice(0, 20)) {
+            if (prefix !== '+' && name.includes('"')) continue;
+            const choice = button(name, () => {
+                const suffix = quick.value.slice(caret);
+                quick.setRangeText(command + (/^\s/.test(suffix) ? '' : ' '), start, caret, 'end');
+                hideSuggestions();
+                syncQuickCommands();
+                quick.focus();
+            });
+            choice.id = 'tasks-quick-option-' + suggestions.childElementCount;
+            choice.tabIndex = -1;
+            choice.setAttribute('role', 'option');
+            choice.setAttribute('aria-selected', 'false');
+            if (icon) choice.prepend(icon.cloneNode(true));
+            choice.addEventListener('pointerdown', (event) => event.preventDefault());
+            suggestions.append(choice);
+        }
+        suggestions.hidden = !suggestions.childElementCount;
+    }
+
     quick.addEventListener('input', () => {
         syncQuickCommands();
-        suggestions.replaceChildren();
-        suggestions.hidden = true;
-        const match = quick.value.match(/(?:^|\s)([#@%+\\])(?:"([^"]*)|([^\s"]*))$/);
-        if (!data || !match) return;
-        const [prefix, partial] = [match[1], match[2] || match[3] || ''];
-        const tagNames = data.tags.map((item) => item.name);
-        const choices = {
-            '#': data.projects.filter((item) => !item.archived).map((item) => item.name),
-            '@': tagNames,
-            '%': tagNames,
-            '+': Object.values(responsible),
-            '\\': data.folders.map((item) => item.path.slice(1)),
-        };
-        const start = quick.value.slice(0, match.index).trimEnd();
-        suggestions.replaceChildren(...choices[prefix].filter((name) => name.toLocaleLowerCase('pt-BR')
-            .startsWith(partial.toLocaleLowerCase('pt-BR')) && !name.includes('"')).slice(0, 20)
-            .map((name) => button(name, () => {
-                quick.value = [start, prefix + (/\s/.test(name) ? '"' + name + '"' : name)].filter(Boolean).join(' ') + ' ';
-                syncQuickCommands();
-                suggestions.hidden = true;
-                quick.focus();
-            })));
-        suggestions.hidden = !suggestions.childElementCount;
+        updateSuggestions();
     });
     quickForm.addEventListener('focusout', (event) => {
-        if (event.relatedTarget !== quick && !suggestions.contains(event.relatedTarget)) suggestions.hidden = true;
+        if (event.relatedTarget !== quick && !suggestions.contains(event.relatedTarget)) hideSuggestions();
     });
-    quickForm.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && !suggestions.hidden) {
-            suggestions.hidden = true;
-            quick.focus();
+    quick.addEventListener('keydown', (event) => {
+        if (suggestions.hidden || event.isComposing) return;
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            hideSuggestions();
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            const count = suggestions.childElementCount;
+            const offset = event.key === 'ArrowDown' ? 1 : -1;
+            chooseSuggestion(suggestionIndex === -1 ? (offset === 1 ? 0 : count - 1) : (suggestionIndex + offset + count) % count);
+        } else if (event.key === 'Enter' && suggestionIndex >= 0) {
+            event.preventDefault();
+            suggestions.children[suggestionIndex].click();
         }
     });
     for (const name of ['recurrence', 'responsible']) field(name).addEventListener('change', syncEditor);
@@ -962,6 +1138,7 @@ export function initializeTasksPage(root) {
             if (saved) {
                 if (fromQuick) {
                     quick.value = '';
+                    dateText.value = '';
                     quickSelections = {};
                     fromQuick = false;
                     syncQuickCommands();

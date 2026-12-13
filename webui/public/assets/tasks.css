@@ -57,7 +57,7 @@ dialog.tasks-quick-dialog { width: min(39rem, calc(100% - 1rem)); }
     max-width: 100%;
     justify-content: flex-start;
 }
-.tasks-quick .chat-compose-tools button > svg { flex: none; }
+.tasks-quick .chat-compose-tools button > :is(svg, img) { flex: none; }
 .tasks-quick .chat-compose-tools button > span {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -71,7 +71,7 @@ dialog.tasks-quick-dialog { width: min(39rem, calc(100% - 1rem)); }
     font-size: .875rem;
 }
 .tasks-quick-summary dt { display: flex; align-items: start; gap: .35rem; color: var(--muted); }
-.tasks-quick-summary svg { width: 1rem; height: 1rem; flex: none; }
+.tasks-quick-summary :is(svg, img) { width: 1rem; height: 1rem; flex: none; }
 .tasks-quick-summary dd { margin: 0; overflow-wrap: anywhere; }
 .tasks-quick-body > [role="status"]:not(:empty) { margin-block-start: .6rem; }
 .tasks-quick-entry { position: relative; min-width: 0; }
@@ -131,7 +131,35 @@ dialog.tasks-quick-dialog { width: min(39rem, calc(100% - 1rem)); }
 }
 .tasks-quick-menu { position-area: block-end span-inline-end; margin: 0.3rem; }
 .tasks-quick-menu button, .tasks-quick-suggestions button { text-align: start; overflow-wrap: anywhere; }
-.tasks-quick-suggestions { order: 1; max-height: min(9rem, 30dvh); }
+.tasks-quick-suggestions { position: static; order: 1; max-height: min(11rem, 30dvh); }
+.tasks-quick-suggestions [role="option"], .tasks-quick-owners button {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+}
+.tasks-quick-suggestions :is(img, svg), .tasks-quick-owners :is(img, svg) {
+    width: 1.35rem;
+    height: 1.35rem;
+    flex: none;
+}
+.tasks-date-picker:popover-open {
+    position-area: none;
+    inset: var(--portal-viewport-center, 50%) 0 auto;
+    translate: 0 -50%;
+    margin: 0 auto;
+    width: min(22rem, calc(100% - 1.5rem));
+    max-width: none;
+    max-height: min(32rem, calc(var(--portal-viewport-height, 100dvh) - 1rem));
+    padding: .65rem;
+    gap: .5rem;
+}
+.tasks-date-shortcuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
+.tasks-date-month { display: flex; justify-content: space-between; align-items: center; gap: .45rem; }
+.tasks-date-month strong { text-transform: capitalize; text-align: center; }
+.tasks-date-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .15rem; text-align: center; }
+.tasks-date-grid span { color: var(--muted); align-self: center; }
+.tasks-date-picker .tasks-date-grid button { min-height: 2.2rem; padding: .2rem; text-align: center; }
+.tasks-date-grid button[aria-current="date"] { border-color: var(--selection-border); }
 .tasks-layout { display: grid; grid-template-columns: minmax(11rem, 15rem) minmax(0, 1fr); gap: 1rem; align-items: start; }
 .tasks-views { display: grid; gap: 0.4rem; }
 .tasks-views button { text-align: start; }

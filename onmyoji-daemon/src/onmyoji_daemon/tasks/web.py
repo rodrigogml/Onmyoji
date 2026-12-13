@@ -2,6 +2,7 @@
 
 import re
 
+from ..instance import identity
 from . import TasksError
 from .calendar import civil_date, civil_time, parse, zone
 from .repository import folder_parts, text
@@ -11,12 +12,15 @@ TASK_PATH = re.compile(
     r"/api/tasks(?:/(?:settings|preview|dictation|tags|folders(?:/[a-f0-9]{32}|/inbox)?|"
     r"[a-f0-9]{32}(?:/(?:run|postpone|complete|reopen|resolve))?))?"
 )
+PLUS = (r'\+(?!\d+\s+(?:days?|dias?|weeks?|semanas?|months?|meses?|years?|anos?|'
+        r'hours?|horas?|minutes?|minutos?)\b)')
 # Os limites e as alternativas também são usados pelo destaque em tasks.js.
 COMMAND = re.compile(
-    r'(?<!\S)(?:p(?P<priority>[1-4])|/(?P<folder>(?:\\ |[^\s"\\])+)|(?P<prefix>[#@%\\]|\+(?!\d+\s+(?:days?|dias?|weeks?|semanas?|'
-    r'months?|meses?|years?|anos?|hours?|horas?|minutes?|minutos?)\b))'
+    rf'(?<!\S)(?:p(?P<priority>[1-4])|/(?P<folder>(?:\\ |[^\s"\\])+)|(?P<prefix>[#@%\\]|{PLUS})'
     r'(?:"(?P<quoted>[^"\r\n]+)"|(?P<bare>[^\s"]+)))(?!\S)', re.I,
 )
+INCOMPLETE = re.compile(rf"(?<!\S)(?:[#@%/\\]|{PLUS})", re.I)
+COMMAND_LABELS = {"#": "projeto", "@": "etiqueta", "%": "etiqueta", "/": "pasta", "\\": "pasta", "+": "responsável"}
 MAX_DICTATION = 5 * 1024 * 1024
 
 
@@ -62,20 +66,25 @@ def _preview(service, owner, fields):
         else:
             key = prefixes[match["prefix"]]
             value = (match["quoted"] or match["bare"]).strip()
-        if key == "tags":
+        if key in {"tags", "project", "responsible"}:
             selectors.setdefault(key, []).append(value)
         else:
             selectors[key] = value
         if key == "folder":
             slash_folder = match["folder"] is not None
     task_text = COMMAND.sub(" ", entry)
+    if incomplete := INCOMPLETE.search(task_text):
+        raise TasksError(f"Comando de {COMMAND_LABELS[incomplete[0]]} incompleto. Escolha um valor da lista.",
+                         "invalid_request")
     repository = service.repository
     now = repository.clock().astimezone(zone(repository.settings()["timezone"]))
     parsed = parse(" ".join(task_text.split()), now.date(), now)
+    if "warning" in parsed:
+        raise TasksError(parsed["warning"], "invalid_request")
+    text(parsed["title"], "um título", 240, required=True)
     if priority is not None:
         parsed["priority"] = priority
     folders, tags, projects = _catalogues(service, owner)
-    warnings = [parsed.pop("warning")] if "warning" in parsed else []
     if "folder" in selectors:
         value = selectors["folder"]
         parts = folder_parts(value[1:].replace(r"\ ", " ").split("/")) if slash_folder else None
@@ -86,14 +95,16 @@ def _preview(service, owner, fields):
         elif parts:
             parsed["folder_path"] = parts
         else:
-            warnings.append("Pasta não encontrada. Escolha uma pasta no formulário.")
+            raise TasksError("Pasta não encontrada. Use / no início do caminho para criar uma nova pasta.",
+                             "invalid_request")
     if "project" in selectors:
-        needle = selectors["project"].casefold()
-        matches = [project["id"] for project in projects if not project["archived"] and project["name"].casefold() == needle]
-        if len(matches) == 1:
+        for name in selectors["project"]:
+            matches = [project["id"] for project in projects if not project["archived"]
+                       and project["name"].casefold() == name.casefold()]
+            if len(matches) != 1:
+                raise TasksError(f"Projeto «{name}» não encontrado ou ambíguo. Escolha um projeto da lista.",
+                                 "invalid_request")
             parsed["project"] = matches[0]
-        else:
-            warnings.append("Selecione o Projeto no formulário.")
     for key, catalogue, error in (
         ("folder", folders, "Pasta não encontrada."),
         ("project", [project for project in projects if not project["archived"]], "Projeto não encontrado."),
@@ -103,21 +114,40 @@ def _preview(service, owner, fields):
                 raise TasksError(error, "invalid_request")
             parsed[key] = fields[key]
     if "responsible" in selectors:
-        value = {"usuário": "user", "usuario": "user", "user": "user", "agente": "agent", "agent": "agent"}.get(
-            selectors["responsible"].casefold())
-        if value:
+        agent = identity(service.root)
+        aliases = {agent.casefold(): "agent", "onmyōji": "agent", "agente": "agent", "agent": "agent",
+                   "usuário": "user", "usuario": "user", "user": "user", "você": "user", "voce": "user"}
+        for name in selectors["responsible"]:
+            value = aliases.get(name.casefold())
+            if value is None:
+                raise TasksError(f"Responsável «{name}» inválido. Escolha Você ou {agent}.", "invalid_request")
             parsed["responsible"] = value
-        else:
-            warnings.append("Selecione o responsável no formulário.")
+    elif "responsible" in fields:
+        if fields["responsible"] not in ("user", "agent"):
+            raise TasksError("Escolha Você ou o Shikigami como responsável.", "invalid_request")
+        parsed["responsible"] = fields["responsible"]
     if "tags" in selectors:
+        for name in selectors["tags"]:
+            text(name, "um nome de etiqueta", 100, required=True)
         names = {name.casefold(): name for name in selectors["tags"]}
         parsed["tags"] = [tag["id"] for tag in tags if tag["name"].casefold() in names]
         parsed["new_tags"] = [name for key, name in names.items() if all(t["name"].casefold() != key for t in tags)]
-    if "date" not in parsed and fields.get("date"):
-        parsed["date"] = civil_date(fields["date"]).isoformat()
-        if fields.get("time"):
-            parsed["time"] = civil_time(fields["time"]).strftime("%H:%M")
-    return {"preview": parsed, "warnings": warnings}
+    chosen_schedule = {}
+    if fields.get("date_text"):
+        expression = text(fields["date_text"], "uma data ou regra de recorrência", 2000, required=True)
+        schedule = parse("Tarefa " + expression, now.date(), now)
+        if schedule.get("warning") or "date" not in schedule or schedule["title"] != "Tarefa":
+            raise TasksError(schedule.get("warning", "Data ou recorrência não reconhecida no seletor de data."),
+                             "invalid_schedule")
+        chosen_schedule = {key: schedule[key] for key in ("date", "time", "recurrence") if key in schedule}
+    elif fields.get("date"):
+        chosen_schedule["date"] = civil_date(fields["date"]).isoformat()
+    schedule = parsed if "date" in parsed else chosen_schedule
+    if fields.get("time") and schedule.get("date") and "time" not in schedule:
+        schedule["time"] = civil_time(fields["time"]).strftime("%H:%M")
+    if "date" not in parsed:
+        parsed.update(chosen_schedule)
+    return {"preview": parsed, "warnings": []}
 
 
 def _catalogues(service, owner):

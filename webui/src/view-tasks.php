@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 ?>
 <section class="tasks-page" data-tasks-workspace data-module="/<?= $escape($versionedAsset('tasks.js')) ?>"
-         data-csrf="<?= $escape($csrf) ?>" aria-labelledby="tasks-title">
+         data-csrf="<?= $escape($csrf) ?>" data-tasks-agent="<?= $escape($brandName) ?>" aria-labelledby="tasks-title">
     <header class="chat-pane-header chat-conversation-header">
         <div class="chat-conversation-title">
             <h1 id="tasks-title">Tarefas</h1>
@@ -29,9 +29,11 @@ declare(strict_types=1);
                 <div class="tasks-quick-entry">
                     <div class="tasks-quick-highlight" data-tasks-quick-highlight aria-hidden="true"></div>
                     <textarea id="tasks-quick-text" name="quick" rows="1" maxlength="2000" required autofocus aria-label="Texto da tarefa"
+                              aria-controls="tasks-quick-options" aria-autocomplete="list"
                               placeholder="Revisar orçamento toda qua, sex às 9h"></textarea>
                 </div>
-                <div class="tasks-quick-suggestions chat-composer-popup" id="tasks-quick-options" aria-label="Sugestões" hidden></div>
+                <div class="tasks-quick-suggestions chat-skill-suggestions chat-composer-popup" id="tasks-quick-options"
+                     role="listbox" aria-label="Sugestões" hidden></div>
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools">
                         <button type="button" class="chat-icon-button" popovertarget="tasks-quick-priorities"
@@ -40,6 +42,10 @@ declare(strict_types=1);
                                 aria-label="Pasta" title="Pasta" data-tasks-quick-folder><?= $icon('folder') ?><span hidden></span></button>
                         <button type="button" class="chat-icon-button" popovertarget="tasks-quick-projects"
                                 aria-label="Projeto" title="Projeto" data-tasks-quick-project><?= $icon('projects') ?><span hidden></span></button>
+                        <button type="button" class="chat-icon-button" popovertarget="tasks-quick-owners"
+                                aria-label="Responsável: Você" title="Responsável: Você" data-tasks-quick-owner>
+                            <?= $icon('user') ?><img src="?asset=logo" width="24" height="24" alt="" hidden><span>Você</span>
+                        </button>
                         <button type="button" class="chat-icon-button" popovertarget="tasks-quick-schedule"
                                 aria-label="Data" title="Data" data-tasks-quick-date><?= $icon('calendar') ?><span hidden></span></button>
                     </div>
@@ -58,8 +64,27 @@ declare(strict_types=1);
                 </div>
                 <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-folders" popover="auto" aria-label="Escolher pasta" data-tasks-quick-folders></div>
                 <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-projects" popover="auto" aria-label="Escolher Projeto" data-tasks-quick-projects></div>
-                <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-schedule" popover="auto" aria-label="Escolher data e hora">
-                    <label>Data <input name="planned_date" type="date"></label>
+                <div class="chat-composer-popup tasks-quick-menu tasks-quick-owners" id="tasks-quick-owners" popover="auto" aria-label="Escolher responsável" data-tasks-quick-owners>
+                    <button type="button" data-value="user"><?= $icon('user') ?> Você</button>
+                    <button type="button" data-value="agent"><img src="?asset=logo" width="24" height="24" alt=""> <?= $escape($brandName) ?></button>
+                </div>
+                <div class="chat-composer-popup tasks-quick-menu tasks-date-picker" id="tasks-quick-schedule" popover="auto" aria-label="Escolher data e hora">
+                    <label>Data ou recorrência
+                        <input name="date_text" type="text" maxlength="250" placeholder="Ex.: toda quarta ou ev wed" autocomplete="off">
+                    </label>
+                    <p class="tasks-feedback" data-tasks-date-feedback role="status"></p>
+                    <div class="tasks-date-shortcuts">
+                        <button type="button" data-date-shortcut="today">Hoje</button>
+                        <button type="button" data-date-shortcut="tomorrow">Amanhã</button>
+                        <button type="button" data-date-shortcut="next-week">Próxima semana</button>
+                        <button type="button" data-date-shortcut="seven-days">+7 dias</button>
+                    </div>
+                    <div class="tasks-date-month">
+                        <button type="button" class="chat-icon-button" data-tasks-calendar-previous aria-label="Mês anterior"><?= $icon('arrow-left') ?></button>
+                        <strong data-tasks-calendar-month aria-live="polite"></strong>
+                        <button type="button" class="chat-icon-button" data-tasks-calendar-next aria-label="Próximo mês"><?= $icon('arrow-right') ?></button>
+                    </div>
+                    <div class="tasks-date-grid" data-tasks-calendar-days aria-label="Dias do mês"></div>
                     <label>Hora <input name="planned_time" type="time"></label>
                     <button type="button" data-tasks-quick-clear-date>Limpar data</button>
                 </div>
@@ -100,7 +125,7 @@ declare(strict_types=1);
                     <label>Pasta <select data-tasks-filter="folder"></select></label>
                     <label>Projeto <select data-tasks-filter="project"></select></label>
                     <label>Tag <select data-tasks-filter="tag"></select></label>
-                    <label>Responsável <select data-tasks-filter="responsible"><option value="">Todos</option><option value="user">Usuário</option><option value="agent">Agente</option></select></label>
+                    <label>Responsável <select data-tasks-filter="responsible"><option value="">Todos</option><option value="user">Você</option><option value="agent"><?= $escape($brandName) ?></option></select></label>
                     <label>Prioridade <select data-tasks-filter="priority"><option value="">Todas</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
                     <label>Estado <select data-tasks-filter="state"><option value="">Todos</option></select></label>
                     <label>Agrupar por <select data-tasks-group><option value="date">Data</option><option value="folder">Pasta</option><option value="project">Projeto</option><option value="responsible">Responsável</option><option value="priority">Prioridade</option><option value="">Sem agrupamento</option></select></label>
@@ -119,7 +144,7 @@ declare(strict_types=1);
             <div class="tasks-fields">
                 <label>Pasta <select name="folder"></select></label>
                 <label>Projeto <select name="project"></select></label>
-                <label>Responsável <select name="responsible"><option value="user">Usuário</option><option value="agent">Agente</option></select></label>
+                <label>Responsável <select name="responsible" required><option value="user">Você</option><option value="agent"><?= $escape($brandName) ?></option></select></label>
                 <label>Prioridade <select name="priority"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
                 <label>Data <input name="date" type="date"></label>
                 <label>Hora <input name="time" type="time"></label>

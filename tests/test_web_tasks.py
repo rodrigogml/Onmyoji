@@ -23,12 +23,15 @@ def tasks_panel(tmp_path, monkeypatch):
         pytest.skip("PHP CLI não disponível.")
     shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
     gateway = gateway_for(tmp_path)
+    config = tmp_path / "configs/onmyoji-system.toml"
+    config.write_text("schema_version = 1\n" + config.read_text(encoding="utf-8")
+                      + '\n[shikigami]\nidentity = "Shikigami Teste"\ninstalled = true\n', encoding="utf-8")
     create_admin(php, tmp_path)
     owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
     gateway.store.projects.create(owner, "Revisão P4")
     browser, cookies = new_browser()
     with closing(gateway.database), closing(start_web_conversations(gateway)):
-        with panel(php, tmp_path, monkeypatch) as (url, process):
+        with panel(php, tmp_path, monkeypatch, proxied=True) as (url, process):
             page = sign_in(browser, url, server=process)
             yield url, browser, cookies, csrf_from(page)
 
@@ -98,6 +101,27 @@ def test_prompt_folder_path_is_created_only_with_a_valid_task_and_can_be_retried
     status, existing = request(browser, url, "/api/tasks/preview",
                                {"text": r"Conferir /PASTA/Sub\ Pasta"}, csrf=csrf)
     assert status == 200 and existing["preview"] == {"title": "Conferir", "folder": saved["folder"]}
+
+
+def test_preview_validates_assignee_project_and_schedule_through_panel_proxy(tasks_panel):
+    url, browser, _, csrf = tasks_panel
+    for fields, message in [
+        ({"text": "Revisar #"}, "Comando de projeto incompleto"),
+        ({"text": "Revisar #Ausente"}, "Projeto «Ausente» não encontrado"),
+        ({"text": "Revisar +OutraPessoa"}, "Responsável «OutraPessoa» inválido"),
+        ({"text": "Revisar every 32nd"}, "Recorrência não reconhecida"),
+        ({"text": "Revisar", "date_text": "qualquer coisa"}, "Data ou recorrência não reconhecida"),
+    ]:
+        status, result = request(browser, url, "/api/tasks/preview", fields, csrf=csrf)
+        assert status == 400 and message in result["error"]["message"]
+
+    status, result = request(browser, url, "/api/tasks/preview", {
+        "text": 'Revisar +"Shikigami Teste"', "date_text": "ev wed, fri às 9h",
+    }, csrf=csrf)
+    assert status == 200 and result["preview"]["responsible"] == "agent"
+    assert result["preview"]["time"] == "09:00" and result["preview"]["recurrence"]["unit"] == "calendar"
+    status, result = request(browser, url, "/api/tasks/preview", {"text": "Revisar +Você"}, csrf=csrf)
+    assert status == 200 and result["preview"]["responsible"] == "user"
 
 
 def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tmp_path):
@@ -179,6 +203,59 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
                 input.dispatchEvent(new Event('input', { bubbles: true }));
             })()`);
         }
+        const menu = '#tasks-quick-options:not([hidden])';
+        await typePrompt('Revisar #');
+        await waitFor(`document.querySelector('${menu} [role=option]')?.textContent.includes('Revisão P4')`,
+            'O menu de projetos não abriu com #.');
+        await evaluate(`for (const key of ['ArrowDown', 'Enter']) {
+            document.querySelector('#tasks-quick-text').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+        }`);
+        if (!await evaluate("document.querySelector('[data-tasks-quick-project]').ariaLabel.includes('Revisão P4')")) {
+            throw Error('A escolha do projeto pelo teclado não atualizou a barra.');
+        }
+        await typePrompt('Revisar /');
+        await waitFor(`document.querySelector('${menu}')?.textContent.includes('/Financeiro')`, 'O menu de pastas não abriu com /.');
+        await typePrompt('Revisar +');
+        await waitFor(`document.querySelector('${menu}')?.textContent.includes('Você')
+            && document.querySelector('${menu} img')?.getAttribute('src') === '?asset=logo'`,
+            'O menu de responsáveis não mostrou Você e o avatar de Conversas.');
+        await evaluate(`[...document.querySelectorAll('${menu} [role=option]')]
+            .find(option => option.textContent === 'Shikigami Teste').click()`);
+        if (!await evaluate("document.querySelector('[data-tasks-quick-owner]').ariaLabel.includes('Shikigami Teste')")) {
+            throw Error('O responsável selecionado não atualizou o botão.');
+        }
+        await typePrompt('Revisar #Inexistente');
+        await evaluate("document.querySelector('[data-tasks-quick]').requestSubmit()");
+        await waitFor("document.querySelector('[data-tasks-quick-feedback]').textContent.includes('Projeto «Inexistente»')",
+            'O erro do projeto inválido não apareceu.');
+        if (await evaluate("document.querySelector('[data-tasks-dialog=edit]').open")) throw Error('A revisão aceitou um projeto inválido.');
+        await typePrompt('Revisar');
+        await waitFor("document.querySelector('[data-tasks-quick-owner]').ariaLabel.includes('Você')", 'O responsável não voltou para Você.');
+        await evaluate("document.querySelector('[data-tasks-quick-date]').click()");
+        await waitFor("document.querySelector('#tasks-quick-schedule:popover-open [data-tasks-calendar-days] button')",
+            'O calendário no seletor de data não abriu.');
+        const shortcuts = await evaluate("[...document.querySelectorAll('[data-date-shortcut]')].map(button => button.textContent)");
+        if (shortcuts.join('|') !== 'Hoje|Amanhã|Próxima semana|+7 dias') throw Error('Faltam atalhos de data.');
+        const exactDay = await evaluate("document.querySelector('[data-tasks-calendar-days] [data-date]').dataset.date");
+        await evaluate("document.querySelector('[data-tasks-calendar-days] [data-date]').click()");
+        await waitFor(`document.querySelector('[data-tasks-quick-date]').dataset.date === '${exactDay}'`,
+            'Escolher um dia no calendário não atualizou a data.');
+        await evaluate("document.querySelector('[data-tasks-quick-date]').click()");
+        await evaluate("document.querySelector('[data-date-shortcut=seven-days]').click()");
+        const sevenDays = await evaluate(`(async () => {
+            const today = new Date((await (await fetch('/api/tasks')).json()).today);
+            today.setUTCDate(today.getUTCDate() + 7);
+            return today.toISOString().slice(0, 10);
+        })()`);
+        await waitFor(`document.querySelector('[data-tasks-quick-date]').dataset.date === '${sevenDays}'`,
+            'O atalho +7 dias não atualizou a data.');
+        await evaluate(`document.querySelector('[data-tasks-quick-date]').click();
+            const input = document.querySelector('[name=date_text]');
+            input.value = 'ev wed, fri';
+            input.dispatchEvent(new Event('input', { bubbles: true }));`);
+        await waitFor("document.querySelector('[data-tasks-quick-summary]').textContent.includes('quarta-feira e sexta-feira')",
+            'O seletor não interpretou a recorrência digitada.');
+        await evaluate("document.querySelector('[data-tasks-quick-clear-date]').click()");
         const priority = "document.querySelector('[data-tasks-quick-priority]')";
         const marks = "[...document.querySelectorAll('[data-tasks-quick-highlight] mark')].map(mark => mark.textContent)";
         for (const [value, expected] of [['P1 Revisar', 1], ['Revisar p2 hoje', 2], ['Revisar P3', 3], ['Revisar P4', 4]]) {

@@ -39,6 +39,7 @@ from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
 from onmyoji_daemon.public_hosts.exception import PublicHostError
 from onmyoji_daemon.registry import CALLBACKS_HTTPS_PORT, SERVICES
 from onmyoji_daemon.state_layout import service_tls_path
+from onmyoji_daemon.tasks.web import MAX_DICTATION, TASK_PATH
 from onmyoji_daemon.web_panel_hosts import https_origin, read_panel_hosts
 from onmyoji_daemon.web_panel_origin import PanelOriginRegistration
 
@@ -193,7 +194,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 
     def _request_body_length(
         self, upload: bool, editor_api: bool = False, app_content: bool = False, skin_form: bool = False,
-        *, signature: bool = False,
+        *, signature: bool = False, dictation: bool = False,
     ) -> int | None:
         lengths = self.headers.get_all("Content-Length", [])
         if self.headers.get_all("Transfer-Encoding") or len(lengths) > 1:
@@ -206,6 +207,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             limit = MAX_SKIN_BODY_BYTES
         if signature:
             limit = MAX_SIGNATURE_BODY_BYTES
+        if dictation:
+            limit = MAX_DICTATION
         if upload:
             limit = _gateway_file_limit()
         if length > limit:
@@ -237,7 +240,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         self.close_connection = True
         path, _, query = self.path.partition("?")
         panel_path = path in {"/", "/index.php"}
-        gateway_path = CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path) or PROJECT_PATTERN.fullmatch(path)
+        gateway_path = (CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path)
+                        or PROJECT_PATTERN.fullmatch(path) or TASK_PATH.fullmatch(path))
+        dictation = self.command == "POST" and path == "/api/tasks/dictation"
         panel_proof = self.server.secure and proof.is_proof_target("web-ui", self.path)
         oauth_path = self.server.secure and (path in OAUTH_CALLBACKS or OAUTH_RESULT_PATTERN.fullmatch(path)
                                             or proof.is_proof_target("callbacks", self.path))
@@ -262,14 +267,15 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             skin_form = params.get("section") == ["skin"] and "api" not in params and content_type == "multipart/form-data"
             signature = (params.get("section") == ["mcp-email"] and params.get("signature_prepare") == ["1"]
                          and content_type == "application/octet-stream")
-            length = self._request_body_length(upload, editor_api, app_content is not None, skin_form, signature=signature)
+            length = self._request_body_length(upload, editor_api, app_content is not None, skin_form,
+                                               signature=signature, dictation=dictation)
             if app_content:
                 headers = self._app_headers()
         except PanelLaunchError:
             self._upload_error(503, "service_unavailable")
             return
         except OverflowError:
-            if upload:
+            if upload or dictation:
                 self._upload_error(413, "attachment_too_large")
             elif signature:
                 self._upload_error(413, "signature_image_too_large")
