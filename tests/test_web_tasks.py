@@ -72,7 +72,7 @@ def test_quick_entry_accepts_mixed_syntax_and_automatic_dictation(tasks_panel, m
     status, data = request(browser, url, "/api/tasks/preview",
                            {"text": "P4 Revisar P10 P11 P2x p1 no caixa P3", "priority": 2}, csrf=csrf)
     assert status == 200
-    assert data["preview"] == {"title": "Revisar P10 P11 P2x no caixa", "priority": 3}
+    assert data["preview"] == {"title": "P4 Revisar P10 P11 P2x p1 no caixa P3", "priority": 2}
 
     def transcribe_auto(self, stream, size, audio_format, language):
         assert stream.read(size) == b"audio"
@@ -85,6 +85,33 @@ def test_quick_entry_accepts_mixed_syntax_and_automatic_dictation(tasks_panel, m
     })
     with browser.open(upload, timeout=10) as response:
         assert json.load(response)["text"] == "Revisar ev wed"
+
+
+def test_prompt_conflicts_keep_first_definition_and_manual_choices_keep_all_text(tasks_panel):
+    url, browser, _, csrf = tasks_panel
+    [project] = request(browser, url, "/api/tasks")[1]["projects"]
+
+    def preview(entry, **fields):
+        status, response = request(browser, url, "/api/tasks/preview", {"text": entry, **fields}, csrf=csrf)
+        assert status == 200, response
+        return response["preview"]
+
+    title = "p2 revisar p4 documentos p3"
+    assert preview(title) == {"title": "p2 revisar documentos", "priority": 3}
+    assert preview(title, priority=1) == {"title": title, "priority": 1}
+    title = r"/primeira revisar /segunda /sub\ pasta"
+    assert preview(title) == {"title": "/primeira revisar", "folder_path": ["sub pasta"]}
+    assert preview(title, folder="inbox") == {"title": title, "folder": "inbox"}
+    title = 'revisar #"Revisão P4" #Ausente #"Revisão P4"'
+    assert preview(title) == {"title": 'revisar #"Revisão P4" #Ausente', "project": project["id"]}
+    assert preview(title, project=None) == {"title": title, "project": None}
+    title = 'revisar +Você +Inválido +"Shikigami Teste"'
+    assert preview(title) == {"title": "revisar +Você +Inválido", "responsible": "agent"}
+    assert preview(title, responsible="user") == {"title": title, "responsible": "user"}
+    title = "hoje revisar amanhã"
+    auto = preview(title)
+    assert auto["title"] == "hoje revisar" and auto["date"] == preview("revisar amanhã")["date"]
+    assert preview(title, date="2027-01-05") == {"title": title, "date": "2027-01-05"}
 
 
 def test_prompt_folder_path_is_created_only_with_a_valid_task_and_can_be_retried(tasks_panel):
@@ -294,6 +321,16 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
             const project = document.querySelector('[data-tasks-quick-project]');
             return !project.textContent.trim() && project.classList.contains('tasks-tool-selected');
         })()`)) throw Error('O projeto selecionado deve destacar o ícone sem acrescentar texto.');
+        await evaluate("document.querySelector('[data-tasks-quick-project]').click()");
+        await evaluate("document.querySelector('#tasks-quick-projects [data-value=\"\"]').click()");
+        if (!await evaluate("document.querySelector('[data-tasks-quick-project]').ariaLabel.includes('Sem projeto')")) {
+            throw Error('A escolha manual de nenhum projeto não prevaleceu.');
+        }
+        await evaluate("document.querySelector('[data-tasks-quick-project]').click()");
+        await evaluate("document.querySelector('[data-clear-selection=project]').click()");
+        if (!await evaluate("document.querySelector('[data-tasks-quick-project]').ariaLabel.includes('Revisão P4')")) {
+            throw Error('Limpar o projeto não restaurou a definição do prompt.');
+        }
         await typePrompt('Revisar /');
         await waitFor(`document.querySelector('${menu}')?.textContent.includes('/Financeiro')`, 'O menu de pastas não abriu com /.');
         await typePrompt('Revisar +');
@@ -305,13 +342,26 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         if (!await evaluate("document.querySelector('[data-tasks-quick-owner]').ariaLabel.includes('Shikigami Teste')")) {
             throw Error('O responsável selecionado não atualizou o botão.');
         }
+        await evaluate("document.querySelector('[data-tasks-quick-owner]').click()");
+        await evaluate("document.querySelector('#tasks-quick-owners [data-value=user]').click()");
+        if (!await evaluate("document.querySelector('[data-tasks-quick-owner]').ariaLabel.includes('Você')")) {
+            throw Error('A escolha manual do responsável não prevaleceu.');
+        }
+        await evaluate("document.querySelector('[data-tasks-quick-owner]').click()");
+        await evaluate("document.querySelector('[data-tasks-clear-owner]').click()");
+        if (!await evaluate("document.querySelector('[data-tasks-quick-owner]').ariaLabel.includes('Shikigami Teste')")) {
+            throw Error('Limpar o responsável não restaurou a definição do prompt.');
+        }
         await typePrompt('Revisar #Inexistente');
         await evaluate("document.querySelector('[data-tasks-quick]').requestSubmit()");
         await waitFor("document.querySelector('[data-tasks-quick-feedback]').textContent.includes('Projeto «Inexistente»')",
             'O erro do projeto inválido não apareceu.');
         if (await evaluate("document.querySelector('[data-tasks-dialog=edit]').open")) throw Error('A revisão aceitou um projeto inválido.');
-        await typePrompt('Revisar');
+        await typePrompt('Revisar amanhã');
         await waitFor("document.querySelector('[data-tasks-quick-owner]').ariaLabel.includes('Você')", 'O responsável não voltou para Você.');
+        const dateTool = "document.querySelector('[data-tasks-quick-date]')";
+        await waitFor(`${dateTool}.dataset.date`, 'A data do prompt não foi reconhecida.');
+        const promptDate = await evaluate(`${dateTool}.dataset.date`);
         await evaluate("document.querySelector('[data-tasks-quick-date]').click()");
         await waitFor("document.querySelector('#tasks-quick-schedule:popover-open [data-tasks-calendar-days] button')",
             'O calendário no seletor de data não abriu.');
@@ -337,6 +387,7 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         await waitFor("document.querySelector('[data-tasks-quick-summary]').textContent.includes('quarta-feira e sexta-feira')",
             'O seletor não interpretou a recorrência digitada.');
         await evaluate("document.querySelector('[data-tasks-quick-clear-date]').click()");
+        await waitFor(`${dateTool}.dataset.date === '${promptDate}'`, 'Limpar a data não restaurou a definição do prompt.');
         const priority = "document.querySelector('[data-tasks-quick-priority]')";
         const marks = "[...document.querySelectorAll('[data-tasks-quick-highlight] mark')].map(mark => mark.textContent)";
         for (const [value, expected] of [['P1 Revisar', 1], ['Revisar p2 hoje', 2], ['Revisar P3', 3], ['Revisar P4', 4]]) {
@@ -363,6 +414,14 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         await evaluate(`Array.from(document.querySelectorAll('#tasks-quick-folders button'))
             .find((button) => button.textContent.includes('Financeiro')).click()`);
         await typePrompt('Conferir P1 extrato /Financeiro/sub\\ pasta #"Revisão P4" ev wed, sex at 8am');
+        if (await evaluate(`${priority}.dataset.priority`) !== '2'
+            || (await evaluate(marks)).join('|') !== '#"Revisão P4"') {
+            throw Error('As seleções manuais devem prevalecer e retirar o destaque dos comandos correspondentes.');
+        }
+        await evaluate("document.querySelector('[data-tasks-quick-priority]').click()");
+        await evaluate("document.querySelector('[data-tasks-clear-priority]').click()");
+        await evaluate("document.querySelector('[data-tasks-quick-folder]').click()");
+        await evaluate("document.querySelector('[data-clear-selection=folder]').click()");
         if (await evaluate(`${priority}.dataset.priority`) !== '1'
             || (await evaluate(marks)).join('|') !== 'P1|/Financeiro/sub\\ pasta|#"Revisão P4"'
             || !await evaluate("document.querySelector('[data-tasks-quick-project]').ariaLabel.includes('Revisão P4')")) {

@@ -4,7 +4,7 @@ import re
 
 from ..instance import identity
 from . import TasksError
-from .calendar import civil_date, civil_time, parse, zone
+from .calendar import civil_date, civil_time, parse, parse_prompt_schedule, zone
 from .repository import folder_parts, text
 
 
@@ -21,6 +21,7 @@ COMMAND = re.compile(
 )
 INCOMPLETE = re.compile(rf"(?<!\S)(?:[#@%/\\]|{PLUS})", re.I)
 COMMAND_LABELS = {"#": "projeto", "@": "etiqueta", "%": "etiqueta", "/": "pasta", "\\": "pasta", "+": "responsável"}
+COMMAND_FIELDS = {"#": "project", "@": "tags", "%": "tags", "/": "folder", "\\": "folder", "+": "responsible"}
 MAX_DICTATION = 5 * 1024 * 1024
 
 
@@ -49,104 +50,132 @@ def _folders(items):
     return items
 
 
-def _preview(service, owner, fields):
-    entry = text(fields.get("text"), "o texto da tarefa", 2000, required=True)
-    priority = fields.get("priority")
-    if priority is not None and (type(priority) is not int or priority not in range(1, 5)):
-        raise TasksError("Informe uma prioridade de 1 a 4.", "invalid_request")
-    prefixes = {"#": "project", "@": "tags", "%": "tags", "+": "responsible", "\\": "folder"}
-    selectors = {}
-    slash_folder = False
-    for match in COMMAND.finditer(entry):
-        if match["priority"]:
-            priority = int(match["priority"])
-            continue
-        if match["folder"]:
-            key, value = "folder", match[0]
-        else:
-            key = prefixes[match["prefix"]]
-            value = (match["quoted"] or match["bare"]).strip()
-        if key in {"tags", "project", "responsible"}:
-            selectors.setdefault(key, []).append(value)
-        else:
-            selectors[key] = value
-        if key == "folder":
-            slash_folder = match["folder"] is not None
-    task_text = COMMAND.sub(" ", entry)
-    if incomplete := INCOMPLETE.search(task_text):
-        raise TasksError(f"Comando de {COMMAND_LABELS[incomplete[0]]} incompleto. Escolha um valor da lista.",
-                         "invalid_request")
-    repository = service.repository
-    now = repository.clock().astimezone(zone(repository.settings()["timezone"]))
-    parsed = parse(" ".join(task_text.split()), now.date(), now, allow_schedule_only=True)
-    if "warning" in parsed:
-        raise TasksError(parsed["warning"], "invalid_request")
-    text(parsed["title"], "um título", 240, required=fields.get("draft") is not True)
-    if priority is not None:
-        parsed["priority"] = priority
-    folders, tags, projects = _catalogues(service, owner)
-    if "folder" in selectors:
-        value = selectors["folder"]
-        parts = folder_parts(value[1:].replace(r"\ ", " ").split("/")) if slash_folder else None
-        path = "\\" + "\\".join(parts) if parts else "\\" + value
-        match = next((folder["id"] for folder in folders if folder["path"].casefold() == path.casefold()), None)
-        if match:
-            parsed["folder"] = match
-        elif parts:
-            parsed["folder_path"] = parts
-        else:
-            raise TasksError("Pasta não encontrada. Use / no início do caminho para criar uma nova pasta.",
-                             "invalid_request")
-    if "project" in selectors:
-        for name in selectors["project"]:
-            matches = [project["id"] for project in projects if not project["archived"]
-                       and project["name"].casefold() == name.casefold()]
-            if len(matches) != 1:
-                raise TasksError(f"Projeto «{name}» não encontrado ou ambíguo. Escolha um projeto da lista.",
-                                 "invalid_request")
-            parsed["project"] = matches[0]
-    for key, catalogue, error in (
-        ("folder", folders, "Pasta não encontrada."),
-        ("project", [project for project in projects if not project["archived"]], "Projeto não encontrado."),
-    ):
-        if key not in parsed and not (key == "folder" and "folder_path" in parsed) and fields.get(key):
-            if not any(item["id"] == fields[key] for item in catalogue):
-                raise TasksError(error, "invalid_request")
-            parsed[key] = fields[key]
-    if "responsible" in selectors:
-        agent = identity(service.root)
-        aliases = {agent.casefold(): "agent", "onmyōji": "agent", "agente": "agent", "agent": "agent",
-                   "usuário": "user", "usuario": "user", "user": "user", "você": "user", "voce": "user"}
-        for name in selectors["responsible"]:
-            value = aliases.get(name.casefold())
-            if value is None:
-                raise TasksError(f"Responsável «{name}» inválido. Escolha Você ou {agent}.", "invalid_request")
-            parsed["responsible"] = value
-    elif "responsible" in fields:
+def _manual_selectors(fields, folders, projects):
+    selected = {}
+    if (priority := fields.get("priority")) is not None:
+        if type(priority) is not int or priority not in range(1, 5):
+            raise TasksError("Informe uma prioridade de 1 a 4.", "invalid_request")
+        selected["priority"] = priority
+    if "responsible" in fields:
         if fields["responsible"] not in ("user", "agent"):
             raise TasksError("Escolha Você ou o Shikigami como responsável.", "invalid_request")
-        parsed["responsible"] = fields["responsible"]
-    if "tags" in selectors:
-        for name in selectors["tags"]:
-            text(name, "um nome de etiqueta", 100, required=True)
-        names = {name.casefold(): name for name in selectors["tags"]}
-        parsed["tags"] = [tag["id"] for tag in tags if tag["name"].casefold() in names]
-        parsed["new_tags"] = [name for key, name in names.items() if all(t["name"].casefold() != key for t in tags)]
-    chosen_schedule = {}
+        selected["responsible"] = fields["responsible"]
+    if fields.get("folder"):
+        if not any(item["id"] == fields["folder"] for item in folders):
+            raise TasksError("Pasta não encontrada.", "invalid_request")
+        selected["folder"] = fields["folder"]
+    if "project" in fields:
+        project = fields["project"]
+        if project is not None and not any(item["id"] == project for item in projects):
+            raise TasksError("Projeto não encontrado.", "invalid_request")
+        selected["project"] = project
+    return selected
+
+
+def _resolve_command(key, match, folders, projects, agent):
+    if key == "priority":
+        return {key: int(match["priority"])}
+    value = (match["folder"] or match["quoted"] or match["bare"]).strip()
+    if key == "folder":
+        parts = folder_parts(value.replace(r"\ ", " ").split("/")) if match["folder"] else None
+        path = "\\" + ("\\".join(parts) if parts else value)
+        folder = next((item["id"] for item in folders if item["path"].casefold() == path.casefold()), None)
+        if folder:
+            return {key: folder}
+        if parts:
+            return {"folder_path": parts}
+        raise TasksError("Pasta não encontrada. Use / no início do caminho para criar uma nova pasta.", "invalid_request")
+    if key == "project":
+        matches = [item["id"] for item in projects if item["name"].casefold() == value.casefold()]
+        if len(matches) != 1:
+            raise TasksError(f"Projeto «{value}» não encontrado ou ambíguo. Escolha um projeto da lista.", "invalid_request")
+        return {key: matches[0]}
+    if key == "responsible":
+        aliases = {agent.casefold(): "agent", "onmyōji": "agent", "agente": "agent", "agent": "agent",
+                   "usuário": "user", "usuario": "user", "user": "user", "você": "user", "voce": "user"}
+        owner = aliases.get(value.casefold())
+        if owner is None:
+            raise TasksError(f"Responsável «{value}» inválido. Escolha Você ou {agent}.", "invalid_request")
+        return {key: owner}
+    return {key: text(value, "um nome de etiqueta", 100, required=True)}
+
+
+def _prompt_selectors(entry, manual, folders, tags, projects, root):
+    commands = list(COMMAND.finditer(entry))
+    # Comandos completos, inclusive os mantidos no título, ficam fora da checagem de sintaxe.
+    mask = COMMAND.sub(" ", entry)
+    for incomplete in INCOMPLETE.finditer(mask):
+        key = COMMAND_FIELDS[incomplete[0]]
+        if key not in manual:
+            raise TasksError(f"Comando de {COMMAND_LABELS[incomplete[0]]} incompleto. Escolha um valor da lista.",
+                             "invalid_request")
+    valid = {}
+    errors = {}
+    agent = None
+    for match in commands:
+        marker = match["prefix"] or "/"
+        key = "priority" if match["priority"] else COMMAND_FIELDS[marker]
+        if key in manual:
+            continue
+        if key == "responsible" and agent is None:
+            agent = identity(root)
+        try:
+            value = _resolve_command(key, match, folders, projects, agent)
+            valid.setdefault(key, []).append((match, value))
+        except TasksError as error:
+            errors[key] = error
+    for key, error in errors.items():
+        if key not in valid or key == "tags":
+            raise error
+
+    selected = dict(manual)
+    remove = []
+    for key, definitions in valid.items():
+        if key == "tags":
+            names = {value[key].casefold(): value[key] for _, value in definitions}
+            existing = {tag["name"].casefold(): tag["id"] for tag in tags}
+            selected["tags"] = [tag["id"] for tag in tags if tag["name"].casefold() in names]
+            selected["new_tags"] = [name for folded, name in names.items() if folded not in existing]
+        else:
+            selected.update(definitions[-1][1])
+            if len(definitions) > 1:
+                definitions = definitions[1:]
+        remove.extend(match.span() for match, _ in definitions)
+    for start, end in sorted(remove, reverse=True):
+        entry = entry[:start] + " " + entry[end:]
+    return " ".join(entry.split()), selected
+
+
+def _manual_schedule(fields, now):
+    chosen = {}
     if fields.get("date_text"):
         expression = text(fields["date_text"], "uma data ou regra de recorrência", 2000, required=True)
         schedule = parse("Tarefa " + expression, now.date(), now)
         if schedule.get("warning") or "date" not in schedule or schedule["title"] != "Tarefa":
             raise TasksError(schedule.get("warning", "Data ou recorrência não reconhecida no seletor de data."),
                              "invalid_schedule")
-        chosen_schedule = {key: schedule[key] for key in ("date", "time", "recurrence") if key in schedule}
+        chosen = {key: schedule[key] for key in ("date", "time", "recurrence") if key in schedule}
     elif fields.get("date"):
-        chosen_schedule["date"] = civil_date(fields["date"]).isoformat()
-    schedule = parsed if "date" in parsed else chosen_schedule
-    if fields.get("time") and schedule.get("date") and "time" not in schedule:
-        schedule["time"] = civil_time(fields["time"]).strftime("%H:%M")
-    if "date" not in parsed:
-        parsed.update(chosen_schedule)
+        chosen["date"] = civil_date(fields["date"]).isoformat()
+    return chosen
+
+
+def _preview(service, owner, fields):
+    entry = text(fields.get("text"), "o texto da tarefa", 2000, required=True)
+    folders, tags, projects = _catalogues(service, owner)
+    projects = [project for project in projects if not project["archived"]]
+    manual = _manual_selectors(fields, folders, projects)
+    title, selected = _prompt_selectors(entry, manual, folders, tags, projects, service.root)
+    repository = service.repository
+    now = repository.clock().astimezone(zone(repository.settings()["timezone"]))
+    chosen = _manual_schedule(fields, now)
+    parsed = {"title": title, **chosen} if chosen else parse_prompt_schedule(title, now.date(), now)
+    if "warning" in parsed:
+        raise TasksError(parsed["warning"], "invalid_request")
+    text(parsed["title"], "um título", 240, required=fields.get("draft") is not True)
+    if fields.get("time") and parsed.get("date"):
+        parsed["time"] = civil_time(fields["time"]).strftime("%H:%M")
+    parsed.update(selected)
     return {"preview": parsed, "warnings": []}
 
 

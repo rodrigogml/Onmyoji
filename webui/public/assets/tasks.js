@@ -504,17 +504,22 @@ export function initializeTasksPage(root) {
         for (const [key, tool] of Object.entries(quickTools)) {
             tool.choices = key === 'folder' ? folders : data.projects.filter(({ archived }) => !archived)
                 .map(({ id, name }) => [id, name]);
-            if (!tool.choices.some(([id]) => quickSelections[key] === id)) delete quickSelections[key];
-            const choices = [['', key === 'folder' ? 'Pasta padrão' : 'Sem Projeto'], ...tool.choices];
+            if (quickSelections[key] !== null && !tool.choices.some(([id]) => quickSelections[key] === id)) {
+                delete quickSelections[key];
+            }
+            const choices = key === 'project' ? [[null, 'Sem projeto'], ...tool.choices] : tool.choices;
             tool.menu.replaceChildren(...choices.map(([id, label]) => {
                 const choice = button(label, () => {
-                    quickSelections[key] = id || undefined;
+                    quickSelections[key] = id;
                     syncQuickCommands();
                     tool.menu.hidePopover();
                 });
-                choice.dataset.value = id;
+                choice.dataset.value = id ?? '';
                 return choice;
             }));
+            const clear = button('Limpar seleção', () => clearQuickSelection(key, tool.menu));
+            clear.dataset.clearSelection = key;
+            tool.menu.append(clear);
             if (key === 'project' && !tool.choices.length) {
                 const empty = element('p', 'Nenhum projeto ativo.');
                 empty.setAttribute('role', 'status');
@@ -881,18 +886,21 @@ export function initializeTasksPage(root) {
 
     function syncQuickCommands() {
         const selected = { ...quickSelections };
-        const content = document.createDocumentFragment();
-        let offset = 0;
+        const winningCommands = new Map();
+        const tagCommands = [];
         for (const match of quick.value.matchAll(quickCommand)) {
-            const [token] = match;
             const { priority, folder: slashFolder, prefix, quoted, bare } = match.groups;
+            const key = priority ? 'priority' : slashFolder ? 'folder' : {
+                '+': 'responsible', '#': 'project', '\\': 'folder', '@': 'tags', '%': 'tags',
+            }[prefix];
+            if (Object.hasOwn(quickSelections, key)) continue;
             const value = (quoted ?? bare ?? '').trim();
             if (priority) {
                 selected.priority = Number(priority);
             } else if (prefix === '+') {
                 const owner = responsibleAliases.get(value.toLowerCase());
-                selected.responsible = owner || quickSelections.responsible;
                 if (!owner) continue;
+                selected.responsible = owner;
             } else if (slashFolder) {
                 const path = slashFolder.replaceAll('\\ ', ' ').split('/').map((part) => part.trim());
                 if (!path.every((part) => part && part !== '.' && part !== '..' && part.length <= 100)) continue;
@@ -901,18 +909,25 @@ export function initializeTasksPage(root) {
                 selected.folderName = escapedFolder(path);
                 selected.newFolder = !selected.folder;
             } else if (prefix === '#' || prefix === '\\') {
-                const key = prefix === '#' ? 'project' : 'folder';
                 const name = (key === 'folder' ? '\\' + value : value).toLowerCase();
                 const matches = quickTools[key].choices?.filter(([, label]) => label.toLowerCase() === name) ?? [];
-                selected[key] = matches.length === 1 ? matches[0][0] : quickSelections[key];
+                if (matches.length !== 1) continue;
+                selected[key] = matches[0][0];
                 if (key === 'folder') {
                     selected.folderName = undefined;
                     selected.newFolder = false;
                 }
-                if (matches.length !== 1) continue;
             } else if (!value) {
                 continue;
             }
+            if (key === 'tags') tagCommands.push(match);
+            else winningCommands.set(key, match);
+        }
+        const content = document.createDocumentFragment();
+        let offset = 0;
+        const highlighted = [...winningCommands.values(), ...tagCommands].sort((a, b) => a.index - b.index);
+        for (const match of highlighted) {
+            const [token] = match;
             content.append(quick.value.slice(offset, match.index), element('mark', token));
             offset = match.index + token.length;
         }
@@ -930,11 +945,11 @@ export function initializeTasksPage(root) {
         }
         for (const [key, { control, menu, label, choices }] of Object.entries(quickTools)) {
             const value = selected[key];
-            const name = selected[key + 'Name'] || choices?.find(([id]) => id === value)?.[1];
+            const name = value === null ? 'Sem projeto' : selected[key + 'Name'] || choices?.find(([id]) => id === value)?.[1];
             selected[key + 'Name'] = name;
             setQuickTool(control, label, name);
             for (const choice of menu.querySelectorAll('[data-value]')) {
-                choice.setAttribute('aria-pressed', String(choice.dataset.value === (value ?? '')));
+                choice.setAttribute('aria-pressed', String(value !== undefined && choice.dataset.value === (value ?? '')));
             }
         }
         const owner = selected.responsible || 'user';
@@ -942,7 +957,7 @@ export function initializeTasksPage(root) {
         ownerTool.classList.toggle('tasks-tool-selected', Boolean(selected.responsible));
         ownerTool.querySelector('svg').toggleAttribute('hidden', owner === 'agent');
         ownerTool.querySelector('img').hidden = owner !== 'agent';
-        for (const choice of ownerMenu.querySelectorAll('button')) {
+        for (const choice of ownerMenu.querySelectorAll('[data-value]')) {
             choice.setAttribute('aria-pressed', String(choice.dataset.value === owner));
         }
         queueQuickPreview();
@@ -956,20 +971,28 @@ export function initializeTasksPage(root) {
     });
     highlightSize.observe(quick);
     highlightSize.observe(quickForm);
+    function clearQuickSelection(key, menu) {
+        delete quickSelections[key];
+        syncQuickCommands();
+        menu.hidePopover();
+    }
+
     for (const choice of priorityChoices) {
         choice.addEventListener('click', () => {
-            quickSelections.priority = Number(choice.dataset.priority) || undefined;
+            quickSelections.priority = Number(choice.dataset.priority);
             syncQuickCommands();
             priorityMenu.hidePopover();
         });
     }
-    for (const choice of ownerMenu.querySelectorAll('button')) {
+    find('clear-priority').addEventListener('click', () => clearQuickSelection('priority', priorityMenu));
+    for (const choice of ownerMenu.querySelectorAll('[data-value]')) {
         choice.addEventListener('click', () => {
             quickSelections.responsible = choice.dataset.value;
             syncQuickCommands();
             ownerMenu.hidePopover();
         });
     }
+    find('clear-owner').addEventListener('click', () => clearQuickSelection('responsible', ownerMenu));
     datePicker.addEventListener('toggle', (event) => {
         if (event.newState !== 'open') return;
         const selected = quickPreview?.date || quickSelections.date || data?.today || new Date().toISOString();

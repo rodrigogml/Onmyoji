@@ -39,8 +39,9 @@ SPOKEN_HOURS = ("zero one two three four five six seven eight nine ten eleven tw
                 "zero uma duas três quatro cinco seis sete oito nove dez onze doze")
 SPOKEN_HOUR = {word: number for words in SPOKEN_HOURS for number, word in enumerate(words.split())}
 SPOKEN_HOUR.update({"um": 1, "dois": 2})
-SPOKEN_TIME = re.compile(rf"\b(às|as|at)\s+({'|'.join(SPOKEN_HOUR)}|\d{{1,2}})"
-                         r"(?:\s*([ap])\.?m\.?|\s+da (manhã|tarde|noite))?$", re.IGNORECASE)
+SPOKEN_TIME_VALUE = (rf"\b(às|as|at)\s+({'|'.join(SPOKEN_HOUR)}|\d{{1,2}})"
+                     r"(?:\s*([ap])\.?m\.?|\s+da (manhã|tarde|noite))?")
+SPOKEN_TIME = re.compile(SPOKEN_TIME_VALUE + "$", re.IGNORECASE)
 
 
 def _normalized(value):
@@ -253,17 +254,19 @@ SPECIAL_DATES = (
     rf"pr[oó]xim[oa] (?:semana|m[eê]s|ano)|(?:this|next) weekend|(?:neste|(?:no )?pr[oó]ximo) fim de semana|"
     rf"later this week|(?:mais tarde |ainda )?nesta semana|end of (?:the )?month|(?:fim|final) do m[eê]s|"
     rf"(?:mid[- ]|(?:meados|meio) (?:de )?)(?:{WORD_MONTH})|(?:{HOLIDAY_WORD})|"
-    rf"dia \d{{1,2}}|\d{{1,2}}(?:st|nd|rd|th|[ºª])|"
     rf"(?:{ORDINAL_WORD}) (?:{WORD_DAY})(?:-feira)? (?:(?:de|of) )?(?:{WORD_MONTH})|"
+    rf"dia \d{{1,2}}|\d{{1,2}}(?:st|nd|rd|th|[ºª])|"
     rf"\d+ (?:days? |weeks? |dias? |semanas? )?(?:before|after|antes(?: d[eo])?|depois(?: d[eo])?) (?:{ABSOLUTE}|{HOLIDAY_WORD})"
 )
 PART_WORD = "|".join(PART_OF_DAY)
-PART_EXPRESSION = re.compile(
-    rf"(?:^|\s)(?:(?P<day>tomorrow|tom|amanh[ãa]|today|tod|hoje)\s*(?:(?:de|pela|à|a)\s+)?|in the\s+|(?:de|pela|à|a)\s+)"
-    rf"(?P<part>{PART_WORD})$", re.IGNORECASE,
+PART_DATE = (
+    rf"(?:(?P<day>tomorrow|tom|amanh[ãa]|today|tod|hoje)\s*(?:(?:de|pela|à|a)\s+)?|in the\s+|(?:de|pela|à|a)\s+)"
+    rf"(?P<part>{PART_WORD})"
 )
+PART_EXPRESSION = re.compile(rf"(?:^|\s){PART_DATE}$", re.IGNORECASE)
+DATE_VALUE = rf"(?:{RELATIVE}|{SPECIAL_DATES}|{ABSOLUTE}|{WEEKDAY_EXPRESSION})"
 EXPRESSION = re.compile(
-    rf"(?:^|\s)(?P<value>{RECURRENCE}|{RELATIVE}|{SPECIAL_DATES}|{ABSOLUTE}|{WEEKDAY_EXPRESSION})"
+    rf"(?:^|\s)(?P<value>{RECURRENCE}|{DATE_VALUE})"
     rf"{TIME_SUFFIX}$", re.IGNORECASE,
 )
 LEADING_DATE = re.compile(
@@ -275,6 +278,13 @@ SCHEDULE_CONTINUATION = re.compile(
     rf"^(?:[,;]|(?:às|as|at|ao|à)\s+(?:\d|{HOUR}(?:\s|$)|(?:{'|'.join(SPOKEN_HOUR)})(?:\s|$)))",
     re.IGNORECASE,
 )
+PROMPT_CLOCK = rf"(?:(?:(?:às|as|at|ao|à)\s+)?{HOUR}|(?:às|as|at)\s+\d{{4}}|{SPOKEN_TIME_VALUE})"
+PROMPT_DATE = re.compile(
+    rf"(?:{PART_DATE}|{DATE_VALUE}(?:\s+{PROMPT_CLOCK})?|{PROMPT_CLOCK})[.!?,;]*(?=\s|$)", re.IGNORECASE,
+)
+REPEAT_LIST = re.compile(r"(?:,|\s(?:e|and|virgula|vírgula|comma))$", re.IGNORECASE)
+PROMPT_CLOCK_TOKEN = re.compile(rf"{PROMPT_CLOCK}(?=\s|$|[.!?])", re.IGNORECASE)
+ORDINAL_WEEKDAY = re.compile(rf"{ORDINAL_WORD}\s+(?:{WORD_DAY})(?:-feira| feira)?(?=\s|$|[,.!?])", re.IGNORECASE)
 
 
 def _selector(value):
@@ -596,3 +606,99 @@ def parse(text: str, today: date, now: datetime | None = None, *, allow_schedule
     if explicit_repeat and "date" not in suffix:
         return {"title": original, "warning": "Recorrência não reconhecida. Confira a regra no formulário."}
     return suffix
+
+
+def _prompt_recurrence(text, words, index, marker, today, now):
+    """Encontra a regra mais longa sem confundir datas de início ou fim com outra regra."""
+    start = words[index].start()
+    limit = len(words)
+    date_end = marker.end()
+    for next_index in range(index + 1, limit):
+        boundary = words[next_index].start()
+        prefix = text[start:boundary].rstrip()
+        if REPEAT_START.match(text, boundary) and not REPEAT_LIST.search(prefix):
+            limit = next_index
+            break
+        if boundary < date_end:
+            continue
+        if ordinal := ORDINAL_WEEKDAY.match(text, boundary):
+            date_end = ordinal.end()
+        if candidate := PROMPT_DATE.match(text, boundary):
+            date_end = max(date_end, candidate.end())
+            if PROMPT_CLOCK_TOKEN.match(text, boundary) or REPEAT_LIST.search(prefix):
+                continue
+            schedule = _parse_schedule(prefix, today, now)
+            if schedule and "warning" not in schedule:
+                limit = next_index
+                break
+
+    for end_index in range(limit - 1, index - 1, -1):
+        end = words[end_index].end()
+        remainder = text[end:].lstrip()
+        if (SCHEDULE_CONTINUATION.match(remainder) or BOUNDARY.match(" " + _normalized(remainder))
+                or re.match(r"(?:e|and|vírgula|comma)\s", remainder, re.I)):
+            continue
+        schedule = _parse_schedule(text[start:end], today, now)
+        if schedule and "warning" not in schedule:
+            return end, schedule
+    return None
+
+
+def _invalid_recurrence_end(text, marker):
+    """Mantém datas de uma lista malformada como parte da regra, sem reaproveitá-las."""
+    end = marker.end()
+    while gap := re.compile(r"\s+(?:(?:e|and)\s+)?").match(text, end):
+        member = PROMPT_DATE.match(text, gap.end())
+        if not member:
+            break
+        end = member.end()
+        if not member[0].endswith(","):
+            break
+    return end
+
+
+def parse_prompt_schedule(text: str, today: date, now: datetime | None = None) -> dict:
+    """Em caso de conflito, conserva a primeira expressão e usa a última válida."""
+    original = text.strip()
+    words = list(re.finditer(r"\S+", original))
+    occurrences = []
+    invalid = False
+    index = 0
+    while index < len(words):
+        start = words[index].start()
+        marker = REPEAT_START.match(original, start)
+        match = PROMPT_DATE.match(original, start)
+        found = None
+        if marker and _looks_recurring(marker, original):
+            found = _prompt_recurrence(original, words, index, marker, today, now)
+            if not found:
+                invalid = True
+                end = _invalid_recurrence_end(original, marker)
+                while index < len(words) and words[index].start() < end:
+                    index += 1
+                continue
+        elif match and match[0].casefold().rstrip(".,;!?") not in {"tom", "tod"}:
+            schedule = _parse_schedule(match[0].rstrip(",;"), today, now)
+            if schedule:
+                if "warning" in schedule:
+                    invalid = True
+                else:
+                    found = match.end(), schedule
+        if found:
+            end, schedule = found
+            occurrences.append((start, end, schedule))
+            while index < len(words) and words[index].start() < end:
+                index += 1
+        else:
+            index += 1
+
+    if not occurrences or len(occurrences) == 1 and not invalid:
+        return parse(original, today, now, allow_schedule_only=True)
+    fragments = []
+    previous = 0
+    consumed = occurrences[1:] if len(occurrences) > 1 else occurrences
+    for start, end, schedule in consumed:
+        fragments.append(original[previous:start])
+        previous = end
+    fragments.append(original[previous:])
+    return {**schedule, "title": " ".join(" ".join(fragments).split())}

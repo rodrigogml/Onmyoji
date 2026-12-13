@@ -8,7 +8,7 @@ import pytest
 
 from onmyoji_daemon.task_scheduler.contracts import validate_definition
 from onmyoji_daemon.tasks import TasksError
-from onmyoji_daemon.tasks.calendar import next_date, parse, instant, zone, civil_time
+from onmyoji_daemon.tasks.calendar import next_date, parse, parse_prompt_schedule, instant, zone, civil_time
 from onmyoji_daemon.tasks.repository import TaskRepository
 from onmyoji_daemon.tasks.scheduling import reconcile
 
@@ -93,6 +93,7 @@ def test_civil_calendar_preserves_nominal_rule_and_rejects_ambiguous_dates():
 def test_quick_entry_recognizes_documented_dates(expression, due, hour):
     now = datetime(2026, 12, 10, 14)
     result = parse("Revisar " + expression, now.date(), now)
+    assert parse_prompt_schedule("Revisar " + expression, now.date(), now) == result
     assert "warning" not in result
     assert result["title"] == "Revisar"
     assert result.get("date") == due
@@ -167,6 +168,49 @@ def test_quick_entry_can_explain_a_schedule_without_a_title_while_typing():
         },
     }
     assert parse("amanhã", today, allow_schedule_only=True)["date"] == "2026-12-14"
+
+
+@pytest.mark.parametrize(("prompt", "title", "due", "hour", "frequency"), [
+    ("Hoje revisar documentos amanhã", "Hoje revisar documentos", "2026-12-14", None, None),
+    ("hoje revisar amanhã contratos 25/12/2026", "hoje revisar contratos", "2026-12-25", None, None),
+    ("Revisar hoje no escritório amanhã", "Revisar hoje no escritório", "2026-12-14", None, None),
+    ("hoje revisar ev wed, fri às 9h", "hoje revisar", "2026-12-16", "09:00", "custom"),
+    ("ev wed, fri revisar amanhã", "ev wed, fri revisar", "2026-12-14", None, None),
+    ("ev wed, fri revisar every Monday at nine am", "ev wed, fri revisar", "2026-12-14", "09:00", "weekly"),
+    ("Revisar hoje toda terça desde 15/12/2026 até 30/12/2026", "Revisar hoje", "2026-12-15", None, "custom"),
+    ("amanhã de manhã revisar hoje às oito", "amanhã de manhã revisar", "2026-12-13", "08:00", None),
+    ("hoje revisar hoje", "hoje revisar", "2026-12-13", None, None),
+    ("Hoje revisar no date", "Hoje revisar", None, None, None),
+    ("reunir hoje, amanhã", "reunir hoje,", "2026-12-14", None, None),
+    ("hoje revisar 31/02/2026 amanhã", "hoje revisar 31/02/2026", "2026-12-14", None, None),
+    ("hoje revisar 32/12", "revisar 32/12", "2026-12-13", None, None),
+    ("Revisar hoje 32/12", "Revisar 32/12", "2026-12-13", None, None),
+    ("hoje revisar ev 32nd", "revisar ev 32nd", "2026-12-13", None, None),
+])
+def test_quick_entry_keeps_first_schedule_and_uses_last_valid_occurrence(prompt, title, due, hour, frequency):
+    now = datetime(2026, 12, 13, 10)
+    result = parse_prompt_schedule(prompt, now.date(), now)
+    assert result["title"] == title
+    assert "date" in result and result["date"] == due
+    assert result.get("time") == hour
+    assert (result["recurrence"] or {}).get("frequency") == frequency
+
+
+@pytest.mark.parametrize("prompt", [
+    "ev wed, fri revisar",
+    "Conferir todo o estoque amanhã",
+    "Revisar every mon at 8pm, tue at 9pm",
+    "Revisar every first workday",
+    "Revisar every 1st Wednesday",
+    "hoje às nove Pagar",
+    "Revisar amanhã de manhã",
+    "Revisar em 2 dias",
+    "Revisar 02/03/2027",
+    "amanhã",
+])
+def test_quick_entry_preserves_existing_single_schedule_behavior(prompt):
+    now = datetime(2026, 12, 13, 10)
+    assert parse_prompt_schedule(prompt, now.date(), now) == parse(prompt, now.date(), now, allow_schedule_only=True)
 
 
 def test_quick_entry_handles_ambiguous_leading_words_and_invalid_recurrence():

@@ -54,11 +54,12 @@ declare(strict_types=1);
                     </div>
                 </div>
                 <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-priorities" popover="auto" aria-label="Escolher prioridade">
-                    <?php foreach ([1, 2, 3, 4, 0] as $priority) : ?>
+                    <?php foreach ([1, 2, 3, 4] as $priority) : ?>
                         <button type="button" data-priority="<?= $priority ?>"><?= $icon('flag') ?>
-                            <?= $priority ? 'Prioridade ' . $priority : 'Prioridade padrão' ?>
+                            Prioridade <?= $priority ?>
                         </button>
                     <?php endforeach; ?>
+                    <button type="button" data-tasks-clear-priority><?= $icon('close') ?> Limpar seleção</button>
                 </div>
                 <div class="chat-composer-popup tasks-quick-menu" id="tasks-quick-folders" popover="auto" aria-label="Escolher pasta" data-tasks-quick-folders>
                     <p role="status">Carregando pastas…</p>
@@ -69,6 +70,7 @@ declare(strict_types=1);
                 <div class="chat-composer-popup tasks-quick-menu tasks-quick-owners" id="tasks-quick-owners" popover="auto" aria-label="Escolher responsável" data-tasks-quick-owners>
                     <button type="button" data-value="user"><?= $icon('user') ?> Você</button>
                     <button type="button" data-value="agent"><img src="?asset=logo" width="24" height="24" alt=""> <?= $escape($brandName) ?></button>
+                    <button type="button" data-tasks-clear-owner><?= $icon('close') ?> Limpar seleção</button>
                 </div>
                 <div class="chat-composer-popup tasks-quick-menu tasks-date-picker" id="tasks-quick-schedule" popover="auto" aria-label="Escolher data e hora">
                     <label>Data ou recorrência
@@ -92,7 +94,7 @@ declare(strict_types=1);
                     </div>
                     <div class="tasks-date-grid" data-tasks-calendar-days aria-label="Dias do mês"></div>
                     <label>Hora <input name="planned_time" type="time"></label>
-                    <button type="button" data-tasks-quick-clear-date>Limpar data</button>
+                    <button type="button" data-tasks-quick-clear-date>Limpar seleção</button>
                 </div>
             </form>
             <div class="tasks-quick-suggestions chat-skill-suggestions chat-composer-popup"
