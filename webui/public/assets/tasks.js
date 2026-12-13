@@ -208,6 +208,8 @@ export function initializeTasksPage(root) {
     const ownerMenu = find('quick-owners');
     const highlight = find('quick-highlight');
     const suggestions = root.querySelector('#tasks-quick-options');
+    const suggestionPanel = find('quick-suggestions');
+    const viewport = window.visualViewport;
     const priorityTool = find('quick-priority');
     const priorityMenu = root.querySelector('#tasks-quick-priorities');
     const priorityChoices = [...priorityMenu.querySelectorAll('[data-priority]')];
@@ -246,6 +248,7 @@ export function initializeTasksPage(root) {
     let reviewRequest;
     let calendarMonth;
     let suggestionIndex = -1;
+    let suggestionFrame;
     let newTags = [];
     let editRequest;
     let confirmAction;
@@ -729,6 +732,7 @@ export function initializeTasksPage(root) {
     root.querySelector('[data-tasks-open=create]').addEventListener('click', openQuick);
     quickModal.addEventListener('close', () => {
         if (quickModal.open) return;
+        hideSuggestions();
         clearTimeout(previewTimer);
         previewRequest?.abort();
         reviewRequest?.abort();
@@ -809,11 +813,6 @@ export function initializeTasksPage(root) {
         control.title = value ? label + ': ' + value : label;
         control.setAttribute('aria-label', control.title);
         control.classList.toggle('tasks-tool-selected', Boolean(value));
-        const caption = control.querySelector('span');
-        if (caption) {
-            caption.textContent = value ?? '';
-            caption.hidden = !value;
-        }
     }
 
     function renderQuickSummary(selected) {
@@ -940,7 +939,7 @@ export function initializeTasksPage(root) {
         }
         const owner = selected.responsible || 'user';
         setQuickTool(ownerTool, 'Responsável', responsible[owner]);
-        ownerTool.classList.toggle('tasks-tool-selected', owner === 'agent');
+        ownerTool.classList.toggle('tasks-tool-selected', Boolean(selected.responsible));
         ownerTool.querySelector('svg').toggleAttribute('hidden', owner === 'agent');
         ownerTool.querySelector('img').hidden = owner !== 'agent';
         for (const choice of ownerMenu.querySelectorAll('button')) {
@@ -951,8 +950,12 @@ export function initializeTasksPage(root) {
     }
 
     quick.addEventListener('scroll', syncQuickHighlight);
-    const highlightSize = new ResizeObserver(syncQuickHighlight);
+    const highlightSize = new ResizeObserver(() => {
+        syncQuickHighlight();
+        scheduleSuggestionPosition();
+    });
     highlightSize.observe(quick);
+    highlightSize.observe(quickForm);
     for (const choice of priorityChoices) {
         choice.addEventListener('click', () => {
             quickSelections.priority = Number(choice.dataset.priority) || undefined;
@@ -1028,10 +1031,37 @@ export function initializeTasksPage(root) {
         });
     });
     function hideSuggestions() {
-        suggestions.hidden = true;
+        if (suggestionPanel.matches(':popover-open')) suggestionPanel.hidePopover();
+        resetSuggestionFocus();
+    }
+
+    function resetSuggestionFocus() {
         suggestionIndex = -1;
         quick.removeAttribute('aria-activedescendant');
     }
+
+    function positionSuggestions() {
+        const prompt = quickForm.getBoundingClientRect();
+        const top = prompt.bottom + 6;
+        const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+        suggestionPanel.style.setProperty('--tasks-suggestions-top', top + 'px');
+        suggestionPanel.style.setProperty('--tasks-suggestions-left', prompt.left + 'px');
+        suggestionPanel.style.setProperty('--tasks-suggestions-width', prompt.width + 'px');
+        suggestionPanel.style.setProperty('--tasks-suggestions-room', Math.max(0, bottom - top - 8) + 'px');
+    }
+
+    function scheduleSuggestionPosition() {
+        if (suggestionFrame || !suggestionPanel.matches(':popover-open')) return;
+        suggestionFrame = requestAnimationFrame(() => {
+            suggestionFrame = undefined;
+            if (suggestionPanel.matches(':popover-open')) positionSuggestions();
+        });
+    }
+
+    viewport?.addEventListener('resize', scheduleSuggestionPosition);
+    viewport?.addEventListener('scroll', scheduleSuggestionPosition);
+    window.addEventListener('resize', scheduleSuggestionPosition);
+    quickModal.addEventListener('scroll', scheduleSuggestionPosition, true);
 
     function chooseSuggestion(index) {
         suggestionIndex = index;
@@ -1044,13 +1074,16 @@ export function initializeTasksPage(root) {
     }
 
     function updateSuggestions() {
-        hideSuggestions();
+        resetSuggestionFocus();
         suggestions.replaceChildren();
         const caret = quick.selectionStart;
         const before = quick.value.slice(0, caret);
         const path = before.match(/(?:^|\s)(\/)((?:\\ |[^\s"\\])*)$/);
         const match = path ?? before.match(/(?:^|\s)([#@%+\\])(?:"([^"]*)|([^\s"]*))$/);
-        if (!match) return;
+        if (!match) {
+            hideSuggestions();
+            return;
+        }
         const [, prefix, quoted, bare] = match;
         const partial = (quoted ?? bare ?? '').toLowerCase();
         const folders = quickTools.folder.choices ?? [];
@@ -1073,7 +1106,8 @@ export function initializeTasksPage(root) {
         const needle = prefix === '/' ? '/' + partial : partial;
         for (const [name, command, icon] of choices.filter(([label]) => label.toLowerCase().startsWith(needle)).slice(0, 20)) {
             if (prefix !== '+' && name.includes('"')) continue;
-            const choice = button(name, () => {
+            const choice = element('div');
+            choice.addEventListener('click', () => {
                 const suffix = quick.value.slice(caret);
                 quick.setRangeText(command + (/^\s/.test(suffix) ? '' : ' '), start, caret, 'end');
                 hideSuggestions();
@@ -1084,11 +1118,16 @@ export function initializeTasksPage(root) {
             choice.tabIndex = -1;
             choice.setAttribute('role', 'option');
             choice.setAttribute('aria-selected', 'false');
-            if (icon) choice.prepend(icon.cloneNode(true));
+            const label = element('strong', name, 'tasks-quick-option-name');
+            if (icon) label.prepend(icon.cloneNode(true));
+            choice.append(label);
             choice.addEventListener('pointerdown', (event) => event.preventDefault());
             suggestions.append(choice);
         }
-        suggestions.hidden = !suggestions.childElementCount;
+        if (suggestions.childElementCount && quickModal.open) {
+            positionSuggestions();
+            if (!suggestionPanel.matches(':popover-open')) suggestionPanel.showPopover();
+        } else hideSuggestions();
     }
 
     quick.addEventListener('input', () => {
@@ -1099,7 +1138,7 @@ export function initializeTasksPage(root) {
         if (event.relatedTarget !== quick && !suggestions.contains(event.relatedTarget)) hideSuggestions();
     });
     quick.addEventListener('keydown', (event) => {
-        if (suggestions.hidden || event.isComposing) return;
+        if (!suggestionPanel.matches(':popover-open') || event.isComposing) return;
         if (event.key === 'Escape') {
             event.preventDefault();
             hideSuggestions();
@@ -1206,6 +1245,10 @@ export function initializeTasksPage(root) {
         if (!root.isConnected) {
             clearInterval(poll);
             highlightSize.disconnect();
+            viewport?.removeEventListener('resize', scheduleSuggestionPosition);
+            viewport?.removeEventListener('scroll', scheduleSuggestionPosition);
+            window.removeEventListener('resize', scheduleSuggestionPosition);
+            if (suggestionFrame) cancelAnimationFrame(suggestionFrame);
             previewRequest?.abort();
             reviewRequest?.abort();
             clearTimeout(previewTimer);

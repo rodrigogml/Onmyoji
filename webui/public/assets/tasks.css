@@ -39,6 +39,12 @@
 .tasks-results, .tasks-views { border: 1px solid var(--border); border-radius: var(--button-radius); padding: 0.9rem; }
 .tasks-results { display: grid; min-width: 0; gap: 0.65rem; }
 dialog.tasks-quick-dialog { width: min(39rem, calc(100% - 1rem)); }
+dialog.tasks-quick-dialog[data-portal-dialog][data-portal-fit-viewport][open] {
+    --tasks-dialog-margin: clamp(1.25rem, 4dvh, 2.5rem);
+    inset-block: calc(var(--portal-viewport-top, 0px) + var(--tasks-dialog-margin)) auto;
+    max-height: min(48rem, calc(var(--portal-viewport-height, 100dvh) - 2 * var(--tasks-dialog-margin)));
+    translate: none;
+}
 .tasks-quick-dialog .tasks-header { flex-wrap: nowrap; }
 .tasks-quick-dialog .portal-dialog-body { padding: 0; min-height: 0; }
 .tasks-quick-dialog .tasks-quick {
@@ -48,21 +54,9 @@ dialog.tasks-quick-dialog { width: min(39rem, calc(100% - 1rem)); }
     max-height: none;
 }
 .tasks-quick-dialog :is(textarea, input) { font-size: max(1rem, 16px); }
+.tasks-quick .chat-compose-tools { column-gap: .3rem; }
 .tasks-quick .chat-compose-tools:first-child { flex-wrap: wrap; }
-.tasks-quick .chat-compose-tools button:has(> span:not([hidden])) {
-    display: inline-flex;
-    flex: 0 1 auto;
-    gap: .35rem;
-    padding-inline: .45rem;
-    max-width: 100%;
-    justify-content: flex-start;
-}
 .tasks-quick .chat-compose-tools button > :is(svg, img) { flex: none; }
-.tasks-quick .chat-compose-tools button > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
 .tasks-quick-summary {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -122,7 +116,7 @@ dialog.tasks-quick-dialog { width: min(39rem, calc(100% - 1rem)); }
     background: var(--gold-deep);
     color: var(--gold);
 }
-.tasks-quick-menu:popover-open, .tasks-quick-suggestions {
+.tasks-quick-menu:popover-open {
     display: grid;
     gap: 0.25rem;
     max-width: min(25rem, calc(100vw - 2rem));
@@ -134,9 +128,15 @@ dialog.tasks-quick-dialog { width: min(39rem, calc(100% - 1rem)); }
     position-try-fallbacks: flip-block, flip-inline;
     margin: 0.3rem;
 }
-.tasks-quick-menu button, .tasks-quick-suggestions button { text-align: start; overflow-wrap: anywhere; }
-.tasks-quick-suggestions { position: static; order: 1; max-height: min(11rem, 30dvh); }
-.tasks-quick-suggestions [role="option"], .tasks-quick-owners button {
+.tasks-quick-menu button { text-align: start; overflow-wrap: anywhere; }
+.tasks-quick-suggestions:popover-open {
+    position: fixed;
+    inset: var(--tasks-suggestions-top) auto auto var(--tasks-suggestions-left);
+    width: var(--tasks-suggestions-width);
+    max-height: min(15rem, var(--tasks-suggestions-room));
+    margin: 0;
+}
+.tasks-quick-option-name, .tasks-quick-owners button {
     display: flex;
     align-items: center;
     gap: .45rem;

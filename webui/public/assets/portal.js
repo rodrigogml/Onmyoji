@@ -60,6 +60,7 @@ import { initializeDaemon } from './daemon-controls.js';
             const dialog = main.querySelector(fittedDialogSelector);
             if (!dialog || Math.abs(visualViewport.scale - 1) > 0.01) return;
             const { height, offsetTop } = visualViewport;
+            dialog.style.setProperty('--portal-viewport-top', `${offsetTop}px`);
             dialog.style.setProperty('--portal-viewport-center', `${offsetTop + height / 2}px`);
             dialog.style.setProperty('--portal-viewport-height', `${height}px`);
             const field = document.activeElement;

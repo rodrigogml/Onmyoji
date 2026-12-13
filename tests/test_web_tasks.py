@@ -222,8 +222,8 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         await waitFor(`(() => {
             const modal = document.querySelector('[data-tasks-dialog=quick]:modal');
             const rect = modal?.getBoundingClientRect();
-            return rect && rect.top >= 25 && rect.bottom <= 380 && Math.abs((rect.top + rect.bottom) / 2 - 202.5) < 1;
-        })()`, 'O diálogo não foi centralizado na área acima do teclado.');
+            return rect && rect.top > 25 && rect.top < 75 && rect.bottom <= 380;
+        })()`, 'O diálogo não ficou perto do topo da área acima do teclado.');
         await evaluate(`delete visualViewport.height; delete visualViewport.offsetTop;
             visualViewport.dispatchEvent(new Event('resize'));`);
         await evaluate(`document.querySelector('#tasks-quick-text').value = 'Revisar proposta amanhã';
@@ -254,7 +254,7 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
                 input.dispatchEvent(new Event('input', { bubbles: true }));
             })()`);
         }
-        const menu = '#tasks-quick-options:not([hidden])';
+        const menu = '[data-tasks-quick-suggestions]:popover-open #tasks-quick-options';
         await evaluate("document.querySelector('[data-tasks-quick-project]').click()");
         await waitFor("document.querySelector('#tasks-quick-projects:popover-open button[data-value]:not([data-value=\"\"])')?.textContent.includes('Revisão P4')",
             'O botão de projetos não mostrou os projetos ativos.');
@@ -262,18 +262,38 @@ def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tm
         if (!await evaluate("document.querySelector('[data-tasks-quick-owner]').textContent.trim() === ''")) {
             throw Error('O botão de responsável deve exibir somente o ícone.');
         }
+        await waitFor(`document.querySelector('[data-tasks-dialog=quick]').style.getPropertyValue('--portal-viewport-top')
+            === visualViewport.offsetTop + 'px'`, 'O diálogo não se ajustou à área visível.');
+        const modalPosition = "document.querySelector('[data-tasks-dialog=quick]').getBoundingClientRect().top";
+        const modalTop = await evaluate(modalPosition);
         await typePrompt('amanhã');
         await waitFor("document.querySelector('[data-tasks-quick-summary]').textContent.includes('Início:')",
             'Digitar só a data não mostrou a explicação.');
+        if (Math.abs(await evaluate(modalPosition) - modalTop) > 1) {
+            throw Error('A explicação da data deslocou o diálogo.');
+        }
+        if (!await evaluate(`(() => {
+            const date = document.querySelector('[data-tasks-quick-date]');
+            return !date.textContent.trim() && date.classList.contains('tasks-tool-selected');
+        })()`)) throw Error('A data selecionada deve destacar o ícone sem acrescentar texto.');
         await typePrompt('Revisar #');
         await waitFor(`document.querySelector('${menu} [role=option]')?.textContent.includes('Revisão P4')`,
             'O menu de projetos não abriu com #.');
+        if (!await evaluate(`(() => {
+            const picker = document.querySelector('[data-tasks-quick-suggestions]:popover-open');
+            const prompt = document.querySelector('[data-tasks-quick]');
+            return !prompt.contains(picker) && picker.getBoundingClientRect().top > prompt.getBoundingClientRect().bottom;
+        })()`)) throw Error('As sugestões devem flutuar abaixo do prompt.');
         await evaluate(`for (const key of ['ArrowDown', 'Enter']) {
             document.querySelector('#tasks-quick-text').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
         }`);
         if (!await evaluate("document.querySelector('[data-tasks-quick-project]').ariaLabel.includes('Revisão P4')")) {
             throw Error('A escolha do projeto pelo teclado não atualizou a barra.');
         }
+        if (!await evaluate(`(() => {
+            const project = document.querySelector('[data-tasks-quick-project]');
+            return !project.textContent.trim() && project.classList.contains('tasks-tool-selected');
+        })()`)) throw Error('O projeto selecionado deve destacar o ícone sem acrescentar texto.');
         await typePrompt('Revisar /');
         await waitFor(`document.querySelector('${menu}')?.textContent.includes('/Financeiro')`, 'O menu de pastas não abriu com /.');
         await typePrompt('Revisar +');

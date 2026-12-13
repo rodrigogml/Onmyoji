@@ -32,22 +32,20 @@ declare(strict_types=1);
                               aria-controls="tasks-quick-options" aria-autocomplete="list"
                               placeholder="Revisar orçamento toda qua, sex às 9h"></textarea>
                 </div>
-                <div class="tasks-quick-suggestions chat-skill-suggestions chat-composer-popup" id="tasks-quick-options"
-                     role="listbox" aria-label="Sugestões" hidden></div>
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools">
                         <button type="button" class="chat-icon-button" popovertarget="tasks-quick-priorities"
                                 aria-label="Prioridade padrão" title="Prioridade padrão" data-tasks-quick-priority data-priority="0"><?= $icon('flag') ?></button>
                         <button type="button" class="chat-icon-button" popovertarget="tasks-quick-folders"
-                                aria-label="Pasta" title="Pasta" data-tasks-quick-folder><?= $icon('folder') ?><span hidden></span></button>
+                                aria-label="Pasta" title="Pasta" data-tasks-quick-folder><?= $icon('folder') ?></button>
                         <button type="button" class="chat-icon-button" popovertarget="tasks-quick-projects"
-                                aria-label="Projeto" title="Projeto" data-tasks-quick-project><?= $icon('projects') ?><span hidden></span></button>
+                                aria-label="Projeto" title="Projeto" data-tasks-quick-project><?= $icon('projects') ?></button>
                         <button type="button" class="chat-icon-button" popovertarget="tasks-quick-owners"
                                 aria-label="Responsável: Você" title="Responsável: Você" data-tasks-quick-owner>
                             <?= $icon('user') ?><img src="?asset=logo" width="24" height="24" alt="" hidden>
                         </button>
                         <button type="button" class="chat-icon-button" popovertarget="tasks-quick-schedule"
-                                aria-label="Data" title="Data" data-tasks-quick-date><?= $icon('calendar') ?><span hidden></span></button>
+                                aria-label="Data" title="Data" data-tasks-quick-date><?= $icon('calendar') ?></button>
                     </div>
                     <div class="chat-compose-tools chat-compose-tools-end">
                         <button type="button" class="chat-icon-button" data-tasks-dictation aria-label="Iniciar ditado"
@@ -97,6 +95,10 @@ declare(strict_types=1);
                     <button type="button" data-tasks-quick-clear-date>Limpar data</button>
                 </div>
             </form>
+            <div class="tasks-quick-suggestions chat-skill-suggestions chat-composer-popup"
+                 data-tasks-quick-suggestions popover="manual">
+                <div id="tasks-quick-options" role="listbox" aria-label="Sugestões"></div>
+            </div>
             <dl class="tasks-quick-summary" data-tasks-quick-summary aria-label="Comandos reconhecidos" hidden></dl>
             <p class="tasks-feedback" data-tasks-quick-feedback role="status"></p>
         </div>
