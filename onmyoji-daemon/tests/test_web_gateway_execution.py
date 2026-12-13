@@ -367,9 +367,10 @@ def test_web_upgrades_legacy_thread_with_visible_context_and_preserves_fork_boun
     assert gateway.store.web.next_thread_operation() is None
 
 
-@pytest.mark.parametrize("existing_thread", [False, True])
+@pytest.mark.parametrize("existing_thread", [None, "default", "plan"])
 def test_web_goal_reserves_and_projects_native_turns_without_manually_starting_turns(web_gateway, existing_thread):
     gateway, app = web_gateway
+    gateway.app_server = app
     owner = "5" * 64
     conversation = gateway.store.web_create(owner)["id"]
     gateway_id = "web:" + conversation
@@ -379,17 +380,24 @@ def test_web_goal_reserves_and_projects_native_turns_without_manually_starting_t
     loaded = set()
     known_goal_mode = {}
     lifecycle = []
+    collaboration_mode = None
 
     def app_request(method, params=None, **kwargs):
-        nonlocal goal
+        nonlocal goal, collaboration_mode
         params = params or {}
         thread = params.get("threadId")
+        if method == "collaborationMode/list":
+            return {"data": [{"mode": "plan"}, {"mode": "default"}]}
         if method in ("thread/start", "thread/resume"):
             result = request(method, params)
             thread = result["thread"]["id"]
             loaded.add(thread)
             known_goal_mode[thread] = params["config"]["features"]["goals"]
-            return result
+            return {**result, "collaborationMode": {"mode": collaboration_mode}}
+        if method == "thread/settings/update":
+            lifecycle.append((method, thread))
+            collaboration_mode = params["collaborationMode"]["mode"]
+            return {}
         if method == "thread/unsubscribe":
             lifecycle.append((method, thread))
             loaded.discard(thread)
@@ -403,8 +411,11 @@ def test_web_goal_reserves_and_projects_native_turns_without_manually_starting_t
         if method == "thread/goal/get":
             return {"goal": goal}
         if method != "thread/goal/set":
+            if method == "turn/start":
+                collaboration_mode = params.get("collaborationMode", {}).get("mode")
             return request(method, params)
 
+        assert collaboration_mode != "plan"
         assert params["origin"] == "user" and known_goal_mode[thread]
         lifecycle.append((method, thread))
         assert gateway.store.web._busy(gateway_id)
@@ -426,9 +437,10 @@ def test_web_goal_reserves_and_projects_native_turns_without_manually_starting_t
 
     app.request = app_request
     if existing_thread:
-        gateway.store.web_submit(owner, conversation, "1" * 16, "Mensagem normal")
+        gateway.store.web_submit(owner, conversation, "1" * 16, "Mensagem anterior", planning=existing_thread == "plan")
         gateway._wake_worker(gateway_id)
         wait_idle(gateway)
+        assert collaboration_mode == ("plan" if existing_thread == "plan" else None)
     prior_turns = app.turns
     result = gateway.web_goal_admit(owner, conversation, "start", "Concluir o roteiro", None, False)
     assert result == {"pending": True}
@@ -448,7 +460,8 @@ def test_web_goal_reserves_and_projects_native_turns_without_manually_starting_t
         ("native-goal-turn-1", "terminal"), ("native-goal-turn-2", "terminal"),
     ]
     mode_switch_calls = ["thread/unsubscribe", "thread/loaded/list", "thread/loaded/list"]
-    assert [method for method, _ in lifecycle] == (mode_switch_calls if existing_thread else []) + ["thread/goal/set"]
+    reset = ["thread/settings/update"] if existing_thread == "plan" else []
+    assert [method for method, _ in lifecycle] == (mode_switch_calls if existing_thread else []) + reset + ["thread/goal/set"]
 
     gateway.store.web_submit(owner, conversation, "2" * 16, "Outra mensagem comum")
     gateway._wake_worker(gateway_id)
@@ -795,6 +808,164 @@ def test_web_recovers_terminal_output_without_a_second_start(web_gateway):
     history = gateway.store.web_history(owner, conversation)["messages"]
     assert [(item["role"], item["text"]) for item in history] == [("user", "Trabalho de teste"), ("assistant", "Resposta recuperada")]
     assert gateway.store.web_message(owner, conversation, public["id"])["state"] == "completed"
+
+
+@pytest.mark.parametrize("silent", [False, True])
+def test_web_planning_switches_native_mode_and_persists_the_proposed_plan(web_gateway, silent):
+    gateway, app = web_gateway
+    gateway.app_server = app
+    owner = "a" * 64
+    conversation = gateway.store.web_create(owner, defaults=("probe", "medium", None))["id"]
+    plan = "## Roteiro\n\n1. Conferir a interface."
+    mode = None
+    request = app.request
+
+    def native_request(method, params, *, timeout=45, process_epoch=None):
+        nonlocal mode
+        if method == "collaborationMode/list":
+            assert process_epoch == app.process_epoch
+            app.calls.append((method, params))
+            return {"data": [{"mode": "default"}, {"mode": "plan"}]}
+        if method == "thread/resume":
+            return {**request(method, params), "collaborationMode": {"mode": mode}}
+        if method == "turn/start":
+            mode = params.get("collaborationMode", {}).get("mode")
+            app.final_response = json.dumps({"version": 1, "blocks": [
+                {"type": "text", "text": "Plano pronto." if mode == "plan" else "Implementação"},
+            ]})
+        return request(method, params, timeout)
+
+    def plan_before_completion(context, event):
+        if mode == "plan":
+            gateway._app_event("item/completed", {**context, "item": {
+                "type": "plan", "id": "plan-1", "text": plan,
+            }}, event)
+            if silent:
+                active = gateway.app_turns[context["threadId"]]
+                active.silent_completion = True
+                with gateway.database_lock, gateway.database:
+                    gateway.database.execute("UPDATE execution_turns SET silent_completion=1 WHERE execution_id=?",
+                                             (active.execution_id,))
+
+    app.request = native_request
+    app.before_completion = plan_before_completion
+    gateway.store.web_submit(owner, conversation, "1" * 16, "Planejar", planning=True)
+    gateway.store.web_submit(owner, conversation, "2" * 16, "Implementar")
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+
+    first, second = [params for method, params in app.calls if method == "turn/start"]
+    settings = {"model": "probe", "reasoning_effort": "medium", "developer_instructions": None}
+    assert first["collaborationMode"] == {"mode": "plan", "settings": settings}
+    assert second["collaborationMode"] == {"mode": "default", "settings": settings}
+    assert first["threadId"] == second["threadId"]
+    assert first["outputSchema"] == second["outputSchema"]
+    assert gateway.web_planning_available() is True
+    assert sum(method == "collaborationMode/list" for method, _ in app.calls) == 1
+    _, proposed, _, implementation = gateway.store.web_history(owner, conversation)["messages"]
+    expected = [("markdown", plan)]
+    if not silent:
+        expected.append(("text", "Plano pronto."))
+    assert [(block["type"], block["text"]) for block in proposed["blocks"]] == expected
+    assert implementation["text"] == "Implementação"
+
+
+def test_web_planning_does_not_start_a_normal_turn_when_runtime_lacks_the_mode(web_gateway):
+    gateway, app = web_gateway
+    gateway.app_server = app
+    owner = "a" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+
+    def unsupported(method, params, **kwargs):
+        app.calls.append((method, params))
+        raise CodexProtocolError("Método ausente", kind="rejected", rpc_code=-32601)
+
+    app.request = unsupported
+    public = gateway.store.web_submit(owner, conversation, "1" * 16, "Planejar", planning=True)
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+
+    failed = gateway.store.web_message(owner, conversation, public["id"])
+    assert failed["state"] == "failed"
+    assert failed["failure_code"] == "planning_unavailable"
+    assert gateway.web_planning_available() is False
+    assert [method for method, _ in app.calls] == ["collaborationMode/list"]
+
+
+def test_web_planning_discovery_does_not_block_http_and_revalidates_new_epochs(web_gateway, monkeypatch):
+    gateway, app = web_gateway
+    gateway.app_server = app
+    initial_epoch = app.process_epoch
+    request_started, release_request = threading.Event(), threading.Event()
+    probe_done = threading.Event()
+    probe = gateway._probe_web_planning_async
+
+    def observed_probe():
+        try:
+            probe()
+        finally:
+            probe_done.set()
+
+    def collaboration_presets(method, params, *, timeout, process_epoch):
+        assert method == "collaborationMode/list"
+        app.calls.append((method, process_epoch))
+        request_started.set()
+        assert release_request.wait(3)
+        presets = [{"mode": "plan"}]
+        if process_epoch == initial_epoch:
+            presets.append({"mode": "default"})
+        return {"data": presets}
+
+    app.request = collaboration_presets
+    monkeypatch.setattr(gateway, "_probe_web_planning_async", observed_probe)
+    try:
+        assert gateway.web_planning_available() is False
+        assert request_started.wait(3)
+        assert gateway.web_planning_available() is False
+        assert app.calls == [("collaborationMode/list", initial_epoch)]
+    finally:
+        release_request.set()
+    assert probe_done.wait(3)
+    assert gateway.web_planning_available() is True
+
+    probe_done.clear()
+    app.process_epoch = "runtime-updated"
+    assert gateway.web_planning_available() is False
+    assert probe_done.wait(3)
+    assert gateway.web_planning_available() is False
+    assert app.calls == [("collaborationMode/list", initial_epoch), ("collaborationMode/list", app.process_epoch)]
+
+
+@pytest.mark.parametrize("silent", [False, True])
+def test_web_recovers_native_plan_without_a_final_agent_message(web_gateway, silent):
+    gateway, app = web_gateway
+    owner = "a" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    internal = "web:" + conversation
+    gateway.store.web_submit(owner, conversation, "1" * 16, "Planejar", planning=True)
+    item = gateway.store.next_input(internal, 0)
+    execution = gateway.store.reserve(internal, 0, item["id"], 3)
+    gateway.store.bind(execution, app.process_epoch, "thread-plan", "plan-turn")
+    operation = gateway.store.operation(item["id"], execution, "turn/start", None)
+    gateway.store.operation_result(operation, "accepted")
+    with gateway.database:
+        gateway.database.execute("UPDATE execution_turns SET response_schema=1,silent_completion=? WHERE execution_id=?",
+                                 (silent, execution))
+    gateway.store.recover()
+
+    plan = "## Plano recuperado\n\n1. Validar o fluxo."
+    app.history = [{"id": "plan-turn", "status": "completed", "items": [
+        {"type": "plan", "id": "plan-item", "text": plan},
+    ]}]
+    gateway._reconcile_conversation(internal)
+    gateway._reconcile_conversation(internal)
+    wait_idle(gateway)
+
+    assert [method for method, _ in app.calls] == ["thread/read"]
+    user, assistant = gateway.store.web_history(owner, conversation)["messages"]
+    assert user["state"] == "completed"
+    block, = assistant["blocks"]
+    assert (block["type"], block["text"]) == ("markdown", plan)
 
 
 def test_web_uses_the_output_schema_and_stores_a_single_final_composition(web_gateway):

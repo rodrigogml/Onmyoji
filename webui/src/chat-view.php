@@ -15,6 +15,7 @@ $chatIcon = static function (string $name) use ($icon): string {
         'delete' => '<path d="M4 7h16m-13 0 1 13h8l1-13m-7-3h4m-4 6v7m4-7v7"/>',
         'paperclip' => '<path d="m9 13 6.5-6.5a2.8 2.8 0 0 1 4 4L11 19a4.5 4.5 0 0 1-6.4-6.4l8-8M8.5 14.5a1.5 1.5 0 1 0 2.1 2.1l6-6"/>',
         'microphone' => '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11.5v.5a6.5 6.5 0 0 0 13 0v-.5M12 18.5V22m-3 0h6"/>',
+        'planning' => '<path d="M9 4H6a2 2 0 0 0-2 2v14h16V6a2 2 0 0 0-2-2h-3"/><rect x="9" y="2" width="6" height="4" rx="1"/><path d="m8 11 1 1 2-2m2 1h3m-8 5h8"/>',
         'goal' => '<path d="M20 12a8 8 0 1 1-8-8m4 8a4 4 0 1 1-4-4m0 4 7-7m-2 0V2m2 3h3"/>',
         'brain' => '<path d="M12 18V5a3 3 0 0 0-5.9-.8A4 4 0 0 0 3 10.5a4 4 0 0 0 .5 7.5A4 4 0 0 0 12 18Zm0 0V5a3 3 0 0 1 5.9-.8 4 4 0 0 1 3.1 6.3 4 4 0 0 1-.5 7.5A4 4 0 0 1 12 18ZM8 8c-2 0-3-1-3-2m14 0c0 1-1 2-3 2M3 11c2-1 4 0 4 2m14-2c-2-1-4 0-4 2M8 17c0 2-1 3-2 3m10-3c0 2 1 3 2 3"/>',
         'pause' => '<path d="M9 5v14m6-14v14"/>',
@@ -273,6 +274,7 @@ if ($chatLive ?? false) :
             <button type="button" class="chat-icon-button chat-live-more" data-chat-restore-archived hidden>Restaurar conversa</button>
             <p class="chat-feedback chat-composer-feedback" data-chat-composer-feedback role="status"></p>
             </div>
+            <section class="chat-planning-questions" data-chat-planning-questions aria-label="Perguntas de planejamento" hidden></section>
             <div class="chat-composer-state">
                 <span class="chat-live-message-state" data-chat-composer-status role="status" hidden><span data-chat-composer-status-label></span></span>
                 <div class="chat-queued" data-chat-queued role="group" aria-label="Mensagem na fila" hidden>
@@ -309,6 +311,8 @@ if ($chatLive ?? false) :
                             <span data-chat-project-button-default><?= $icon('projects') ?></span>
                             <span data-chat-project-button-icon hidden></span>
                         </button>
+                        <button class="chat-icon-button" type="button" data-chat-planning-toggle aria-label="Planejamento" aria-pressed="false"
+                                title="Modo de planejamento indisponível no Codex" aria-disabled="true"><?= $chatIcon('planning') ?></button>
                         <button class="chat-icon-button" type="button" data-chat-goal-open aria-label="Meta da conversa" title="Meta da conversa"
                                 aria-controls="chat-goal-panel" aria-haspopup="dialog" aria-expanded="false" disabled><?= $chatIcon('goal') ?></button>
                         <button class="chat-icon-button" type="button" data-chat-model-open aria-label="Modelo" title="Modelo"

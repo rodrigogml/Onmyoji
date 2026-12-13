@@ -45,6 +45,14 @@ class ExecutionRecovery:
                      and item.get("phase") in {None, "final_answer"} and isinstance(item.get("text"), str)), {})
 
     @staticmethod
+    def _visible_plan_item(turn: dict[str, Any]) -> dict[str, Any]:
+        items = turn.get("items")
+        if not isinstance(items, list):
+            return {}
+        return next((item for item in reversed(items) if isinstance(item, dict) and item.get("type") == "plan"
+                     and isinstance(item.get("text"), str) and item["text"].strip()), {})
+
+    @staticmethod
     def _web_turn_failure_code(turn: dict[str, Any]) -> str | None:
         """Reconhece diagnósticos do protocolo que podem aparecer no histórico Web."""
         error = turn.get("error")
@@ -274,7 +282,8 @@ class ExecutionRecovery:
             conversation_id=target.conversation, generation=target.generation, execution_id=token, inbox_id=target.inbox,
             process_epoch=target.epoch or "", origin="web", channel_type="web", response_schema=target.response_schema,
             silent_completion=target.silent, workspace=workspace, web_context={"web_project": project} if workspace and project else {},
-            source_trust="WEB_OPERATOR")
+            source_trust="WEB_OPERATOR", web_plan=(self._visible_plan_item(turn).get("text", "")
+                if target.context.get("web_planning") is True else ""))
         result = "completed_silent" if target.silent else "completed"
         self._save_turn_output(active, result, False, recover_gateway_stop=True)
 
@@ -335,17 +344,20 @@ class ExecutionRecovery:
                 else:
                     final_item = self._visible_final_item(turn)
                     final = final_item.get("text", "")
+                    web = current[7] == "web"
+                    context = json.loads(current[13] or "{}") if current[12] and status == "completed" else {}
+                    plan = (self._visible_plan_item(turn).get("text", "")
+                            if web and context.get("web_planning") is True else "")
                     silent = bool(current[8] and status == "completed")
                     answer = None if silent else (final or (None if current[7] == "event" else "O agente concluiu o turno sem uma resposta textual.")) if status == "completed" else "Resposta parcial; o turno foi interrompido ou falhou.\n\n" + final if final else "O agente não conseguiu concluir esta solicitação."
                     if current[6]:
                         answer = "O turno foi cancelado. As mensagens ainda na fila foram preservadas. Efeitos externos já iniciados podem exigir conferência."
                     answer = answer if current[3] == self._generation(conversation) else None
                     item_id = current[5] or final_item.get("id") or "recovered-final"
-                    if current[12] and status == "completed" and not silent and not current[6] and current[3] == self._generation(conversation):
+                    if (current[12] and status == "completed" and (not silent or plan)
+                            and not current[6] and current[3] == self._generation(conversation)):
                         from ..telegram import AppServerTurn
 
-                        web = current[7] == "web"
-                        context = json.loads(current[13] or "{}")
                         project = context.get("web_project") if web else None
                         workspace = self.settings.project
                         try:
@@ -360,8 +372,10 @@ class ExecutionRecovery:
                             process_epoch=current[14] or "", origin=current[7], channel_type=current[7],
                             telegram_topic_values=topic, response_schema=current[12], workspace=workspace,
                             web_context={"web_project": project} if project and workspace is not None else {},
-                            source_trust="WEB_OPERATOR" if web else TelegramTurnContext.from_value(context).source_trust)
-                        self._save_turn_output(recovered, status, not web and self._conversation_settings(conversation)["delete_thoughts"])
+                            source_trust="WEB_OPERATOR" if web else TelegramTurnContext.from_value(context).source_trust,
+                            web_plan=plan, silent_completion=silent)
+                        self._save_turn_output(recovered, "completed_silent" if silent else status,
+                                               not web and self._conversation_settings(conversation)["delete_thoughts"])
                     elif current[7] == "web":
                         web_answer = final if status == "completed" and not current[6] and current[3] == self._generation(conversation) else None
                         self.store.save_terminal_output(execution, "completed_silent" if silent else status,

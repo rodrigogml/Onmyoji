@@ -61,6 +61,7 @@ CONVERSATION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})")
 PROJECT_PATH = re.compile(rf"/api/projects/({IDENTIFIER})")
 HISTORY_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages(?:/({IDENTIFIER}))?")
 QUEUE_ACTION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages/({IDENTIFIER})/queue")
+PLANNING_ANSWER_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/planning-questions/({IDENTIFIER})/answer")
 READ_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages/({IDENTIFIER})/read")
 RESUME_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages/({IDENTIFIER})/resume")
 FORK_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/fork/({IDENTIFIER})")
@@ -84,6 +85,7 @@ LOGIN_ERROR_STATUS = {
 COMPOSER_ERROR_STATUS = {
     "invalid_skills": 400, "skills_unavailable": 503,
     "invalid_block_reply": 400, "block_already_answered": 409,
+    "planning_unavailable": 503, "planning_question_stale": 409, "steer_mode_conflict": 409,
     "goal_confirmation_required": 409, "goal_conflict": 409, "goal_busy": 409, "goal_missing": 409,
     "goal_unavailable": 503, "goal_failed": 503, "goal_uncertain": 503,
     "project_archived": 409, "project_has_conversations": 409, "project_context_changed": 409,
@@ -610,10 +612,11 @@ class _Handler(BaseHTTPRequestHandler):
                 ):
                     raise ValueError
                 limit = _integer(query.get("limit", "50"), 1, MAX_CATALOG_PAGE)
-                return 200, store.web_catalog(owner, q=query.get("q", ""), cursor=query.get("cursor"), limit=limit,
+                catalog = store.web_catalog(owner, q=query.get("q", ""), cursor=query.get("cursor"), limit=limit,
                                               archived=archived == "true", project=query.get("project"),
                                               pinned=query.get("pinned") == "true", project_archived=query.get("project_archived") == "true",
                                               event_type=query.get("event_type"))
+                return 200, {**catalog, "planning_available": gateway.web_planning_available()}
             if query:
                 raise ValueError
             fields = self._json()
@@ -710,6 +713,14 @@ class _Handler(BaseHTTPRequestHandler):
                                              steering_available=gateway.web_steering_available)
             gateway._wake_worker("web:" + queued[1])
             return 200, {"message": message}
+        planning_answer = PLANNING_ANSWER_PATH.fullmatch(path)
+        if planning_answer:
+            if query:
+                raise ValueError
+            fields = self._json()
+            if fields.keys() != {"answers"} or not isinstance(fields["answers"], dict):
+                raise ValueError
+            return 200, gateway.answer_web_planning_questions(owner, *planning_answer.groups(), fields["answers"])
         reading = READ_PATH.fullmatch(path)
         if reading:
             if query or self._json():
@@ -759,16 +770,19 @@ class _Handler(BaseHTTPRequestHandler):
             if export_activity:
                 return 200, store.web.history(owner, conversation, after=after, before=before, limit=limit,
                                               export_activity=True)
-            return 200, store.web_history(owner, conversation, after=after, before=before, limit=limit)
+            history = store.web_history(owner, conversation, after=after, before=before, limit=limit)
+            return 200, {**history, "planning_available": gateway.web_planning_available(),
+                         "planning_questions": gateway.web_planning_questions(owner, conversation)}
         if query:
             raise ValueError
         fields = self._json()
-        if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids", "voice_note_ids", "reply_mode", "skill_ids", "block_reply"}:
+        if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids", "voice_note_ids", "reply_mode", "skill_ids", "block_reply", "planning"}:
             raise ValueError
         if "block_reply" in fields and not isinstance(fields["block_reply"], dict):
             raise ValueError
         reply_mode = fields.get("reply_mode", "text")
-        if reply_mode not in ("audio", "text"):
+        planning = fields.get("planning", False)
+        if reply_mode not in ("audio", "text") or type(planning) is not bool:
             raise ValueError
         identifiers = fields.get("attachment_ids", [])
         voice_notes = fields.get("voice_note_ids", [])
@@ -777,6 +791,7 @@ class _Handler(BaseHTTPRequestHandler):
         policy = channel_files(gateway.settings, "web")
         text = fields.get("text", "")
         skill_ids = fields.get("skill_ids")
+        planning_available = not planning or gateway.web_planning_available()
         resolve_skills = self.server.skills.prepare(text, skill_ids)
         if resolve_skills is not None:
             project = store.web.conversation_project(owner, conversation)
@@ -790,7 +805,8 @@ class _Handler(BaseHTTPRequestHandler):
                                              reply_mode=reply_mode, skill_ids=skill_ids, resolve_skills=resolve_skills,
                                              attachment_batch_limit=policy.max_batch_attachment_bytes,
                                              attachment_count_limit=policy.max_inbound_count,
-                                              suggest_title=self.server.titles is not None, block_reply=fields.get("block_reply"))
+                                             suggest_title=self.server.titles is not None, block_reply=fields.get("block_reply"),
+                                             planning=planning, planning_available=planning_available)
         )
         gateway._wake_worker("web:" + conversation)
         if self.server.titles is not None:
@@ -823,7 +839,7 @@ class _Handler(BaseHTTPRequestHandler):
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
             elif (target.path in (PROJECT_WORKSPACE_PATH, PROJECT_BROWSER_PATH) or FORK_PATH.fullmatch(target.path)
                   or QUEUE_ACTION_PATH.fullmatch(target.path) or RESUME_PATH.fullmatch(target.path)
-                  or READ_PATH.fullmatch(target.path)):
+                  or READ_PATH.fullmatch(target.path) or PLANNING_ANSWER_PATH.fullmatch(target.path)):
                 allowed = "POST"
             elif target.path in ("/api/conversations", PROJECTS_PATH, CODEX_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"

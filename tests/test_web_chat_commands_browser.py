@@ -193,6 +193,7 @@ DRAFT_GOAL_CHECK = COMMAND_ACTIONS + r"""
         'Editar e fechar a meta deve preservar o rascunho do compositor, sem criar uma conversa.');
 
     await setText(input, '/goal');
+    await waitFor(`!${node(enter)}.disabled`, 'O compositor não terminou de recuperar o rascunho.');
     await click(enter);
     await waitFor(`(${editor}) && (${noCreation}) && ${node(input)}.value === '/goal'
         && ${goalText}.value === 'Uma meta ainda não confirmada'`,
@@ -322,7 +323,63 @@ EDITOR_LOADING_CHECK = r"""
 """
 
 
-@pytest.mark.parametrize('scenario', ['commands', 'draft-goal', 'prefetch', 'prefetch-fallback', 'prefetch-cancel', 'editor-loading-active', 'editor-loading-empty'])
+PLANNING_CHECK = COMMAND_ACTIONS + r"""
+    const toggle = node('[data-chat-planning-toggle]');
+    const questions = node('[data-chat-planning-questions]');
+    const open = `${node('[data-chat-title]')}?.textContent === 'Revisão de juros' && ${toggle}.getAttribute('aria-disabled') === 'false'`;
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 620, deviceScaleFactor: 1, mobile: false});
+    await command('Page.navigate', {url: base + '/?section=conversas&conversation=__CONVERSATION__'});
+    await waitFor(open, 'O modo de planejamento deveria estar disponível.').catch(async error => {
+        const state = await evaluate(`({title: ${node('[data-chat-title]')}?.textContent,
+            disabled: ${toggle}?.getAttribute('aria-disabled'), composer: ${node(input)}?.readOnly})`);
+        throw new Error(error.message + ' ' + JSON.stringify(state));
+    });
+    if (!await evaluate(`(() => {
+        const planning = ${toggle};
+        const meta = ${node('[data-chat-goal-open]')};
+        const model = ${node('[data-chat-model-open]')};
+        const attachment = ${node('[data-chat-attach]')};
+        return planning.nextElementSibling === meta
+            && planning.getBoundingClientRect().right <= meta.getBoundingClientRect().left
+            && model.getBoundingClientRect().right <= attachment.getBoundingClientRect().left
+            && document.documentElement.scrollWidth <= innerWidth;
+    })()`)) throw Error('A barra do compositor não coube com Planejamento à esquerda de Meta.');
+
+    await setText(input, 'Planeje a revisão de juros');
+    await evaluate(`${toggle}.focus()`);
+    for (const type of ['keyDown', 'keyUp']) {
+        await command('Input.dispatchKeyEvent', {type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32});
+    }
+    await waitFor(`${toggle}.getAttribute('aria-pressed') === 'true' && ${node(input)}.value === 'Planeje a revisão de juros'`,
+        'Ativar pelo teclado deve preservar o rascunho.');
+    await click(enter);
+    await waitFor(`!${questions}.hidden && ${node(input)}.value === ''`, 'As perguntas do planejamento não apareceram.');
+
+    await command('Page.reload');
+    await waitFor(`${open} && !${questions}.hidden && ${toggle}.getAttribute('aria-pressed') === 'true'`,
+        'Recarregar deve restaurar o modo e a pergunta pendente.');
+    await evaluate(`(() => {
+        const panel = ${questions};
+        panel.querySelector('input[type="radio"]').click();
+        panel.querySelector('input[type="password"]').value = 'Resposta livre';
+        const button = panel.querySelector('button[type="submit"]');
+        button.click();
+        button.click();
+    })()`);
+    await waitFor(`${questions}.hidden`, 'O painel não fechou depois que o Codex aceitou as respostas.');
+
+    await click('[data-chat-planning-toggle]');
+    await setText(input, 'Revise normalmente');
+    await click(enter);
+    await waitFor(`${node(input)}.value === '' && ${toggle}.getAttribute('aria-pressed') === 'false'`,
+        'A mensagem normal não foi enviada depois de sair do planejamento.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
+    await waitFor(`${toggle}.getBoundingClientRect().right <= ${node('[data-chat-goal-open]')}.getBoundingClientRect().left
+        && ${toggle}.getClientRects().length`, 'Planejamento deve continuar à esquerda de Meta no desktop.');
+"""
+
+
+@pytest.mark.parametrize('scenario', ['commands', 'draft-goal', 'prefetch', 'prefetch-fallback', 'prefetch-cancel', 'editor-loading-active', 'editor-loading-empty', 'planning'])
 def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario):
     php = shutil.which("php")
     if not php:
@@ -350,6 +407,9 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario
             return {"account": None, "requiresOpenaiAuth": True}
         if method == "experimentalFeature/list":
             return {"data": [{"name": "goals", "enabled": True}]}
+        if method == "collaborationMode/list":
+            assert params == {}
+            return {"data": [{"mode": "plan"}, {"mode": "default"}] if scenario == 'planning' else []}
         if method == "skills/list":
             assert params["cwds"] == [str(workspace)]
             return {"data": [{"cwd": str(workspace), "errors": [], "skills": [
@@ -361,6 +421,10 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario
     def admit(_owner, _conversation, action, objective, _expected, confirm, **_kwargs):
         actions.append(action)
         admissions.append((_owner, _conversation, objective, confirm))
+        if scenario == 'draft-goal':
+            with gateway.store.lock, gateway.database:
+                gateway.database.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?",
+                                         ("goal-test-thread", "web:" + _conversation))
         state["revision"] += 1
         if action == "clear":
             assert confirm
@@ -376,6 +440,25 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario
     monkeypatch.setattr(gateway, "app_server", client)
     monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
     monkeypatch.setattr(gateway, "web_goal_admit", admit)
+    answers = []
+    if scenario == 'planning':
+        def questions(_owner, conversation_id):
+            messages = gateway.store.web_history(_owner, conversation_id)["messages"]
+            if answers or not any(message.get("planning") for message in messages):
+                return None
+            return {"id": "planning-question-fixture", "questions": [
+                {"id": "approach", "question": "Qual abordagem?", "options": [
+                    {"label": "Incremental", "description": "Comece pelo cálculo."}], "isOther": True},
+                {"id": "note", "question": "Alguma observação?", "options": [], "isSecret": True},
+            ]}
+
+        def answer(_owner, _conversation, question_id, values):
+            assert question_id == "planning-question-fixture"
+            answers.append(values)
+            return {"answered": True}
+
+        monkeypatch.setattr(gateway, "web_planning_questions", questions)
+        monkeypatch.setattr(gateway, "answer_web_planning_questions", answer)
     browser, cookies = new_browser()
     with closing(gateway.database):
         conversation = None if scenario == 'draft-goal' else gateway.store.web_create(owner, "Revisão de juros")["id"]
@@ -391,6 +474,8 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
             script = COMMAND_CHECK if scenario == 'commands' else PREFETCH_CHECK
+            if scenario == 'planning':
+                script = PLANNING_CHECK.replace('__CONVERSATION__', conversation)
             if scenario == 'draft-goal':
                 script = DRAFT_GOAL_CHECK
             if scenario == 'prefetch-cancel':
@@ -400,7 +485,12 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario
             if scenario == 'prefetch-fallback':
                 script = "await command('Page.addScriptToEvaluateOnNewDocument', {source:'window.requestIdleCallback = undefined'});\n" + script
             run_browser_check(tmp_path, url, cookies, script)
-        if scenario == 'commands':
+        if scenario == 'planning':
+            planned, normal = gateway.store.web_history(owner, conversation)["messages"]
+            assert planned["text"] == "Planeje a revisão de juros" and planned["planning"] is True
+            assert normal["text"] == "Revise normalmente" and not normal.get("planning")
+            assert answers == [{"approach": {"answers": ["Incremental"]}, "note": {"answers": ["Resposta livre"]}}]
+        elif scenario == 'commands':
             message, = gateway.store.web_history(owner, conversation)["messages"]
             assert message["text"] == "Confira $revisao hoje" and len(message["skill_ids"]) == 1
             assert actions == ["start", "pause", "resume", "edit", "clear"]

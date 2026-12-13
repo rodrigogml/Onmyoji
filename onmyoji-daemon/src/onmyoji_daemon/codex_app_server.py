@@ -62,6 +62,10 @@ class CodexProtocolError(RuntimeError):
         return self.kind == "rejected"
 
 
+class CodexServerRequestClosed(RuntimeError):
+    """Solicitação já encerrada pelo App Server ou pelo cancelamento do turno."""
+
+
 @dataclass
 class _Outbound:
     payload: dict[str, Any]
@@ -618,6 +622,8 @@ class CodexAppServer:
                     self._queue_server_response(runtime, {"id": request_id, "error": {"code": -32000, "message": "Interactive gateway requests are disabled"}})
                     continue
                 self._queue_server_response(runtime, {"id": request_id, "result": result})
+            except CodexServerRequestClosed:
+                continue
             except Exception:
                 self._queue_server_response(runtime, {"id": request_id, "error": {"code": -32000, "message": "Gateway tool failed or was cancelled"}})
             finally:

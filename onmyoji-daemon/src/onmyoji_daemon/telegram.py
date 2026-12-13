@@ -283,6 +283,8 @@ class AppServerTurn:
     channel_type: str = "telegram"
     workspace: Path | None = None
     web_context: dict = field(default_factory=dict)
+    web_planning: bool = False
+    web_plan: str = ""
     staging_goal: str | None = None
 
     def __post_init__(self) -> None:
@@ -1392,6 +1394,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             else:
                 self._bind_web_thread(conversation, generation, previous, previous_contract if migrate_tools else contract)
                 self._remember_web_goal_mode(client, previous, goal_options is not None)
+                self._remember_web_collaboration(previous, resumed)
                 return previous
 
         if migrate_tools:
@@ -1413,6 +1416,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         self._bind_web_thread(conversation, generation, identifier, contract,
                               predecessor=previous if migrate_tools else None)
         self._remember_web_goal_mode(client, identifier, goal_options is not None)
+        self._remember_web_collaboration(identifier, started)
         return identifier
 
     @staticmethod

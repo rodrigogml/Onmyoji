@@ -27,6 +27,11 @@ from tests.web_admin_http import create_admin, csrf_from, new_browser, open_pane
 from webui import start
 
 
+@pytest.fixture(autouse=True)
+def no_codex_for_http_tests(monkeypatch):
+    monkeypatch.setattr(Gateway, "web_planning_available", lambda self: False)
+
+
 @contextmanager
 def panel(php, root, monkeypatch, *, tls_context=None, proxied=False):
     monkeypatch.setattr(start, "ROOT", root)
@@ -290,6 +295,58 @@ def test_queue_actions_cross_https_proxy_php_and_durable_gateway(tmp_path, monke
             assert gateway.store.next_input(address, 0) is None
 
 
+def test_planning_controls_cross_the_authenticated_tls_panel(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    conversation = gateway.store.web_create(owner)["id"]
+    question_id = uuid4().hex
+    question = {"id": question_id, "questions": [{"id": "scope", "question": "Qual é o escopo?"}]}
+    allowed = True
+    observed = []
+    monkeypatch.setattr(gateway, "web_planning_available", lambda: allowed)
+    monkeypatch.setattr(gateway, "web_planning_questions", lambda *_args: question)
+
+    def answer(principal, identifier, request_id, answers):
+        observed.append((principal, identifier, request_id, answers))
+        return {"answered": True}
+
+    monkeypatch.setattr(gateway, "answer_web_planning_questions", answer)
+    certificate, key = tls_certificate(tmp_path)
+    browser, _ = new_browser(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(certificate))))
+    with closing(gateway.database), closing(start_web_conversations(gateway)), panel(
+        php, tmp_path, monkeypatch, tls_context=start._tls_context(certificate, key)
+    ) as (url, process):
+        csrf = csrf_from(sign_in(browser, url, server=process))
+        assert request(browser, url, "/api/conversations")[1]["planning_available"] is True
+        path = f"/api/conversations/{conversation}/messages"
+        payload = {"client_message_id": uuid4().hex, "text": "Planeje a alteração", "planning": True}
+        status, receipt = request(browser, url, path, payload, csrf=csrf)
+        assert status == 202 and receipt["message"]["planning"] is True
+        status, history = request(browser, url, path)
+        assert status == 200 and history["planning_questions"] == question
+        assert history["composer_status"]["planning"] is True
+
+        answer_path = f"/api/conversations/{conversation}/planning-questions/{question_id}/answer"
+        answers = {"scope": {"answers": ["Interface"]}}
+        assert request(browser, url, answer_path, {"answers": answers})[0] == 403
+        assert request(browser, url, answer_path, method="GET")[0] == 405
+        assert request(browser, url, answer_path, {"answers": []}, csrf=csrf)[0] == 400
+        assert request(browser, url, answer_path, {"answers": answers}, csrf=csrf) == (200, {"answered": True})
+        assert observed == [(owner, conversation, question_id, answers)]
+
+        allowed = False
+        assert request(browser, url, path, payload, csrf=csrf) == (202, receipt)
+        status, rejected = request(browser, url, path, {**payload, "client_message_id": uuid4().hex}, csrf=csrf)
+        assert status == 503 and rejected["error"]["code"] == "planning_unavailable"
+
+
 def test_authenticated_web_input_reaches_durable_gateway_inbox(tmp_path, monkeypatch):
     php = shutil.which("php")
     if not php:
@@ -452,9 +509,11 @@ def test_web_catalog_preferences_and_history_through_tls_panel(tmp_path, monkeyp
             page = request(browser, url, catalog + "?limit=1")[1]
             assert page["conversations"] == [current] and page["next_cursor"]
             query = urlencode({"cursor": page["next_cursor"], "limit": 1})
-            assert request(browser, url, f"{catalog}?{query}")[1] == {"conversations": [second], "next_cursor": None}
+            assert request(browser, url, f"{catalog}?{query}")[1] == {"conversations": [second], "next_cursor": None,
+                                                                     "planning_available": False}
             query = urlencode({"q": "Decisão técnica"})
-            assert request(browser, url, f"{catalog}?{query}")[1] == {"conversations": [current], "next_cursor": None}
+            assert request(browser, url, f"{catalog}?{query}")[1] == {"conversations": [current], "next_cursor": None,
+                                                                     "planning_available": False}
             assert request(browser, url, catalog + "?q=%ZZ")[0] == 400
             assert request(browser, url, catalog + "?q=one&q=two")[0] == 400
 

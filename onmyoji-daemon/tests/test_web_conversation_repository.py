@@ -507,6 +507,32 @@ def test_queue_preserves_order_across_incompatible_execution_options(store):
     ]
 
 
+def test_planning_is_preserved_in_queue_and_receipts_but_cannot_steer_default_turn(store):
+    conversation = store.web_create(OWNER)["id"]
+    ordinary = store.web_submit(OWNER, conversation, CLIENT_ID, "Executar")
+    planned = store.web_submit(OWNER, conversation, "e" * 24, "Planejar", planning=True)
+    assert ordinary["id"] != planned["id"] and planned["planning"] is True
+    assert store.web_submit(OWNER, conversation, "e" * 24, "Planejar", planning=True, planning_available=False) == planned
+    with pytest.raises(WebConversationError) as mismatch:
+        store.web_submit(OWNER, conversation, "e" * 24, "Planejar")
+    assert mismatch.value.code == "idempotency_conflict"
+
+    inbox, execution = reserve_message(store, conversation)
+    store.bind(execution, "epoch", "thread", "turn")
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    history = store.web_history(OWNER, conversation)
+    assert history["queued_message"]["planning"] is True
+    assert "planning" not in history["composer_status"]
+    with pytest.raises(WebConversationError) as steer:
+        store.web.queue_action(OWNER, conversation, planned["id"], "steer", revision=planned["queue_revision"])
+    assert steer.value.code == "steer_mode_conflict"
+    edited = store.web.queue_action(OWNER, conversation, planned["id"], "edit", revision=planned["queue_revision"])
+    assert edited["planning"] is True
+    with pytest.raises(WebConversationError) as unavailable:
+        store.web_submit(OWNER, conversation, "f" * 24, "Sem suporte", planning=True, planning_available=False)
+    assert unavailable.value.code == "planning_unavailable"
+
+
 def test_queue_actions_fence_revision_and_restore_edit_attachments(store, web_attachment_files):
     conversation = store.web_create(OWNER, "Fila de envios")["id"]
     original, _ = stage_attachment(store, web_attachment_files, OWNER, conversation, "Original.txt", b"a")
@@ -1874,7 +1900,8 @@ def test_private_web_api_checks_archived_filter_and_revision_scoped_delete(store
     (configs / "onmyoji-system.toml").write_text(
         '[codex]\nshow_comments = true\nmodel_reasoning_summary = "concise"\nshow_execution = true\n', encoding="utf-8")
     gateway = SimpleNamespace(store=store, stop_event=threading.Event(),
-                              settings=SimpleNamespace(root=tmp_path, model="fixture", effort="medium", service_tier=""))
+                              settings=SimpleNamespace(root=tmp_path, model="fixture", effort="medium", service_tier=""),
+                              web_planning_available=lambda: False, web_planning_questions=lambda *_args: None)
     with _LocalServer(gateway, conversations_enabled=True) as server:
         serving = threading.Thread(target=server.serve_forever, daemon=True)
         serving.start()

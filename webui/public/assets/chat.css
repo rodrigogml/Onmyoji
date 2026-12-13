@@ -771,6 +771,11 @@
     height: 1.125rem;
 }
 
+.chat-icon-button[data-chat-planning-toggle][aria-disabled='true'] {
+    cursor: default;
+    opacity: .65;
+}
+
 /* O fundo destaca o estado, e aria-expanded indica a abertura do painel. */
 .chat-icon-button:is([data-chat-goal-active='true'], [data-chat-project-selected]:not([data-chat-project-selected=''])) {
     background: color-mix(in srgb, var(--gold) 28%, var(--surface));
@@ -1477,6 +1482,34 @@ a.chat-file-card {
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+}
+
+.chat-planning-questions {
+    flex: 0 1 auto;
+    max-height: 38dvh;
+    min-height: 0;
+    margin-block-end: .45rem;
+    padding: .65rem .8rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border-strong);
+    border-radius: .65rem;
+    background: var(--surface);
+    overflow-wrap: anywhere;
+}
+
+.chat-planning-heading, .chat-planning-questions .chat-block-status { margin: 0; }
+.chat-planning-option-description { display: block; color: var(--muted); font-size: .875em; }
+.chat-planning-questions input[type='password'] { min-height: 2.35rem; padding: .35rem .55rem; }
+
+.chat-planning-announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
 
 .chat-composer-state {

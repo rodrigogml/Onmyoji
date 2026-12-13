@@ -53,7 +53,7 @@ PRINCIPAL = re.compile(r"[a-f0-9]{64}")
 CATALOG_CURSOR = re.compile(r"[A-Za-z0-9_-]{1,256}")
 PUBLIC_FAILURES = frozenset({
     "cancelled", "context_window_exceeded", "credits_exhausted", "empty_result", "gateway_stopped", "input_not_sent",
-    "outcome_unknown", "rate_limit_exceeded", "server_overloaded", "session_budget_exceeded", "spend_limit_exceeded",
+    "outcome_unknown", "planning_unavailable", "rate_limit_exceeded", "server_overloaded", "session_budget_exceeded", "spend_limit_exceeded",
     "turn_failed", "turn_interrupted", "turn_timed_out", "usage_limit_exceeded",
 })
 OMITTED = object()
@@ -1178,6 +1178,8 @@ class WebConversationRepository:
             message["skill_ids"] = skill_ids
         if "web_block_reply" in context:
             message["block_reply"] = context["web_block_reply"]
+        if context.get("web_planning") is True:
+            message["planning"] = True
         if voice_state == "requested":
             message["reply_mode"] = "audio"
         elif voice_state:
@@ -1296,16 +1298,18 @@ class WebConversationRepository:
             WHERE m.conversation_id=? AND i.generation=?
             AND (({_QUEUED_WEB_INPUT} AND i.route='queue') OR ({_STEERING_WEB_INPUT}))
             ORDER BY (i.route='steer'),m.sequence LIMIT 1""", (conversation, generation)).fetchone()
-        latest = self.db.execute(f"""SELECT {_MESSAGE_PUBLIC_COLUMNS} {_MESSAGE_FROM}
+        latest = self.db.execute(f"""SELECT {_MESSAGE_PUBLIC_COLUMNS},json_extract(i.turn_context,'$.web_planning') {_MESSAGE_FROM}
             WHERE m.conversation_id=? AND i.generation=? AND {_WEB_USER_INPUT} AND m.state!='removed'
             ORDER BY CASE WHEN m.state NOT IN ('completed','failed')
                 AND (i.state IN ('running','accepted','uncertain','uncertain_legacy')
                     OR e.state IN ('uncertain','reconciling')) THEN 0 ELSE 1 END,m.sequence DESC LIMIT 1""",
             (conversation, generation)).fetchone()
-        status = _public_message(latest) if latest else None
+        status = _public_message(latest[:-1]) if latest else None
+        if status is not None and latest[-1] == 1:
+            status["planning"] = True
         return {
             "queued_message": self._project_message(queued) if queued else None,
-            "composer_status": {key: status[key] for key in ("id", "sequence", "state", "failure_code") if key in status}
+            "composer_status": {key: status[key] for key in ("id", "sequence", "state", "failure_code", "planning") if key in status}
             if status else None,
         }
 
@@ -1424,7 +1428,7 @@ class WebConversationRepository:
             return None
         message, updated, inbox, old_text, old_attachments, raw_context, _ = queued
         context = json.loads(raw_context)
-        if any(context.get(key) != submitted.get(key) for key in ("web_execution", "web_project", "web_instructions")):
+        if any(context.get(key) != submitted.get(key) for key in ("web_execution", "web_project", "web_instructions", "web_planning")):
             return None
         combined = "\n\n".join(part for part in (old_text, text) if part.strip())
         files = list(dict.fromkeys([*json.loads(old_attachments), *identifiers]))
@@ -1477,15 +1481,18 @@ class WebConversationRepository:
                 JOIN inbox_items i ON i.id=m.inbox_id WHERE m.id=?""", (message,)).fetchone()
             now = max(time.time(), math.nextafter(float(revision), math.inf))
             if action == "steer":
-                target = self.db.execute(f"""SELECT e.execution_id FROM execution_turns e
+                target = self.db.execute(f"""SELECT e.execution_id, (SELECT COALESCE(json_extract(i.turn_context,'$.web_planning'),0)
+                    FROM inbox_items i JOIN web_messages m ON m.inbox_id=i.id
+                    WHERE i.execution_id=e.execution_id AND i.generation=e.generation AND {_WEB_USER_INPUT}
+                    ORDER BY m.sequence LIMIT 1) FROM execution_turns e
                     WHERE e.conversation_id=? AND e.generation=? AND e.state='active'
                     AND e.thread_id IS NOT NULL AND e.turn_id IS NOT NULL AND e.user_cancelled=0
-                    AND EXISTS(SELECT 1 FROM inbox_items i JOIN web_messages m ON m.inbox_id=i.id
-                        WHERE i.execution_id=e.execution_id AND i.generation=e.generation AND {_WEB_USER_INPUT})
                     ORDER BY e.created_at DESC LIMIT 1""", (owned[-2], owned[-1])).fetchone()
-                if target is None:
+                if target is None or target[1] is None:
                     raise WebConversationError("steer_unavailable", "A conversa não tem um turno ativo para orientar.")
                 context = json.loads(raw_context)
+                if (context.get("web_planning") is True) != (target[1] == 1):
+                    raise WebConversationError("steer_mode_conflict", "A mensagem está em outro modo e será mantida na fila.")
                 context["web_steer_execution"] = target[0]
                 self.db.execute("UPDATE inbox_items SET route='steer',turn_context=? WHERE id=?",
                                 (json.dumps(context, ensure_ascii=False), inbox))
@@ -1504,14 +1511,15 @@ class WebConversationRepository:
                attachment_batch_limit: int, reply_mode: str = "text", voice_note_ids: list[str] | None = None,
                skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
                suggest_title: bool = False, block_reply: dict | None = None,
-               attachment_count_limit: int | None = None) -> dict[str, Any]:
+               attachment_count_limit: int | None = None, planning: bool = False,
+               planning_available: bool = True) -> dict[str, Any]:
         from ..telegram_persistence import GatewayPersistenceError
         from .attachments import MAX_MESSAGE_ATTACHMENTS
         from .skills import validate_skill_ids
 
         attachment_count_limit = MAX_MESSAGE_ATTACHMENTS if attachment_count_limit is None else attachment_count_limit
         _validate_id(client_message_id)
-        if not isinstance(text, str) or reply_mode not in ("audio", "text"):
+        if not isinstance(text, str) or reply_mode not in ("audio", "text") or type(planning) is not bool:
             raise WebConversationError("invalid_request", "Mensagem inválida.")
         identifiers = [] if attachment_ids is None else attachment_ids
         if (not isinstance(identifiers, list) or len(identifiers) > attachment_count_limit or
@@ -1547,6 +1555,8 @@ class WebConversationRepository:
             if len(encoded_reply) > MAX_REPLY_BYTES:
                 raise WebConversationError("invalid_block_reply", "A resposta do bloco ultrapassa o limite.")
             payload = b"\0block\0" + encoded_reply + b"\0" + payload
+        if planning:
+            payload = b"\0planning\0" + payload
         fingerprint = hashlib.sha256(payload).hexdigest()
         selected_skills = []
         selection_error = None
@@ -1567,6 +1577,8 @@ class WebConversationRepository:
                 return prior
             preferences = self._conversation(owned)
             self._check_writable(preferences)
+            if planning and not planning_available:
+                raise WebConversationError("planning_unavailable", "O modo Planejamento está indisponível neste Codex.")
             if block_reply is not None:
                 source_blocks, source_block, text = self._block_reply(conversation, block_reply, identifiers)
             if requested_skills and resolve_skills is None:
@@ -1580,6 +1592,8 @@ class WebConversationRepository:
             model, effort, speed = (preferences[key] for key in ("model", "reasoning_effort", "service_tier"))
             context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": bool(text),
                                        **self._execution_context(project, preferences)}
+            if planning:
+                context["web_planning"] = True
             if block_reply is not None:
                 context["web_block_reply"] = {key: block_reply[key] for key in ("message_id", "block_id")}
             if selected_skills:

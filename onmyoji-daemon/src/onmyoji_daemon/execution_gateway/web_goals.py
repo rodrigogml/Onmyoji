@@ -341,6 +341,13 @@ class WebGoalExecution:
                                           goal_options=options, **context_args)
             if previous and previous != thread:
                 raise WebConversationError("goal_conflict", "A thread da meta mudou. Atualize a conversa e tente de novo.")
+            mode = self._web_collaboration(thread, False, options.get("model", self.settings.model),
+                                           options.get("reasoning_effort", self.settings.effort))
+            if mode is not None:
+                if slot.cancel_requested or self.stop_event.is_set() or slot.generation != self._generation(gateway_id):
+                    raise CodexProtocolError("A conversa mudou antes da ativação.", kind="not_sent")
+                client.request("thread/settings/update", {"threadId": thread, "collaborationMode": mode},
+                               timeout=8, process_epoch=epoch)
             run = _GoalRun(request["owner"], conversation, slot, client, epoch, thread, None)
             active = run.active = slot.active = self._goal_active_turn(run, slot.inbox["id"], slot.identifier)
             active.workspace = self._web_run_workspace(project) if project else None

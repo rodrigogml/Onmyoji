@@ -2,6 +2,7 @@ import { renderMessageText, messageDaySeparator, bindCodeActions, copyMessageTex
 import { renderResponseBlocks } from './chat-response-blocks.js';
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatGoals } from './chat-goals.js';
+import { bindPlanningQuestions } from './chat-planning.js';
 import { bindChatSkills } from './chat-skills.js';
 import { bindChatProjects } from './chat-projects.js';
 import { bindThreadSwipe } from './chat-swipe.js';
@@ -58,6 +59,8 @@ export function initializeChat(chat) {
     const queuePreview = queue.querySelector('[data-chat-queued-preview]');
     const queueMenu = queue.querySelector('[data-chat-queued-menu]');
     const queuePopover = chat.querySelector('[data-chat-queue-popover]');
+    const redirectQueued = queuePopover.querySelector('[data-chat-queue-action="steer"]');
+    const planningToggle = chat.querySelector('[data-chat-planning-toggle]');
     const listRetry = chat.querySelector('[data-chat-live-retry="list"]');
     const historyRetry = chat.querySelector('[data-chat-live-retry="history"]');
     const conversationMenu = chat.querySelector('[data-chat-conversation-menu]');
@@ -98,6 +101,7 @@ export function initializeChat(chat) {
     let searchTimer;
     let renameTarget;
     let active;
+    let planningAvailable = false;
     const drafts = new Map();
     let newDraft = draftFor('');
     let openFromProject = new URL(location.href).searchParams.get('new') === '1';
@@ -117,6 +121,16 @@ export function initializeChat(chat) {
     let anchorTimer;
     let shownQueue;
     const emptyHistory = history.querySelector('.chat-empty');
+    const syncPlanningQuestions = bindPlanningQuestions(chat.querySelector('[data-chat-planning-questions]'), {
+        async answer(thread, id, answers) {
+            const { answered } = await request(`${conversationEndpoint(thread.id)}/planning-questions/${encodeURIComponent(id)}/answer`, { answers });
+            if (answered !== true) throw new RequestError(0);
+        },
+        refresh(thread) {
+            if (thread === active) void refreshHistory(thread, { retrying: true });
+        },
+        restoreFocus: () => input.focus({ preventScroll: true }),
+    });
 
     class RequestError extends Error {
         constructor(status, code = '', conversation = null, detail = '') {
@@ -185,6 +199,20 @@ export function initializeChat(chat) {
 
     function legacyDraftKey(id, project = '') {
         return id ? `onmyoji.chat.draft.${id}` : `onmyoji.chat.draft.new.${chat.dataset.chatLegacyDraftScope}${project ? `.${project}` : ''}`;
+    }
+
+    function planningKey(thread) {
+        const scope = chat.dataset.chatDraftScope;
+        return `onmyoji.chat.planning.${scope}.${thread.id ?? `new.${thread.record.project_id ?? ''}`}`;
+    }
+
+    function planningSelected(thread) {
+        return thread.planning ?? readStorage(planningKey(thread)) === 'true';
+    }
+
+    function selectPlanning(thread, planning) {
+        thread.planning = planning;
+        writeStorage(planningKey(thread), planning ? 'true' : null);
     }
 
     function draftFor(project) {
@@ -523,6 +551,12 @@ export function initializeChat(chat) {
         syncHistoryControls();
         input.disabled = isArchived;
         input.readOnly = Boolean(draft.sending || draft.recoveringDraft || draft.attachmentDraftRestore || draft.queueAction);
+        const planning = planningSelected(draft);
+        planningToggle.setAttribute('aria-pressed', String(planning));
+        planningToggle.setAttribute('aria-disabled', String(isArchived || input.readOnly || (!planningAvailable && !planning)));
+        planningToggle.title = planning ? 'Desativar planejamento'
+            : planningAvailable ? 'Ativar planejamento' : 'Modo de planejamento indisponível no Codex';
+        planningToggle.setAttribute('aria-description', planningToggle.title);
         send.setAttribute('aria-busy', String(Boolean(draft.sending || draft.attachmentDraftRestore)));
         cancelUpload.hidden = !active?.uploadController;
         cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
@@ -560,6 +594,9 @@ export function initializeChat(chat) {
         }
 
         const last = thread?.composerStatus;
+        const canRedirect = Boolean(queued) && Boolean(queued.planning) === Boolean(last?.planning);
+        redirectQueued.disabled = !canRedirect;
+        redirectQueued.title = canRedirect ? '' : 'O turno atual está em outro modo.';
         const state = last?.failure_code === 'cancelled' ? 'cancelled' : last?.state;
         const voice = thread?.composerVoiceState;
         const label = state === 'failed' && last.failure_code === 'input_not_sent' ? 'Não enviada'
@@ -569,6 +606,7 @@ export function initializeChat(chat) {
         composerStatus.dataset.state = label ? (states[state] ? state : voice) : '';
         if (composerStatusLabel.textContent !== label) composerStatusLabel.textContent = label;
         composerStatusLabel.toggleAttribute('data-chat-context-active', state === 'running' || state === 'active');
+        syncPlanningQuestions(thread);
         if (keepEnd && timeline.clientHeight !== viewportHeight) timeline.scrollTop = timeline.scrollHeight;
     }
 
@@ -1045,6 +1083,7 @@ export function initializeChat(chat) {
         const commentsChanged = mergeCommentWindow(message, previous, visibleActivityKinds(thread.record).length > 0);
         if (previous?.sequence === message.sequence && previous?.created_at === message.created_at
             && previous?.state === message.state && previous?.text === message.text
+            && previous?.planning === message.planning
             && previous?.failure_code === message.failure_code && previous?.voice_state === message.voice_state
             && previous?.queue_revision === message.queue_revision && previous?.queue_routing === message.queue_routing
             && previous?.intermediate === message.intermediate && previous?.media_final_id === message.media_final_id
@@ -1056,6 +1095,8 @@ export function initializeChat(chat) {
     }
 
     function applyComposerSnapshot(thread, page) {
+        if (typeof page.planning_available === 'boolean') planningAvailable = page.planning_available;
+        if (Object.hasOwn(page, 'planning_questions')) thread.planningQuestions = page.planning_questions;
         if (Object.hasOwn(page, 'queued_message')) {
             thread.queuedMessage = page.queued_message;
             observeDirectedQueue(thread, page.queued_message);
@@ -1209,7 +1250,7 @@ export function initializeChat(chat) {
             if (!opening && current() && thread === active) await pollTrackedMessage(thread, current);
             if (!current()) return;
             thread.failures = 0;
-            const changing = thread.queuedMessage || liveStates.has(thread.composerStatus?.state) || unsettledMessages(thread).length;
+            const changing = thread.planningQuestions || thread.queuedMessage || liveStates.has(thread.composerStatus?.state) || unsettledMessages(thread).length;
             thread.pollAfter = Date.now() + (thread.record.sync_pending || changing ? 1900 : 6000);
         } catch (error) {
             if (!current()) return;
@@ -1477,6 +1518,7 @@ export function initializeChat(chat) {
                 else if (filter !== 'all') params.set('project', filter);
                 const page = await request(`/api/conversations?${params}`);
                 if (requestNumber !== catalogueRequest) return;
+                if (typeof page.planning_available === 'boolean') planningAvailable = page.planning_available;
                 choices.push(...page.conversations);
                 if (page.next_cursor === cursor) break;
                 cursor = page.next_cursor;
@@ -1589,11 +1631,13 @@ export function initializeChat(chat) {
         const thread = register(conversation);
         thread.draft = draft.draft;
         thread.skillDraft = draft.skillDraft;
+        selectPlanning(thread, planningSelected(draft));
         thread.sending = true;
         await attachments.moveDraft(draft, thread);
         const shouldOpen = composerThread() === draft || active === thread;
         if (shouldOpen && archivedCatalogue) changeCatalogue(false, false);
         forgetDraftText(draft);
+        selectPlanning(draft, false);
         drafts.delete(project || '');
         if (newDraft === draft) newDraft = draftFor(project || '');
         adopt?.(thread);
@@ -1827,6 +1871,7 @@ export function initializeChat(chat) {
         if (action === 'delete' || outcome === 'missing') {
             thread.deleted = true;
             writeStorage(`onmyoji.chat.voice.${thread.id}`, null);
+            writeStorage(planningKey(thread), null);
             attachments.clearDraft(thread);
             forgetDraftText(thread);
             forgetAttempt(thread);
@@ -1865,10 +1910,11 @@ export function initializeChat(chat) {
         return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     }
 
-    async function messageId(thread, text, files, voiceNoteIds, replyMode, skillIds) {
+    async function messageId(thread, text, files, voiceNoteIds, replyMode, skillIds, planning) {
         let identity = files.length ? JSON.stringify([text, files]) : text;
         if (replyMode === 'audio' || voiceNoteIds.length) identity = JSON.stringify([text, files, voiceNoteIds, replyMode]);
         if (skillIds.length) identity = JSON.stringify([text, files, voiceNoteIds, replyMode, skillIds]);
+        if (planning) identity = JSON.stringify([text, files, voiceNoteIds, replyMode, skillIds, true]);
         if (thread.attempt?.identity === identity) return thread.attempt.id;
         let fingerprint = '';
         if (crypto.subtle) {
@@ -1944,6 +1990,10 @@ export function initializeChat(chat) {
         }
         let failure = 'Envio sem confirmação. Para tentar o mesmo envio, mantenha o rascunho.';
         if (error.code === 'invalid_execution_preferences') failure = 'Revise o modelo e o esforço em Opções da conversa.';
+        else if (error.code === 'planning_unavailable') {
+            planningAvailable = false;
+            failure = 'Modo de planejamento indisponível no Codex. O rascunho foi preservado.';
+        }
         else if (error.code === 'execution_options_unavailable') failure = 'Catálogo de modelos indisponível. Tente novamente ou herde o padrão.';
         else if (error.code === 'attachment_too_large' || (error.status === 413 && error.attachmentName)) {
             failure = error.attachmentName ? `“${error.attachmentName}” excede o limite de tamanho.` : 'Os anexos excedem o limite de tamanho.';
@@ -1973,6 +2023,7 @@ export function initializeChat(chat) {
         if (attachments.recorder.active(thread)) return 'Conclua ou descarte a gravação antes de enviar.';
         if (thread.id && !thread.loaded) return null;
         if (!text && !thread.attachmentDraft.length) return 'Digite uma mensagem ou anexe um arquivo.';
+        if (planningSelected(thread) && !planningAvailable) return 'Modo de planejamento indisponível no Codex. Desative-o para enviar no modo normal.';
         return '';
     }
 
@@ -1993,6 +2044,7 @@ export function initializeChat(chat) {
         }
         notifyChat(send, null, { key: 'chat-send-blocked' });
         const skillIds = skills.selection(thread);
+        const planning = planningSelected(thread);
         if (!thread.id) {
             setDraft(thread, input.value);
             thread.sending = true;
@@ -2023,7 +2075,8 @@ export function initializeChat(chat) {
             thread.uploadController = null;
             syncControls();
             setSendFeedback(thread, 'Enviando mensagem…', 'send', 'pending');
-            const payload = { client_message_id: await messageId(thread, text, attachmentIds, voiceNoteIds, replyMode, skillIds), text };
+            const payload = { client_message_id: await messageId(thread, text, attachmentIds, voiceNoteIds, replyMode, skillIds, planning), text };
+            if (planning) payload.planning = true;
             if (replyMode === 'audio') payload.reply_mode = replyMode;
             if (attachmentIds.length) payload.attachment_ids = attachmentIds;
             if (voiceNoteIds.length) payload.voice_note_ids = voiceNoteIds;
@@ -2086,6 +2139,7 @@ export function initializeChat(chat) {
             return 'O serviço Web não reconhece as ações da fila. Reinicie o serviço Web do portal para carregar a atualização e recarregue esta página.';
         }
         if (error.code === 'steer_unavailable') return 'O turno atual não aceita redirecionamento. A mensagem permanece na fila.';
+        if (error.code === 'steer_mode_conflict') return 'O turno atual está em outro modo. A mensagem permanece na fila.';
         if (['revision_conflict', 'conversation_busy', 'not_found'].includes(error.code)) {
             return 'A mensagem mudou ou já saiu da fila. Confira o estado atual.';
         }
@@ -2096,6 +2150,7 @@ export function initializeChat(chat) {
         const thread = active;
         const message = thread?.queuedMessage;
         if (!thread || !Number.isFinite(message?.queue_revision) || queueMenu.disabled) return;
+        if (action === 'steer' && redirectQueued.disabled) return;
         queuePopover.hidePopover();
         if (action === 'edit') {
             await recoverDraft(thread, message, true);
@@ -2130,6 +2185,10 @@ export function initializeChat(chat) {
             input.focus({ preventScroll: true });
             return;
         }
+        if (queued && (thread.draft.trim() || thread.attachmentDraft.length) && planningSelected(thread) !== Boolean(message.planning)) {
+            setSendFeedback(thread, 'Selecione o modo da mensagem na fila para juntá-la ao rascunho.', 'queue', 'warning');
+            return;
+        }
         const draftText = queued && thread.draft.trim() ? [message.text, thread.draft].filter(Boolean).join('\n\n') : message.text;
         const draftSkills = queued
             ? [...new Set([...(message.skill_ids ?? []), ...skills.selection(thread)])] : message.skill_ids;
@@ -2153,6 +2212,7 @@ export function initializeChat(chat) {
             if (thread === active) input.value = thread.draft;
             forgetAttempt(thread);
             if (queued) thread.voiceRequested = message.reply_mode === 'audio';
+            selectPlanning(thread, Boolean(message.planning));
             const feedback = skillsRestored ? (queued ? '' : 'Mensagem recuperada no rascunho.')
                 : 'Mensagem recuperada. Selecione novamente as skills indisponíveis.';
             setSendFeedback(thread, feedback, queued ? 'queue' : 'send', skillsRestored ? 'success' : 'warning');
@@ -2486,6 +2546,13 @@ export function initializeChat(chat) {
         }
     });
     form.addEventListener('submit', submitMessage);
+    planningToggle.addEventListener('click', () => {
+        if (planningToggle.getAttribute('aria-disabled') === 'true') return;
+        const draft = composerThread();
+        selectPlanning(draft, !planningSelected(draft));
+        if (!draft.id && planningSelected(draft)) saveSelection(closedSelection);
+        syncControls();
+    });
     queuePopover.addEventListener('click', (event) => {
         const action = event.target.closest('[data-chat-queue-action]')?.dataset.chatQueueAction;
         if (action) void chooseQueueAction(action);

@@ -590,12 +590,14 @@ class GatewayStore:
                    reply_mode: str = "text", voice_note_ids: list[str] | None = None,
                    skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
                    suggest_title: bool = False, block_reply: dict | None = None,
-                   attachment_count_limit: int | None = None) -> dict[str, Any]:
+                   attachment_count_limit: int | None = None, planning: bool = False,
+                   planning_available: bool = True) -> dict[str, Any]:
         return self.web.submit(owner, conversation, client_message_id, text, limit=limit, global_limit=global_limit,
                                resolve_options=resolve_options, attachment_ids=attachment_ids,
                                attachment_batch_limit=attachment_batch_limit, reply_mode=reply_mode, voice_note_ids=voice_note_ids,
                                skill_ids=skill_ids, resolve_skills=resolve_skills, suggest_title=suggest_title,
-                               block_reply=block_reply, attachment_count_limit=attachment_count_limit)
+                               block_reply=block_reply, attachment_count_limit=attachment_count_limit,
+                               planning=planning, planning_available=planning_available)
 
     def web_turn_attachments(self, conversation: str, generation: int, inbox: str,
                              attachment_ids: list[str]) -> list[dict[str, Any]]:
@@ -829,7 +831,7 @@ class GatewayStore:
     def save_terminal_output(
         self, execution: str, result: str, text: str | None, item: str, mode: str, delete_thoughts: bool,
         *, web_failure_code: str | None = None, web_response=None, telegram_parts: list[dict] | None = None,
-        recover_gateway_stop: bool = False,
+        recover_gateway_stop: bool = False, web_native_plan: bool = False,
     ) -> None:
         """Persiste terminalidade e conteúdo antes de liberar a espera do turno.
 
@@ -844,7 +846,7 @@ class GatewayStore:
                 FROM execution_turns e WHERE e.execution_id=?""", (execution,)).fetchone()
             if previous and previous[0] == "terminal" and previous[1] == "owner_discarded":
                 return
-            if previous and previous[4] and previous[5] and result == "completed":
+            if previous and previous[4] and previous[5] and result == "completed" and not web_native_plan:
                 result, text = "completed_silent", None
             correction = (recover_gateway_stop and previous and previous[4]
                           and previous[1] == "interrupted" and result in {"completed", "completed_silent"})
@@ -857,9 +859,10 @@ class GatewayStore:
                 parts = json.dumps(telegram_parts, ensure_ascii=False) if telegram_parts is not None else None
                 self.db.execute("""UPDATE execution_turns SET state='terminal',result=?,terminal_text=?,terminal_parts=?,
                     final_item_id=?,reply_mode=?,delete_thoughts=?,delivery_state=CASE WHEN delivery_state IN
-                    ('sent','done','uncertain','suppressed') THEN delivery_state ELSE ? END,completed_at=? WHERE execution_id=?""",
+                    ('sent','done','uncertain','suppressed') THEN delivery_state ELSE ? END,
+                    silent_completion=CASE WHEN ? THEN 0 ELSE silent_completion END,completed_at=? WHERE execution_id=?""",
                     (result, text, parts, item, mode, int(delete_thoughts),
-                     "pending" if text is not None else "suppressed", time.time(), execution))
+                     "pending" if text is not None else "suppressed", web_native_plan, time.time(), execution))
             if previous and previous[2] and result in CONFIRMED_TERMINAL:
                 # O término correlacionado comprova o início deste turno, mas
                 # não a aceitação de uma entrada adicional enviada por steer.

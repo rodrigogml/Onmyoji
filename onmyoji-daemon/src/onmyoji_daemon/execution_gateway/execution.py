@@ -37,11 +37,13 @@ from .recovery import ExecutionRecovery
 from .turn_telemetry import TurnTelemetry, normalize_context_usage, normalize_file_changes, normalize_plan, normalize_turn_diff
 from .web_attachments import remove_web_execution_staging, stage_web_attachment, web_execution_staging
 from .web_goals import WebGoalExecution, _NATIVE_GOAL_METHODS
+from .web_planning_questions import WebPlanningQuestions
 
 
 _WEB_TELEMETRY_METHODS = frozenset({"turn/plan/updated", "turn/diff/updated", "thread/tokenUsage/updated"})
 _APP_NOTIFICATION_METHODS = frozenset({
     "account/login/completed", "account/updated", "turn/started", "turn/completed", "item/started", "item/completed", "skills/changed",
+    "serverRequest/resolved",
 }) | _WEB_TELEMETRY_METHODS | _NATIVE_GOAL_METHODS
 _WEB_EXECUTION_ITEMS = {
     "commandExecution": "Comando",
@@ -55,7 +57,7 @@ _WEB_EXECUTION_ITEMS = {
 _WEB_EXECUTION_STATUSES = {"completed": "Concluído", "failed": "Falhou", "declined": "Recusado", "interrupted": "Interrompido"}
 
 
-class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
+class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery):
     """Máquina de estados integrada ao Gateway, com contratos de canal existentes."""
 
     def _channel_capability_instructions(self) -> str:
@@ -415,6 +417,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             voice = {"web_voice_reply": True} if context.get("web_voice_reply") is True else {}
             web = {key: context[key] for key in ("web_goal", "web_skills", "web_project", "web_instructions", "web_resume")
                    if key in context}
+            if context.get("web_planning") is True:
+                web["web_planning"] = True
             attachments = self.store.web_turn_attachments(conversation, generation, item["id"], wanted) if wanted else []
             notes = context.get("voice_note_ids", [])
             if (not isinstance(notes, list) or notes != [entry["id"] for entry in attachments
@@ -537,6 +541,90 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             slot = self._slots.get("web:" + conversation)
         return slot is not None and self._web_steer_target(slot) is not None
 
+    def web_planning_available(self) -> bool:
+        """Descobre o modo sem bloquear as consultas de histórico do navegador."""
+        if not self.settings.app_server_enabled or self.stop_event.is_set():
+            return False
+        with self.app_server_lock:
+            client = self.app_server
+            epoch = getattr(client, "process_epoch", None)
+            cached = getattr(self, "_web_planning_capability", None)
+            if cached and cached[:2] == (client, epoch) and time.monotonic() < cached[2]:
+                return cached[3]
+            if not getattr(self, "_web_planning_probe_running", False):
+                self._web_planning_probe_running = True
+                threading.Thread(target=self._probe_web_planning_async, daemon=True).start()
+        return False
+
+    def _probe_web_planning_async(self) -> None:
+        try:
+            with self.app_server_lock:
+                client = self.app_server
+            if client is None or not client.running():
+                try:
+                    client = self._app_client()
+                except (CodexProtocolError, ProcessRecoveryError):
+                    with self.app_server_lock:
+                        client = self.app_server
+                        self._web_planning_capability = (
+                            client, getattr(client, "process_epoch", None), time.monotonic() + 10, False)
+                    return
+            self._probe_web_planning(client)
+        finally:
+            with self.app_server_lock:
+                self._web_planning_probe_running = False
+
+    def _probe_web_planning(self, client: CodexAppServer) -> bool:
+        epoch = getattr(client, "process_epoch", None)
+        with self.app_server_lock:
+            cached = getattr(self, "_web_planning_capability", None)
+            if cached and cached[:2] == (client, epoch) and time.monotonic() < cached[2]:
+                return cached[3]
+        if not epoch:
+            return False
+        supported = False
+        expires = float("inf")
+        try:
+            data = client.request("collaborationMode/list", {}, timeout=3, process_epoch=epoch).get("data")
+            if isinstance(data, list):
+                supported = {"plan", "default"}.issubset(
+                    preset.get("mode") for preset in data
+                    if isinstance(preset, dict) and isinstance(preset.get("mode"), str))
+            else:
+                expires = time.monotonic() + 30
+        except CodexProtocolError as error:
+            if error.rpc_code != -32601:
+                expires = time.monotonic() + 30
+        with self.app_server_lock:
+            if client is not self.app_server or epoch != getattr(client, "process_epoch", None):
+                return False
+            self._web_planning_capability = (client, epoch, expires, supported)
+        return supported
+
+    def _remember_web_collaboration(self, thread: str, result: dict) -> None:
+        mode = result.get("collaborationMode")
+        mode = mode if isinstance(mode, dict) else {}
+        thread_record = result.get("thread")
+        thread_record = thread_record if isinstance(thread_record, dict) else {}
+        self._execution_local.web_collaboration = (
+            thread, mode.get("mode"), result.get("model") or thread_record.get("model"),
+            result.get("reasoningEffort") or thread_record.get("reasoningEffort"),
+        )
+
+    def _web_collaboration(self, thread: str, planning: bool, model: str | None, effort: str | None) -> dict | None:
+        local_thread, mode, effective_model, effective_effort = getattr(
+            self._execution_local, "web_collaboration", (None, None, None, None))
+        if local_thread != thread:
+            mode, effective_model, effective_effort = None, None, None
+        if not planning and mode != "plan":
+            return None
+        model = model or effective_model
+        if not isinstance(model, str) or not model:
+            raise CodexProtocolError("O Codex não confirmou o modelo do modo de colaboração.", kind="not_sent")
+        return {"mode": "plan" if planning else "default", "settings": {
+            "model": model, "reasoning_effort": effort or effective_effort, "developer_instructions": None,
+        }}
+
     def _steer_input(self, slot: Any, item: dict[str, Any]) -> None:
         web = item.get("origin") == "web"
         conversation, generation = slot.conversation_id, slot.generation
@@ -561,6 +649,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 preferences = (options.get("model", self.settings.model), options.get("reasoning_effort", self.settings.effort))
                 if (preferences != getattr(active, "execution_preferences", None)
                         or (options.get("service_tier") or "default") != getattr(active, "web_service_tier", "default")
+                        or (context.get("web_planning") is True) != active.web_planning
                         or any(context.get(key) != getattr(active, "web_context", {}).get(key)
                                for key in ("web_project", "web_instructions"))
                         or any(key in context for key in ("web_goal", "web_voice_reply", "web_skills"))
@@ -724,6 +813,15 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             if result == "completed":
                 blocks = parsed
         answer = self._terminal_answer(active)
+        native_plan = (active.web_plan.strip() if result in {"completed", "completed_silent"}
+                       and not active.suppressed and not active.user_cancelled and active.channel_type == "web" else "")
+        if native_plan:
+            result = "completed"
+            active.silent_completion = False
+            if blocks is None:
+                blocks = [{"type": "text", "text": answer}] if answer and answer.strip() != native_plan else []
+            blocks = [{"type": "markdown", "text": native_plan}, *(block for block in blocks
+                       if block.get("type") not in {"text", "markdown"} or block["text"].strip() != native_plan)]
         if blocks is not None:
             if active.channel_type == "web":
                 from ..web_conversations.outbound import prepare_final_response
@@ -731,7 +829,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 with prepare_final_response(self, active, blocks) as (response, projection):
                     self.store.save_terminal_output(active.execution_id, result, projection or answer, active.final_item_id,
                                                     active.reply_mode, delete, web_response=response,
-                                                    recover_gateway_stop=recover_gateway_stop)
+                                                    recover_gateway_stop=recover_gateway_stop, web_native_plan=bool(native_plan))
                 return
             from .telegram_response import telegram_parts
 
@@ -918,6 +1016,12 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         self._execution_local.failure_stage = "app_server"
         client = self._app_client()
         notification = None if web else (turn_context or {}).get("notification")
+        planning = web and (turn_context or {}).get("web_planning") is True
+        if planning and not self._probe_web_planning(client):
+            self.store.fail_input(slot.inbox["id"], "planning_unavailable")
+            self.store.terminal(slot.identifier, "not_started")
+            self.store.finish_web_execution(slot.identifier, state="failed", failure_code="planning_unavailable")
+            raise CodexProtocolError("O Codex está sem suporte ao modo Planejamento.", kind="not_sent")
         self._execution_local.failure_stage = "thread"
         options = (turn_context or {}).get("web_execution", {}) if web else {}
         web_context = {key: turn_context[key] for key in ("web_project", "web_instructions", "web_resume")
@@ -951,7 +1055,7 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             generation=generation, process_epoch=str(getattr(client, "process_epoch", "legacy")),
             origin="web" if web else "event" if notification else "telegram",
             channel_type="web" if web else "email" if email else "telegram",
-            workspace=workspace, web_context=web_context,
+            workspace=workspace, web_context=web_context, web_planning=planning,
         )
         active.execution_preferences = preferences
         if web or not notification:
@@ -1008,6 +1112,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 policy = {"type": "readOnly", "networkAccess": False}
             params = {"threadId": thread, "input": inputs, "cwd": str(workspace), "approvalPolicy": "never" if restricted_event else self.settings.approval,
                       "sandboxPolicy": policy}
+            if web and (collaboration := self._web_collaboration(thread, planning, model, effort)) is not None:
+                params["collaborationMode"] = collaboration
             if active.response_schema:
                 media = web or self.settings.agent_outbound_media and active.source_trust in {"OWNER", "AUTHORIZED_USER"}
                 params["outputSchema"] = output_schema(web=web, media=media)
@@ -1179,6 +1285,9 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         return active
 
     def _app_event(self, method: str, params: dict[str, Any], event: dict[str, Any] | None) -> None:
+        if method == "serverRequest/resolved":
+            self._resolve_web_planning_questions(params, event)
+            return
         if method == "skills/changed":
             if event and event.get("process_epoch") == getattr(self.app_server, "process_epoch", None) and self.app_server is not None:
                 from ..web_conversations.skills import web_skill_catalog
@@ -1257,6 +1366,10 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
             active.status = str(turn.get("status") or "completed")
             if active.status != "completed":
                 active.failure_detail = self._turn_failure_detail(turn)
+            if active.status == "completed" and active.web_planning:
+                plan = self._visible_plan_item(turn).get("text", "")
+                if plan:
+                    active.web_plan = plan
             if active.status == "completed" and not active.suppressed and not active.final_text:
                 item = self._visible_final_item(turn)
                 active.final_text = item.get("text", "")
@@ -1303,6 +1416,11 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
                 self.store.operation_result(operation, "accepted", "event_confirmed")
             return
         item_type, identifier = item.get("type"), str(item.get("id") or "")
+        if web and active.web_planning and item_type == "plan":
+            plan = item.get("text")
+            if not active.cancel_requested and isinstance(plan, str) and plan.strip():
+                active.web_plan = plan
+            return
         if web and not (item_type == "agentMessage" and item.get("phase") in {None, "final_answer"}):
             if event and params.get("turnId") == active.turn_id:
                 self._record_web_activity(active, item)
@@ -1481,6 +1599,8 @@ class ExecutionGateway(WebGoalExecution, ExecutionRecovery):
         self._tool_local.event = event
         active = None
         try:
+            if method == "item/tool/requestUserInput":
+                return self._request_web_planning_questions(self._web_tool_active(params), params, event)
             namespace = params.get("namespace")
             if namespace == "web_gateway":
                 from ..web_conversations.outbound import handle_web_outbound
