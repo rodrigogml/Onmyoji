@@ -13,6 +13,12 @@ Cada perfil define:
 
 Quando existe um único perfil habilitado, as ferramentas o selecionam implicitamente. Com múltiplos perfis, `cloudflare.list_profiles` apresenta somente seus nomes e contextos, e as demais ferramentas exigem `profile`.
 
+No painel, abra **Configurações › MCP: Integrações › Cloudflare** para adicionar, editar, habilitar, desabilitar ou remover um perfil DNS. O painel e o setup no terminal usam os mesmos perfis. Em **Quando usar este perfil**, descreva o contexto para o agente. O **Zone ID padrão** é opcional.
+
+Selecione o perfil KeePass e use a entrada sugerida ou informe um caminho personalizado. **Verificar KeePass** informa se há credencial no campo. Deixe **Novo API Token** vazio para reutilizá-la. Ao informar um token, **Salvar perfil** grava-o em **Senha**. A substituição de um valor existente requer confirmação e afeta outros usos dessa mesma entrada. Remover um perfil preserva a entrada no cofre.
+
+**Testar conexão** executa uma consulta de zonas e pode ser usado com o perfil desabilitado ou antes de salvar a edição. A consulta confirma acesso à listagem de zonas. As permissões para operar em uma zona específica são avaliadas nas respectivas chamadas DNS.
+
 ## Operações
 
 O módulo permite listar e consultar zonas; listar, consultar, criar, atualizar, substituir e remover registros DNS; exportar e importar registros; e consultar o uso de DNS. Criação, atualização, substituição, remoção e importação exigem `confirm=true`.

@@ -27,7 +27,7 @@ from setupOnmyoji import Ui, alert, flow_choice, flow_heading, install_linux_pac
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError, memory_configuration_revision, ssh_revision
+from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError, cloudflare_revision, memory_configuration_revision, ssh_revision
 from onmyoji_daemon.config_publication import apply_shared_file_mode, operational_file_mode
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
 from onmyoji_daemon.mcp.credentials import profile_operations as keepass_profiles
@@ -40,6 +40,8 @@ from onmyoji_daemon.mcp.todoist import TodoistError, TodoistService
 from onmyoji_daemon.mcp.omie import OmieError, OmieService
 from onmyoji_daemon.mcp.btg import BtgError, BtgService
 from onmyoji_daemon.mcp.cloudflare import CloudflareError, CloudflareService
+from onmyoji_daemon.mcp.cloudflare.credentials import entry_prefix as cloudflare_entry_prefix, token_update as cloudflare_token_update
+from onmyoji_daemon.mcp.reconciliation import McpReconciliationError
 from onmyoji_daemon.mcp.eccovox import EccoVoxError, EccoVoxService
 from onmyoji_daemon.mcp.eccovox.service import valid_base_url
 from onmyoji_daemon.mcp.forward_email import ForwardEmailError, ForwardEmailService
@@ -634,7 +636,8 @@ def ask_integration_secret(integration_name: str) -> str | None:
     return token.strip() or None
 
 
-def configure_vault_password_entry(config: McpConfiguration, vault_profile: str, entry_path: str, integration_name: str) -> tuple[str, str] | None:
+def configure_vault_password_entry(config: McpConfiguration, vault_profile: str, entry_path: str,
+                                   integration_name: str, *, save_password=None) -> tuple[str, str] | None:
     """Aplica o fluxo padrão de reutilização ou gravação de uma chave no vault.
 
     Esta é a única interface de setup para criar ou substituir senhas de
@@ -643,6 +646,7 @@ def configure_vault_password_entry(config: McpConfiguration, vault_profile: str,
     inexistente, informa a chave para criar a entrada em prompt protegido.
     """
     resolver = KeePassCredentialResolver(config.root)
+    save_password = save_password or resolver.save_password
     entry = entry_path
     while True:
         try:
@@ -674,7 +678,7 @@ def configure_vault_password_entry(config: McpConfiguration, vault_profile: str,
                     result(False, "A chave de autenticação é obrigatória para atualizar a entrada.")
                     continue
                 try:
-                    resolver.save_password(vault_profile, entry, token)
+                    save_password(vault_profile, entry, token, replace=False)
                 except CredentialError as error:
                     result(False, str(error))
                     return None
@@ -698,7 +702,7 @@ def configure_vault_password_entry(config: McpConfiguration, vault_profile: str,
                 result(False, "A chave de autenticação é obrigatória para substituir a entrada.")
                 continue
             try:
-                resolver.save_password(vault_profile, entry, token)
+                save_password(vault_profile, entry, token, replace=True)
             except CredentialError as error:
                 result(False, str(error))
                 return None
@@ -720,7 +724,7 @@ def configure_vault_password_entry(config: McpConfiguration, vault_profile: str,
             result(False, "A chave de autenticação é obrigatória para criar a entrada.")
             continue
         try:
-            resolver.save_password(vault_profile, entry, token)
+            save_password(vault_profile, entry, token, replace=False)
         except CredentialError as error:
             result(False, str(error))
             return None
@@ -990,6 +994,33 @@ def omie_menu(config: McpConfiguration) -> None:
             alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
 
+class CloudflareSetupUpdate:
+    """Mantém a revisão e adia a escrita da credencial até a confirmação do perfil."""
+
+    def __init__(self, config: McpConfiguration, data: dict):
+        self.config = config
+        self.data = data
+        self.revision = cloudflare_revision(data)
+        self.credential_update = None
+
+    def prepare_token(self, vault: str, entry: str, token: str, *, replace: bool) -> None:
+        self.credential_update = cloudflare_token_update(
+            KeePassCredentialResolver(self.config.root), vault, entry, token, replace=replace,
+        )
+
+    def save(self, message: str) -> bool:
+        try:
+            self.config.save_cloudflare(self.data, expected_revision=self.revision, credential_update=self.credential_update)
+        except (McpConfigurationError, McpReconciliationError, CredentialError, CloudflareError) as error:
+            result(False, str(error))
+            return False
+        except (OSError, ValueError):
+            result(False, "Não foi possível gravar a configuração Cloudflare.")
+            return False
+        result(True, message)
+        return True
+
+
 def manage_cloudflare_profile(config: McpConfiguration, name: str) -> None:
     """Mantém o operador no perfil Cloudflare até voltar ou removê-lo."""
     while True:
@@ -997,6 +1028,7 @@ def manage_cloudflare_profile(config: McpConfiguration, name: str) -> None:
         profile = data["profiles"].get(name)
         if not isinstance(profile, dict):
             return
+        update = CloudflareSetupUpdate(config, data)
         profile_screen("MCP · Perfil Cloudflare", name, profile)
         item("1.", "Alterar perfil de vault")
         item("2.", "Alterar entrada e API Token")
@@ -1014,7 +1046,8 @@ def manage_cloudflare_profile(config: McpConfiguration, name: str) -> None:
             vault = select("Escolha o perfil de vault", config.vault_profile_names())
             if not vault:
                 continue
-            credential = configure_vault_password_entry(config, vault, profile["credential_entry_path"], "Cloudflare")
+            credential = configure_vault_password_entry(config, vault, profile["credential_entry_path"], "Cloudflare",
+                                                        save_password=update.prepare_token)
             if credential is None:
                 continue
             profile["credential_profile"] = vault
@@ -1023,7 +1056,8 @@ def manage_cloudflare_profile(config: McpConfiguration, name: str) -> None:
             entry = ask("Entrada KeePass do API Token", profile["credential_entry_path"], True)
             if not entry:
                 continue
-            credential = configure_vault_password_entry(config, profile["credential_profile"], entry, "Cloudflare")
+            credential = configure_vault_password_entry(config, profile["credential_profile"], entry, "Cloudflare",
+                                                        save_password=update.prepare_token)
             if credential is None:
                 continue
             profile["credential_entry_path"], profile["credential_field"] = credential
@@ -1053,21 +1087,13 @@ def manage_cloudflare_profile(config: McpConfiguration, name: str) -> None:
                 result(False, "Perfil Cloudflare não removido.")
                 continue
             del data["profiles"][name]
-            try:
-                config.save_cloudflare(data)
-                result(True, "Perfil Cloudflare removido.")
-            except McpConfigurationError as error:
-                result(False, f"Perfil Cloudflare não removido: {error}")
-                continue
-            return
+            if update.save("Perfil Cloudflare removido."):
+                return
+            continue
         else:
             alert("Opção inválida. Escolha uma das alternativas ou cancele.")
             continue
-        try:
-            config.save_cloudflare(data)
-            result(True, "Perfil Cloudflare atualizado.")
-        except McpConfigurationError as error:
-            result(False, str(error))
+        update.save("Perfil Cloudflare atualizado.")
 
 
 def cloudflare_menu(config: McpConfiguration) -> None:
@@ -1082,15 +1108,16 @@ def cloudflare_menu(config: McpConfiguration) -> None:
         if choice in {"x", "\x1b"}:
             return
         if choice == "1":
+            update = CloudflareSetupUpdate(config, data)
             name = ask_new_profile_name("Nome do perfil Cloudflare", data["profiles"]); vault = select("Escolha o perfil de vault", config.vault_profile_names())
             if not name or not vault or name in data["profiles"]:
                 result(False, "Nome inválido, repetido ou retorno solicitado.")
                 continue
-            entry = ask("Entrada KeePass do API Token", vault_entry_path(config.root, "MCP", "Cloudflare", name, "ApiToken"), True)
+            entry = ask("Entrada KeePass do API Token", f"{cloudflare_entry_prefix(config.root)}{name}:ApiToken", True)
             if not entry:
                 result(False, "Perfil Cloudflare inválido.")
                 continue
-            credential = configure_vault_password_entry(config, vault, entry, "Cloudflare")
+            credential = configure_vault_password_entry(config, vault, entry, "Cloudflare", save_password=update.prepare_token)
             if credential is None:
                 continue
             entry, field = credential
@@ -1102,11 +1129,7 @@ def cloudflare_menu(config: McpConfiguration) -> None:
             if zone_id is None:
                 continue
             data["profiles"][name] = {"enabled": True, "description": description, "credential_profile": vault, "credential_entry_path": entry, "credential_field": field, "zone_id": zone_id}
-            try:
-                config.save_cloudflare(data)
-                result(True, "Perfil Cloudflare atualizado.")
-            except McpConfigurationError as error:
-                result(False, str(error))
+            update.save("Perfil Cloudflare atualizado.")
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil Cloudflare", names, manage_cloudflare_profile)
         else:
             alert("Opção inválida. Escolha uma das alternativas ou cancele.")

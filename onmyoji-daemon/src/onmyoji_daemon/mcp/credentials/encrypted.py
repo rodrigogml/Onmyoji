@@ -175,8 +175,22 @@ def save_protected_field(database: Path, password: str, entry_path: str, field: 
     """Grava atomicamente um campo protegido. Uma revisão divergente cancela a gravação."""
     from .keepass import CredentialError
     try:
-        database = database.resolve()
-        with database_lock(database):
+        with protected_field_update(database, password, entry_path, field, value,
+                                    expected_revision=expected_revision, create_entry=create_entry):
+            pass
+    except OSError as error:
+        raise CredentialError("vault_write_failed", "Não foi possível persistir o campo protegido no cofre MCP.") from error
+
+
+@contextmanager
+def protected_field_update(database: Path, password: str, entry_path: str, field: str, value: str, *,
+                           expected_revision: str | None = None, create_entry: bool = False,
+                           replace: bool = True, staging: Path | None = None):
+    """Mantém a trava do KDBX até a publicação da configuração que referencia o campo."""
+    from .keepass import CredentialError
+    database = database.resolve()
+    with database_lock(database):
+        try:
             original = database.read_bytes()
             original_hash = hashlib.sha256(original).digest()
             if expected_revision is not None and _protected_revision(database, original_hash) != expected_revision:
@@ -189,19 +203,32 @@ def save_protected_field(database: Path, password: str, entry_path: str, field: 
                 if not create_entry:
                     raise CredentialError("entry_not_unique", "A entrada do KeePass não foi encontrada.")
                 entry = _create_protected_entry(keepass, normalized)
-            elif expected_revision is not None and entry._get_string_field(field) == value:
-                return
-            entry._set_string_field(field, value, True)
-            encrypted = io.BytesIO(); keepass.save(encrypted)
-            verified = PyKeePass(io.BytesIO(encrypted.getvalue()), password=password)
-            checked = _protected_entry(verified, normalized)
-            if checked is None or checked._get_string_field(field) != value:
-                raise CredentialError("vault_write_failed", "Falha ao validar o campo protegido criptografado.")
-            publish_database_snapshot(database, encrypted.getvalue(), original_hash)
-    except CredentialError:
-        raise
-    except Exception as error:
-        raise CredentialError("vault_write_failed", "Não foi possível persistir o campo protegido no cofre MCP.") from error
+            current = entry._get_string_field(field)
+            if current and current != value and not replace:
+                raise CredentialError("replacement_required", "Confirme a substituição do token existente no KeePass.")
+            encrypted = None
+            if current != value or expected_revision is None:
+                entry._set_string_field(field, value, True)
+                buffer = io.BytesIO()
+                keepass.save(buffer)
+                encrypted = buffer.getvalue()
+                checked = _protected_entry(PyKeePass(io.BytesIO(encrypted), password=password), normalized)
+                if checked is None or checked._get_string_field(field) != value:
+                    raise CredentialError("vault_write_failed", "Falha ao validar o campo protegido criptografado.")
+                publish_database_snapshot(database, encrypted, original_hash, staging=staging)
+        except CredentialError:
+            raise
+        except Exception as error:
+            raise CredentialError("vault_write_failed", "Não foi possível persistir o campo protegido no cofre MCP.") from error
+        try:
+            yield
+        except Exception:
+            if encrypted is not None:
+                try:
+                    publish_database_snapshot(database, original, hashlib.sha256(encrypted).digest(), staging=staging)
+                except (CredentialError, OSError) as error:
+                    raise CredentialError("vault_restore_failed", "O perfil não foi salvo e a restauração do token falhou. Confira o cofre antes de repetir.") from error
+            raise
 
 
 def _save_notes(database: Path, password: str, entry_path: str, state: dict[str, Any]) -> None:

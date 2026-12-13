@@ -49,10 +49,15 @@ class CloudflareService:
 
     def test_connection(self, profile_name: str) -> dict[str, Any]:
         """Confirma o token por uma consulta mínima de zonas."""
-        result = self.invoke(profile_name, "list_zones", {"query": {"per_page": 1}})
-        if not isinstance(result.get("data"), list):
-            raise CloudflareError("invalid_response", "Cloudflare não confirmou uma lista de zonas.")
+        profile, defaults = self._profile(profile_name, require_enabled=False)
+        self.test_profile(profile, defaults)
         return {"profile": profile_name, "authenticated": True}
+
+    def test_profile(self, profile: Mapping[str, Any], defaults: Mapping[str, Any], *, token: str | None = None) -> None:
+        """Testa a leitura com a referência salva ou o token ainda em edição."""
+        result = self._request(profile, defaults, "GET", "/zones", {"per_page": 1}, None, token=token)
+        if not isinstance(result, list):
+            raise CloudflareError("invalid_response", "Cloudflare não confirmou uma lista de zonas.")
 
     def invoke(self, profile_name: str, operation: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """Valida e executa uma operação publicada pelo MCP."""
@@ -131,7 +136,7 @@ class CloudflareService:
             if current_name in protected_names:
                 raise protected
 
-    def _profile(self, profile_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _profile(self, profile_name: str, *, require_enabled: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:
         try:
             document = tomllib.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError as error:
@@ -144,16 +149,18 @@ class CloudflareService:
         defaults = document.get("defaults", {})
         if not isinstance(profile, dict) or not isinstance(defaults, dict):
             raise CloudflareError("profile_not_found", "Perfil Cloudflare não encontrado.")
-        if profile.get("enabled") is not True:
+        if require_enabled and profile.get("enabled") is not True:
             raise CloudflareError("profile_disabled", "Perfil Cloudflare está desabilitado.")
         return profile, defaults
 
-    def _request(self, profile: Mapping[str, Any], defaults: Mapping[str, Any], method: str, path: str, query: Mapping[str, Any], body: Any) -> Any:
+    def _request(self, profile: Mapping[str, Any], defaults: Mapping[str, Any], method: str, path: str,
+                 query: Mapping[str, Any], body: Any, *, token: str | None = None) -> Any:
         credential_profile, entry, field = profile.get("credential_profile"), profile.get("credential_entry_path"), profile.get("credential_field")
         if not all(isinstance(value, str) and value for value in (credential_profile, entry, field)):
             raise CloudflareError("invalid_config", "Referência de credencial Cloudflare incompleta.")
         try:
-            token = self.credentials.resolve(credential_profile, entry, field)
+            if token is None:
+                token = self.credentials.resolve(credential_profile, entry, field)
             api_base = str(defaults.get("api_base", "")).rstrip("/")
             timeout = float(defaults.get("timeout_seconds", 30))
             retries = int(defaults.get("max_retries", 2))

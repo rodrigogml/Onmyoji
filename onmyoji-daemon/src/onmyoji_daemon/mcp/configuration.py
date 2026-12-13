@@ -56,6 +56,11 @@ def empty_cloudflare() -> dict[str, Any]:
     return {"schema_version": 1, "defaults": {"api_base": "https://api.cloudflare.com/client/v4", "timeout_seconds": 30, "max_retries": 2}, "profiles": {}}
 
 
+def cloudflare_revision(document: dict[str, Any]) -> str:
+    """Identifica o catálogo Cloudflare compartilhado entre WebUI e terminal."""
+    return hashlib.sha256(json.dumps(document, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
+
+
 def empty_forward_email() -> dict[str, Any]:
     return {"schema_version": 1, "defaults": {"api_base": "https://api.forwardemail.net/v1", "timeout_seconds": 30, "max_retries": 2}, "profiles": {}}
 
@@ -400,10 +405,17 @@ class McpConfiguration:
         self._save(self.omie_path, self._render_omie(data))
         McpReconciliation(self.root).mark_pending()
 
-    def save_cloudflare(self, data: dict[str, Any]) -> None:
-        self._validate_cloudflare(data)
-        self._save(self.cloudflare_path, self._render_cloudflare(data))
-        McpReconciliation(self.root).mark_pending()
+    def save_cloudflare(self, data: dict[str, Any], *, expected_revision: str | None = None,
+                        credential_update: ContextManager | None = None) -> None:
+        self.validate_cloudflare(data)
+        rendered = self._render_cloudflare(data)
+        with McpReconciliation(self.root).configuration_update() as mark_pending:
+            if expected_revision is not None and cloudflare_revision(self.cloudflare()) != expected_revision:
+                from .cloudflare import CloudflareError
+                raise CloudflareError("stale_revision", "Os perfis Cloudflare mudaram. Reabra a lista e revise as alterações.")
+            mark_pending()
+            with credential_update if credential_update is not None else nullcontext():
+                self._save(self.cloudflare_path, rendered)
 
     def save_forward_email(self, data: dict[str, Any]) -> None:
         self._validate_forward_email(data)
@@ -802,7 +814,7 @@ class McpConfiguration:
             if profile["app_key_field"] not in {"username", "password", "url", "notes"} or profile["app_secret_field"] not in {"username", "password", "url", "notes"}:
                 raise McpConfigurationError("Campos KeePass do perfil Omie inválidos.")
 
-    def _validate_cloudflare(self, data: dict[str, Any]) -> None:
+    def validate_cloudflare(self, data: dict[str, Any]) -> None:
         if data.get("schema_version") != 1 or not isinstance(data.get("defaults"), dict) or not isinstance(data.get("profiles"), dict):
             raise McpConfigurationError("Estrutura de perfis Cloudflare inválida.")
         defaults = data["defaults"]

@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
 from onmyoji_daemon.mcp.cloudflare import CloudflareError, CloudflareService
-from onmyoji_daemon.mcp.configuration import McpConfiguration
+from onmyoji_daemon.mcp.cloudflare.credentials import token_update
+from onmyoji_daemon.mcp.cloudflare.tools import CloudflareToolRegistry
+from onmyoji_daemon.mcp.configuration import McpConfiguration, cloudflare_revision
+from onmyoji_daemon.mcp.credentials import KeePassCredentialResolver
 
 
 class Response:
@@ -81,6 +85,53 @@ def test_connection_requires_a_zone_list(tmp_path, monkeypatch):
     monkeypatch.setattr("onmyoji_daemon.mcp.cloudflare.service.urlopen", lambda *_args, **_kwargs: Response({"success": True, "result": []}))
 
     assert service.test_connection("dns") == {"profile": "dns", "authenticated": True}
+
+
+def test_catalog_tracks_enabled_profiles_and_rejects_old_setup_revision(tmp_path):
+    service, _ = configured_service(tmp_path)
+    config = McpConfiguration(service.root)
+    config.credentials_path.write_text(
+        'schema_version = 1\n[vaults.test]\n[profiles.vault]\nvault = "test"\n', encoding="utf-8",
+    )
+    registry = CloudflareToolRegistry(config)
+    earlier = config.cloudflare()
+    assert registry.definitions()[0]["name"] == "cloudflare.list_zones"
+    document = config.cloudflare()
+    document["profiles"]["second"] = {**document["profiles"]["dns"], "description": "Outra zona"}
+    config.save_cloudflare(document, expected_revision=cloudflare_revision(earlier))
+    assert registry.definitions()[0]["name"] == "cloudflare.list_profiles"
+    with pytest.raises(CloudflareError, match="mudaram"):
+        config.save_cloudflare(earlier, expected_revision=cloudflare_revision(earlier))
+    for profile in document["profiles"].values():
+        profile["enabled"] = False
+    config.save_cloudflare(document)
+    assert registry.definitions() == []
+
+
+def test_cloudflare_restores_vault_if_profile_publication_fails(tmp_path, monkeypatch):
+    pykeepass = pytest.importorskip("pykeepass")
+    service, _ = configured_service(tmp_path)
+    config = McpConfiguration(service.root)
+    resolver = KeePassCredentialResolver(config.root)
+    database = Path(tmp_path) / "test.kdbx"
+    vault = pykeepass.create_database(database, password="fixture")
+    vault.add_entry(vault.root_group, "Cloudflare", "", "token-anterior", notes="Preservar")
+    vault.save()
+    original = database.read_bytes()
+    monkeypatch.setattr(resolver, "_managed_field", lambda *_: (database, "fixture", "Cloudflare", "Password"))
+
+    def fail_publication(*_):
+        raise OSError("falha simulada")
+
+    monkeypatch.setattr(config, "_save", fail_publication)
+    document = config.cloudflare()
+    previous_revision = cloudflare_revision(document)
+    document["profiles"]["dns"]["description"] = "Novo texto"
+    with pytest.raises(OSError, match="falha simulada"):
+        config.save_cloudflare(document, expected_revision=previous_revision,
+                               credential_update=token_update(resolver, "vault", "Cloudflare", "token-novo", replace=True))
+    assert database.read_bytes() == original
+    assert cloudflare_revision(config.cloudflare()) == previous_revision
 
 
 def test_cloudflare_failure_is_sanitized(tmp_path, monkeypatch):

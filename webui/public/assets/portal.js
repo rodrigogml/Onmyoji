@@ -762,8 +762,12 @@ import { initializeDaemon } from './daemon-controls.js';
         }
         const body = new URLSearchParams(new FormData(form, submitter || undefined));
         for (const field of form.querySelectorAll('input[data-portal-secret]')) {
+            if (submitter?.hasAttribute('data-portal-omit-secrets')) {
+                body.delete(field.dataset.portalSecret);
+                continue;
+            }
             body.set(field.dataset.portalSecret, field.value);
-            field.value = '';
+            if (!submitter?.hasAttribute('data-portal-retain-secret')) field.value = '';
         }
         const action = body.get('action');
         const updateGuide = dialog?.hasAttribute('data-update-guide-dialog');
@@ -977,7 +981,8 @@ import { initializeDaemon } from './daemon-controls.js';
         } finally {
             progress?.remove();
             if (restoreTunnelDiagnostic && priorTunnelDiagnostic.isConnected) priorTunnelDiagnostic.hidden = false;
-            if (form.hasAttribute('data-portal-refresh-dialog')) {
+            if (form.hasAttribute('data-portal-refresh-dialog')
+                && !submitter?.matches('[data-portal-omit-secrets], [data-portal-retain-secret]')) {
                 for (const input of form.querySelectorAll('input[type="password"]')) input.value = '';
             }
             if (busyButton) {
