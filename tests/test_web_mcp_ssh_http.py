@@ -103,7 +103,7 @@ def test_ssh_catalog_confirms_host_and_preserves_last_valid_profile(ssh_panel):
     assert submit("create", initial, **FORM, host_ticket="invalido")[0] == 409
     status, saved = submit("create", initial, **FORM, host_ticket=ticket)
     assert status == 200 and 'id="mcp-ssh-profile-servidor"' in saved["markup"]
-    assert "Inativo" in saved["markup"]
+    assert 'aria-checked="false" aria-label="Ativação do perfil servidor"' in saved["markup"]
     assert known_hosts.read_text(encoding="utf-8").startswith("[servidor.example.test]:2222 ssh-rsa ")
     profile = tomllib.loads(config.read_text(encoding="utf-8"))["profiles"]["servidor"]
     assert profile["certificate_attachment"] == FORM["certificate_attachment"]
@@ -112,7 +112,7 @@ def test_ssh_catalog_confirms_host_and_preserves_last_valid_profile(ssh_panel):
     assert submit("create", current, **FORM, host_ticket=ticket)[0] == 409
     assert submit("test", current, name="servidor")[0] == 200
     status, active = submit("enable", current, name="servidor")
-    assert status == 200 and "Ativo" in active["markup"]
+    assert status == 200 and 'aria-checked="true" aria-label="Ativação do perfil servidor"' in active["markup"]
     current = revision(active["markup"])
     assert submit("disable", initial, name="servidor")[0] == 409
     before = config.read_bytes()
@@ -213,7 +213,36 @@ def test_ssh_browser_displays_confirmation_and_profile(ssh_panel, tmp_path):
         form.requestSubmit();
     }`);
     await waitFor(`document.querySelector('#mcp-ssh-profile-servidor') && !document.querySelector('dialog[open]')`, 'O perfil não apareceu no catálogo.');
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 800, deviceScaleFactor: 1, mobile: true});
+    const catalogLayout = `(() => {
+        const row = document.querySelector('#mcp-ssh-profile-servidor');
+        const table = row.closest('table');
+        const profile = row.querySelector('th').getBoundingClientRect();
+        const actionCell = row.querySelector('td').getBoundingClientRect();
+        const actions = row.querySelector('.catalog-row-actions').getBoundingClientRect();
+        const buttons = Array.from(row.querySelectorAll('.catalog-row-actions button'), button => button.getBoundingClientRect());
+        return {
+            columns: Array.from(table.querySelectorAll('thead th'), heading => heading.textContent.trim()).join(', '),
+            stacked: actionCell.top >= profile.bottom && Math.abs(actionCell.width - profile.width) < 1,
+            wrapped: buttons.at(-1).top > buttons[0].top,
+            aligned: Math.abs(buttons.at(-1).right - actions.right) < 1,
+            fits: buttons.length === 5 && buttons.every(button => button.left >= actions.left - 1 && button.right <= actions.right + 1)
+                && table.getBoundingClientRect().right <= innerWidth,
+        };
+    })()`;
+    const mobile = await evaluate(catalogLayout);
+    if (mobile.columns !== 'Perfil, Ações' || !mobile.stacked || !mobile.aligned || !mobile.fits) {
+        throw new Error('Catálogo de SSH apertado no celular: ' + JSON.stringify(mobile));
+    }
     await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
+    const desktop = await evaluate(catalogLayout);
+    if (desktop.stacked || !desktop.aligned || !desktop.fits) throw new Error('Colunas do catálogo de SSH desalinhadas: ' + JSON.stringify(desktop));
+    await evaluate(`document.getElementById('mcp-ssh-profiles').style.maxInlineSize = '15rem'`);
+    const narrow = await evaluate(catalogLayout);
+    if (!narrow.stacked || !narrow.wrapped || !narrow.aligned || !narrow.fits) {
+        throw new Error('Os botões precisam se ajustar à largura do painel: ' + JSON.stringify(narrow));
+    }
+    await evaluate(`document.getElementById('mcp-ssh-profiles').style.removeProperty('max-inline-size')`);
     await evaluate(`document.querySelector('#mcp-ssh-edit-servidor').click()`);
     await waitFor(`document.querySelector('#mcp-ssh-editor-servidor[open] input[name="host"]')?.value === 'servidor.example.test'`,
         'A edição precisa usar a configuração salva.');

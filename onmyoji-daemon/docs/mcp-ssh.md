@@ -12,7 +12,9 @@ No próprio diálogo, selecione o perfil KeePass e informe a senha SSH ou envie 
 
 O caminho sugerido é `MCP/SSH/<nome-do-perfil>`. Use **Personalizar entrada KeePass** para escolher outro caminho. O editor já mostra como personalizados os caminhos existentes que diferem do padrão.
 
-O novo perfil começa inativo. Use **Testar conexão** para conferir a autenticação e **Ativar perfil** para liberar as ferramentas. As listas de raízes locais controlam as duas direções do SFTP separadamente. Uma lista vazia bloqueia aquela direção. Remover um perfil preserva a credencial e as chaves públicas registradas.
+O novo perfil começa inativo. Use **Testar conexão** para conferir a autenticação e o botão de ativação para consultar ou alternar o estado do perfil. Em painéis estreitos, as ações ficam alinhadas à direita abaixo dos dados de cada perfil. Quando o perfil KeePass estiver indisponível, o aviso aparece junto aos dados da conexão.
+
+As listas de raízes locais controlam as duas direções do SFTP separadamente. Uma lista vazia bloqueia aquela direção. Remover um perfil preserva a credencial e as chaves públicas registradas.
 
 ## Ferramentas
 

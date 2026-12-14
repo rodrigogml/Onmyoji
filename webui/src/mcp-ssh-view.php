@@ -167,8 +167,12 @@ $renderContentPanel('mcp-ssh-profiles', 'terminal', 'Perfis SSH', static functio
             $host = str_contains($profile['host'], ':') ? '[' . $profile['host'] . ']' : $profile['host'];
             $mode = $profile['auth_mode'] === 'password' ? 'Senha'
                 : ($profile['certificate_attachment'] === '' ? 'Chave privada' : 'Certificado OpenSSH');
+            $details = [$profile['description'], $host . ':' . $profile['port'], $mode];
+            if ($profile['vault_missing']) {
+                $details[] = 'Perfil KeePass indisponível';
+            }
             return ['id' => 'mcp-ssh-profile-' . $profile['name'], 'label' => $profile['name'], 'profile' => $profile,
-                'details' => [$profile['description'], $host . ':' . $profile['port'], $mode]];
+                'details' => $details];
         }, $profiles);
         $renderCatalogTable('mcp-ssh-profiles-title', 'Perfil', $rows, static function (array $row) use ($sshUrl, $fields, $button, $escape): void {
             $profile = $row['profile'];
@@ -189,10 +193,7 @@ $renderContentPanel('mcp-ssh-profiles', 'terminal', 'Perfis SSH', static functio
                 </button>
             </form>
             <?php $button('delete', 'Remover · ' . $name, 'mcp-ssh-remove-' . $name, 'mcp-ssh-delete-' . $name);
-        }, renderStatus: static function (array $row): void {
-            echo $row['profile']['enabled'] ? 'Ativo' : 'Inativo';
-            if ($row['profile']['vault_missing']) : ?><small class="catalog-row-detail">Perfil KeePass indisponível</small><?php endif;
-        });
+        }, mobileCards: true);
     endif; ?>
     <footer class="form-footer catalog-footer">
         <?php if ($vaults === []) : ?>
@@ -227,4 +228,4 @@ $renderContentPanel('mcp-ssh-profiles', 'terminal', 'Perfis SSH', static functio
                 </dl>
             <?php }, $preview['trigger'], followup: true);
     }
-}, classes: 'catalog-panel');
+}, classes: 'catalog-panel mcp-ssh-catalog');

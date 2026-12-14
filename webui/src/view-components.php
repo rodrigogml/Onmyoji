@@ -150,6 +150,7 @@ $renderCatalogTable = static function (
     ?callable $renderActions = null,
     ?string $tableId = null,
     ?callable $renderStatus = null,
+    bool $mobileCards = false,
 ) use ($escape, $renderDataTable): void {
     if ($rows === []) {
         return;
@@ -163,20 +164,20 @@ $renderCatalogTable = static function (
     }
     $renderDataTable(
         $headings,
-        static function () use ($rows, $renderActions, $renderStatus, $escape): void { ?>
+        static function () use ($rows, $renderActions, $renderStatus, $escape, $mobileCards): void { ?>
             <?php foreach ($rows as $row) : ?>
-                <tr id="<?= $escape($row['id']) ?>">
-                    <th scope="row">
+                <tr id="<?= $escape($row['id']) ?>"<?= $mobileCards ? ' role="row"' : '' ?>>
+                    <th scope="row"<?= $mobileCards ? ' role="rowheader"' : '' ?>>
                         <?= $escape($row['label']) ?>
                         <?php foreach ($row['details'] ?? [] as $detail) : ?>
                             <small class="catalog-row-detail"><?= $escape($detail) ?></small>
                         <?php endforeach; ?>
                     </th>
                     <?php if ($renderStatus !== null) : ?>
-                        <td><?php $renderStatus($row); ?></td>
+                        <td<?= $mobileCards ? ' role="cell"' : '' ?>><?php $renderStatus($row); ?></td>
                     <?php endif; ?>
                     <?php if ($renderActions !== null) : ?>
-                        <td><div class="catalog-row-actions"><?php $renderActions($row); ?></div></td>
+                        <td<?= $mobileCards ? ' role="cell"' : '' ?>><div class="catalog-row-actions"><?php $renderActions($row); ?></div></td>
                     <?php endif; ?>
                 </tr>
             <?php endforeach; ?>
@@ -185,5 +186,6 @@ $renderCatalogTable = static function (
         classes: 'catalog-table',
         frameClasses: 'catalog-table-frame',
         id: $tableId,
+        mobileCards: $mobileCards,
     );
 };
