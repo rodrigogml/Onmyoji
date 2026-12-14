@@ -1392,6 +1392,19 @@ def test_tunnel_actions_show_right_aligned_icons_when_stacked(tmp_path: Path) ->
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: false});
     await evaluate("document.querySelector('#cloudflare-tab-mcp').click()");
     await waitFor("document.querySelector('#cloudflare-panel-mcp:not([hidden]) form')", 'MCP não abriu.');
+    for (const width of [320, 1440]) {
+        await command('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: false});
+        if (!await evaluate(`(() => {
+            const panel = document.querySelector('#cloudflare-mcp-scope');
+            const header = panel.querySelector('.panel-header');
+            const inset = parseFloat(getComputedStyle(header).paddingInlineStart);
+            const bounds = panel.getBoundingClientRect();
+            return [...panel.querySelectorAll('.cloudflare-help, form')].every(element => {
+                const box = element.getBoundingClientRect();
+                return box.left - bounds.left >= inset && bounds.right - box.right >= inset;
+            }) && document.documentElement.scrollWidth <= innerWidth;
+        })()`)) throw new Error('O conteúdo do painel MCP precisa de espaço nas laterais em ' + width + 'px.');
+    }
     const account = '#cloudflare-panel-mcp [name="accounts[]"]';
     const zone = '#cloudflare-panel-mcp [name="zones[]"]';
     if (await evaluate("document.querySelector(" + JSON.stringify(account) + ").checked || document.querySelector(" + JSON.stringify(zone) + ").checked")) {
