@@ -1,32 +1,17 @@
 # Cloudflare no MCP interno
 
-A integração Cloudflare publica operações de zonas e registros DNS pelo servidor MCP local. O API Token permanece em um perfil de vault e nunca integra a descrição das ferramentas, os argumentos ou as respostas.
+O MCP usa o cadastro de **Configurações → Cloudflare → Contas e Zonas**. Em **Configurações → Cloudflare → MCP**, selecione as contas para consulta de túneis, marque as zonas cujo DNS o agente pode acessar e salve. A seleção inicial é vazia. Cada zona exige a seleção da sua conta. Alterar a identidade de uma zona invalida sua seleção anterior.
 
-## Perfis
+O daemon valida a seleção a cada chamada. Para DNS, ele resolve no KeePass o token próprio da zona ou o token da conta, conforme o cadastro. As permissões do token determinam quais operações a Cloudflare aceita na zona selecionada.
 
-Cada perfil define:
+| Operação | Como chamar |
+| --- | --- |
+| Descobrir zonas | `cloudflare.list_zones` lista as zonas publicadas e aceita `account` como filtro opcional. |
+| Consultar zona e DNS | `get_zone`, `list_dns_records`, `get_dns_record`, `get_dns_usage` e `export_dns_records` recebem o alias em `zone`. Use `record_id` para um registro específico. |
+| Alterar DNS | `create_dns_record`, `update_dns_record`, `replace_dns_record`, `delete_dns_record` e `import_dns_records` exigem `zone` e `confirm=true`. Informe o objeto `body` quando a operação recebe dados. |
+| Consultar túneis | `cloudflare.status` consulta o inventário selecionado. Com o serviço `cloudflare-management` em execução, `list_tunnels` recebe o alias em `account`. Use o `operation_id` em `operation_status` para acompanhar a consulta. |
 
-- contexto de uso apresentado ao agente;
-- estado habilitado ou desabilitado;
-- perfil de vault, entrada e campo que contêm o API Token;
-- `zone_id` padrão opcional.
-
-Quando existe um único perfil habilitado, as ferramentas o selecionam implicitamente. Com múltiplos perfis, `cloudflare.list_profiles` apresenta somente seus nomes e contextos, e as demais ferramentas exigem `profile`.
-
-No painel, abra **Configurações › MCP: Integrações › Cloudflare** para adicionar, editar, habilitar, desabilitar ou remover um perfil DNS. O painel e o setup no terminal usam os mesmos perfis. Em **Quando usar este perfil**, descreva o contexto para o agente. O **Zone ID padrão** é opcional.
-
-Selecione o perfil KeePass e use a entrada sugerida ou informe um caminho personalizado. **Verificar KeePass** informa se há credencial no campo. Deixe **Novo API Token** vazio para reutilizá-la. Ao informar um token, **Salvar perfil** grava-o em **Senha**. A substituição de um valor existente requer confirmação e afeta outros usos dessa mesma entrada. Remover um perfil preserva a entrada no cofre.
-
-**Testar conexão** executa uma consulta de zonas e pode ser usado com o perfil desabilitado ou antes de salvar a edição. A consulta confirma acesso à listagem de zonas. As permissões para operar em uma zona específica são avaliadas nas respectivas chamadas DNS.
-
-## Operações
-
-O módulo permite listar e consultar zonas; listar, consultar, criar, atualizar, substituir e remover registros DNS; exportar e importar registros; e consultar o uso de DNS. Criação, atualização, substituição, remoção e importação exigem `confirm=true`.
-
-O `zone_id` informado na chamada tem precedência sobre o padrão do perfil. Nenhum estado operacional da integração é gravado no workspace: configuração e referências de credencial permanecem em `configs/mcp/`.
-
-> [!IMPORTANT]
-> Conceda ao API Token somente as permissões e zonas necessárias. O servidor não aceita API Key global nem credenciais OAuth para esta integração.
+A exportação devolve texto BIND em `data`. Para importar, informe o texto em `body.file` e, opcionalmente, `body.proxied`. A importação BIND fica indisponível nas zonas com DNS reservado a publicações da instância. Para alterações nos registros reservados, use a configuração do túnel. [Importação e exportação na Cloudflare](https://developers.cloudflare.com/dns/manage-dns-records/how-to/import-and-export/)
 
 ## Catálogo e túneis externos
 
@@ -87,5 +72,3 @@ A exclusão tem uma confirmação própria e exige permissão de escrita e conex
 Em **Registros DNS na Cloudflare**, selecione uma zona cadastrada. A consulta é paginada e pode ser filtrada por parte do hostname e pelo tipo de registro. A e AAAA apontam para IPs. CNAME aponta para outro nome, inclusive `<ID do túnel>.cfargotunnel.com` quando a publicação usa um túnel. A consulta usa o token de leitura da zona, conforme a fonte de credencial escolhida no cadastro. [Listagem de registros DNS na API da Cloudflare](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/list/)
 
 Cadastre hostnames e origens HTTP(S) no terminal em **F. Cloudflare > C. Catálogo Cloudflare**.
-
-O agente pode consultar o catálogo e operar hostnames, túneis, conectores e rotas externas pelos comandos `cloudflare_management.*`. Inicie o serviço `cloudflare-management` antes das operações MCP e habilite-o para retomada após reinício. Acompanhe as ações de rede por `operation_status` e conserve o `preview_id` para aplicar ou restaurar mudanças. A prévia mostra as mudanças de ingress e DNS antes da confirmação. Para adotar uma publicação existente, use **Túneis** no portal. [Publicação externa](publicacao-externa.md)

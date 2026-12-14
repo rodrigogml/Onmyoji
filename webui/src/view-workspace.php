@@ -38,7 +38,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php elseif ($section === 'notas') : ?>
     <?php require __DIR__ . '/view-notes.php'; ?>
 <?php else : ?>
-<?php if ($isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'mcp-email', 'mcp-ssh', 'mcp-memory', 'mcp-vintem', 'mcp-cloudflare', 'mcp-nfse', 'git', 'daemon', 'agendamentos'], true)) : ?>
+<?php if ($isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'mcp-email', 'mcp-ssh', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'git', 'daemon', 'agendamentos'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
 <?php else : ?>
 <div class="workspace-header">
@@ -122,8 +122,6 @@ if ($message !== null && $message['kind'] !== 'pending') {
         <?php }); ?>
     <?php elseif ($section === 'mcp-vintem') : ?>
         <?php require __DIR__ . '/mcp-vintem-view.php'; ?>
-    <?php elseif ($section === 'mcp-cloudflare') : ?>
-        <?php require __DIR__ . '/mcp-cloudflare-view.php'; ?>
     <?php elseif ($section === 'mcp-nfse') : ?>
         <?php require __DIR__ . '/mcp-nfse-view.php'; ?>
     <?php elseif ($section === 'agendamentos') : ?>

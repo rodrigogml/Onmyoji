@@ -97,7 +97,6 @@ require __DIR__ . '/../src/keepass-vault.php';
 require __DIR__ . '/../src/mcp-email.php';
 require __DIR__ . '/../src/mcp-ssh.php';
 require __DIR__ . '/../src/mcp-vintem.php';
-require __DIR__ . '/../src/mcp-cloudflare.php';
 require __DIR__ . '/../src/mcp-nfse.php';
 require __DIR__ . '/../src/schedules.php';
 require __DIR__ . '/../src/channel-media.php';
@@ -134,7 +133,6 @@ $sections = [
     'mcp-ssh' => ['label' => 'SSH', 'group' => 'MCP: Ferramentas', 'icon' => 'terminal', 'menu' => 'settings'],
     'mcp-memory' => ['label' => 'Memória', 'group' => 'MCP: Ferramentas', 'icon' => 'memory', 'menu' => 'settings'],
     'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'vintem', 'menu' => 'settings'],
-    'mcp-cloudflare' => ['label' => 'Cloudflare', 'group' => 'MCP: Integrações', 'icon' => 'cloudflare', 'menu' => 'settings'],
     'mcp-nfse' => ['label' => 'NFS-e Nacional', 'group' => 'MCP: Integrações', 'icon' => 'file', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
     'tarefas' => ['label' => 'Tarefas', 'group' => '', 'icon' => 'schedule'],
@@ -163,7 +161,7 @@ if ($method === 'GET') {
     keepassScreenLeave($root, $keepassScope, $_SERVER['HTTP_X_ONMYOJI_KEEPASS_LEAVING'] ?? null);
 }
 $cloudflareTab = $_GET['tab'] ?? 'executavel';
-if (!in_array($cloudflareTab, ['executavel', 'contas', 'tuneis', 'consultas'], true)) {
+if (!in_array($cloudflareTab, ['executavel', 'contas', 'tuneis', 'consultas', 'mcp'], true)) {
     $cloudflareTab = 'executavel';
 }
 $keepassProfile = $_GET['profile'] ?? '';
@@ -418,16 +416,6 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             if (!$isPortalRequest && $mcpSshHostPreview !== null && $operation === 'verify_host') {
                 $_SESSION['mcp_ssh_dialog'] = ['host' => $mcpSshHostPreview];
             }
-        } elseif ($section === 'mcp-cloudflare' && str_starts_with($action, 'mcp-cloudflare:')) {
-            $operation = substr($action, strlen('mcp-cloudflare:'));
-            if ($isPortalRequest) {
-                session_write_close();
-            }
-            try {
-                $success = submitMcpCloudflare($root, readInstance($root), $operation, $post);
-            } finally {
-                unset($post['token'], $_POST['token']);
-            }
         } elseif ($section === 'mcp-vintem' && str_starts_with($action, 'mcp-vintem:')) {
             $operation = substr($action, strlen('mcp-vintem:'));
             if ($isPortalRequest) {
@@ -500,7 +488,7 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         if ($error instanceof CloudflareWebException) {
             $errorCode = $error->reason;
         }
-        if (in_array($section, ['mcp-email', 'mcp-ssh', 'mcp-vintem', 'mcp-cloudflare'], true) && $error instanceof WebPythonOperationException) {
+        if (in_array($section, ['mcp-email', 'mcp-ssh', 'mcp-vintem'], true) && $error instanceof WebPythonOperationException) {
             $errorCode = $error->reason;
             $revisionConflict = in_array($errorCode, ['stale_revision', 'stale_preview'], true);
         }
@@ -547,7 +535,7 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $portalResponse['accountKeepass'] = $outcome['accountKeepass'];
         }
         if ($revisionConflict && in_array($operation, ['validate_account_keepass', 'test_account_credentials', 'test_saved_account', 'test_zone_credentials'], true)) {
-            $portalResponse['fragments'] = ['cloudflare-contas', 'cloudflare-tuneis', 'cloudflare-consultas'];
+            $portalResponse['fragments'] = ['cloudflare-contas', 'cloudflare-tuneis', 'cloudflare-consultas', 'cloudflare-mcp'];
         }
         if ($settingsAction) {
             $portalResponse['fragments'] = $section === 'git' ? ['portal-update', 'portal-settings-panel'] : ['portal-settings-panel'];
@@ -563,10 +551,6 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         if (in_array($section, ['mcp-email', 'mcp-ssh', 'mcp-vintem'], true)) {
             // Preserve a edição em caso de conflito e só substitua o catálogo após uma gravação.
             $portalResponse['fragments'] = $portalResponse['ok'] && $operation !== 'test' ? ['portal-view'] : [];
-        }
-        if ($section === 'mcp-cloudflare') {
-            $inspection = $operation === 'test' || in_array($post['intent'] ?? '', ['check_credential', 'test_draft'], true);
-            $portalResponse['fragments'] = $portalResponse['ok'] && !$inspection ? ['portal-view'] : [];
         }
         if ($section === 'mcp-ssh' && $operation === 'probe_host') {
             $portalResponse['fragments'] = [];
@@ -673,7 +657,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || $isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-memory', 'mcp-vintem', 'mcp-cloudflare', 'mcp-nfse', 'hosts', 'agendamentos'], true);
+$enabled = $isPublicationSettings || $isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
     case 'notas':
@@ -778,17 +762,6 @@ switch ($section) {
             }
         } catch (RuntimeException $error) {
             $mcpSshError = $error->getMessage();
-        }
-        break;
-    case 'mcp-cloudflare':
-        $mcpCloudflareState = [];
-        $mcpCloudflareError = null;
-        try {
-            if ($portalResponse === null || $portalResponse['fragments'] !== []) {
-                $mcpCloudflareState = mcpCloudflareCall($root, $instance, 'status');
-            }
-        } catch (RuntimeException $error) {
-            $mcpCloudflareError = $error->getMessage();
         }
         break;
     case 'mcp-vintem':

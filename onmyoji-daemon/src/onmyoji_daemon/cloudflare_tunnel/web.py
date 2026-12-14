@@ -86,6 +86,7 @@ ACTIONS = {
     "test_saved_account": ("alias", "revision", "credential_profile", "credential_entry_path"),
     "delete_account": ("alias", "revision", "confirm", "delete_keepass"),
     "delete_zone": ("alias", "revision", "confirm"),
+    "save_mcp_scope": ("accounts", "zones", "revision", "confirm"),
     "register_tunnel": (*TUNNEL_REGISTRATION_FIELDS, "tunnel_id"),
     **{action: spec[1] for action, spec in MANAGEMENT_ACTIONS.items()},
 }
@@ -1030,14 +1031,7 @@ class CloudflareWebSetup:
 
     def _assert_account_entry_unused(self, catalog: CloudflareManagementCatalog, state: dict[str, Any], key: str, profile: str,
                                      removal: KeePassEntryRemoval) -> None:
-        try:
-            profiles = McpConfiguration(self.root).cloudflare().get("profiles", {})
-            if not isinstance(profiles, dict) or any(not isinstance(item, dict) for item in profiles.values()):
-                raise McpConfigurationError("Configure os perfis do MCP Cloudflare.")
-        except McpConfigurationError:
-            raise TunnelError("keepass_reference_unverified", "Não foi possível verificar as referências ao KeePass nos perfis do MCP Cloudflare.") from None
-        references = [*catalog.other_credential_references(state, key),
-                      *((item.get("credential_profile", ""), item.get("credential_entry_path", "")) for item in profiles.values())]
+        references = catalog.other_credential_references(state, key)
         selected = removal.entry_path.lstrip("/")
         title = selected.rpartition("/")[2]
         credentials = self.credentials
@@ -1052,7 +1046,7 @@ class CloudflareWebSetup:
             except CredentialError:
                 raise TunnelError("keepass_reference_unverified", "Não foi possível verificar se outro perfil usa a mesma entrada KeePass.") from None
             if shares_database:
-                raise TunnelError("keepass_entry_in_use", "Outra conta, zona, publicação ou perfil MCP usa essa entrada KeePass. Desmarque a exclusão da entrada para remover apenas a conta.")
+                raise TunnelError("keepass_entry_in_use", "Outra conta ou zona Cloudflare usa essa entrada KeePass. Desmarque a exclusão da entrada para remover apenas a conta.")
 
     def _delete_account(self, payload: dict[str, Any]) -> dict[str, Any]:
         revision = payload.get("revision")
@@ -1150,6 +1144,11 @@ class CloudflareWebSetup:
             return self._delete_account(payload)
         if action == "delete_zone":
             return self._delete_zone(payload)
+        if action == "save_mcp_scope":
+            CloudflareManagementCatalog(self.root).save_mcp_scope(
+                payload.get("accounts"), payload.get("zones"), payload.get("revision"),
+            )
+            return {"saved": True}
         if action == "register_tunnel":
             definition = payload.copy()
             identifier = _field(definition, "tunnel_id", 36).lower()

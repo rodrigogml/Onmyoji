@@ -82,7 +82,7 @@ def test_mcp_menu_no_longer_offers_vault_management(tmp_path, monkeypatch, capsy
 
 
 @pytest.mark.parametrize("cancel", ["x", "\x1b"])
-@pytest.mark.parametrize(("action", "title"), [("vault", "keepass"), ("cloudflare", "zonas e registros dns")])
+@pytest.mark.parametrize(("action", "title"), [("vault", "keepass")])
 def test_configuration_cli_opens_without_site_packages_or_mcp_sdk(tmp_path, cancel, action, title):
     """As seções de configuração abrem no Python-base da instância."""
     completed = subprocess.run([sys.executable, "-S", "-B", str(SCRIPT), "--onmyoji-root", str(tmp_path), "--action", action], input=cancel + "\n", text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=15, check=False)

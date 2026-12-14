@@ -27,7 +27,7 @@ from setupOnmyoji import Ui, alert, flow_choice, flow_heading, install_linux_pac
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError, cloudflare_revision, memory_configuration_revision, ssh_revision
+from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError, memory_configuration_revision, ssh_revision
 from onmyoji_daemon.config_publication import apply_shared_file_mode, operational_file_mode
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
 from onmyoji_daemon.mcp.credentials import profile_operations as keepass_profiles
@@ -39,8 +39,6 @@ from onmyoji_daemon.mcp.credentials.profile_operations import (
 from onmyoji_daemon.mcp.todoist import TodoistError, TodoistService
 from onmyoji_daemon.mcp.omie import OmieError, OmieService
 from onmyoji_daemon.mcp.btg import BtgError, BtgService
-from onmyoji_daemon.mcp.cloudflare import CloudflareError, CloudflareService
-from onmyoji_daemon.mcp.cloudflare.credentials import entry_prefix as cloudflare_entry_prefix, token_update as cloudflare_token_update
 from onmyoji_daemon.mcp.reconciliation import McpReconciliationError
 from onmyoji_daemon.mcp.eccovox import EccoVoxError, EccoVoxService
 from onmyoji_daemon.mcp.eccovox.service import valid_base_url
@@ -990,147 +988,6 @@ def omie_menu(config: McpConfiguration) -> None:
             try: config.save_omie(data); result(True, "Perfil Omie atualizado.")
             except McpConfigurationError as error: result(False, str(error))
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil Omie", names, manage_omie_profile)
-        else:
-            alert("Opção inválida. Escolha uma das alternativas ou cancele.")
-
-
-class CloudflareSetupUpdate:
-    """Mantém a revisão e adia a escrita da credencial até a confirmação do perfil."""
-
-    def __init__(self, config: McpConfiguration, data: dict):
-        self.config = config
-        self.data = data
-        self.revision = cloudflare_revision(data)
-        self.credential_update = None
-
-    def prepare_token(self, vault: str, entry: str, token: str, *, replace: bool) -> None:
-        self.credential_update = cloudflare_token_update(
-            KeePassCredentialResolver(self.config.root), vault, entry, token, replace=replace,
-        )
-
-    def save(self, message: str) -> bool:
-        try:
-            self.config.save_cloudflare(self.data, expected_revision=self.revision, credential_update=self.credential_update)
-        except (McpConfigurationError, McpReconciliationError, CredentialError, CloudflareError) as error:
-            result(False, str(error))
-            return False
-        except (OSError, ValueError):
-            result(False, "Não foi possível gravar a configuração Cloudflare.")
-            return False
-        result(True, message)
-        return True
-
-
-def manage_cloudflare_profile(config: McpConfiguration, name: str) -> None:
-    """Mantém o operador no perfil Cloudflare até voltar ou removê-lo."""
-    while True:
-        data = config.cloudflare()
-        profile = data["profiles"].get(name)
-        if not isinstance(profile, dict):
-            return
-        update = CloudflareSetupUpdate(config, data)
-        profile_screen("MCP · Perfil Cloudflare", name, profile)
-        item("1.", "Alterar perfil de vault")
-        item("2.", "Alterar entrada e API Token")
-        item("3.", "Alterar descrição")
-        item("4.", "Alterar Zone ID padrão", profile.get("zone_id") or "não definido")
-        item("5.", "Habilitar")
-        item("6.", "Desabilitar")
-        item("7.", "Testar conexão")
-        item("8.", "Remover perfil")
-        item("X.", "Voltar")
-        action = prompt("Opção: ").strip().casefold()
-        if action in {"x", "\x1b"}:
-            return
-        if action == "1":
-            vault = select("Escolha o perfil de vault", config.vault_profile_names())
-            if not vault:
-                continue
-            credential = configure_vault_password_entry(config, vault, profile["credential_entry_path"], "Cloudflare",
-                                                        save_password=update.prepare_token)
-            if credential is None:
-                continue
-            profile["credential_profile"] = vault
-            profile["credential_entry_path"], profile["credential_field"] = credential
-        elif action == "2":
-            entry = ask("Entrada KeePass do API Token", profile["credential_entry_path"], True)
-            if not entry:
-                continue
-            credential = configure_vault_password_entry(config, profile["credential_profile"], entry, "Cloudflare",
-                                                        save_password=update.prepare_token)
-            if credential is None:
-                continue
-            profile["credential_entry_path"], profile["credential_field"] = credential
-        elif action == "3":
-            description = ask("Descrição", profile["description"], True)
-            if not description:
-                continue
-            profile["description"] = description
-        elif action == "4":
-            zone_id = ask("Zone ID padrão (opcional)", profile.get("zone_id", ""))
-            if zone_id is None:
-                continue
-            profile["zone_id"] = zone_id
-        elif action == "5":
-            profile["enabled"] = True
-        elif action == "6":
-            profile["enabled"] = False
-        elif action == "7":
-            try:
-                result(CloudflareService(config.root).test_connection(name)["authenticated"], "Conexão confirmada.")
-            except CloudflareError as error:
-                result(False, str(error))
-            continue
-        elif action == "8":
-            confirmation = ask("Digite REMOVER para confirmar", required=True)
-            if confirmation is None or confirmation.casefold() != "remover":
-                result(False, "Perfil Cloudflare não removido.")
-                continue
-            del data["profiles"][name]
-            if update.save("Perfil Cloudflare removido."):
-                return
-            continue
-        else:
-            alert("Opção inválida. Escolha uma das alternativas ou cancele.")
-            continue
-        update.save("Perfil Cloudflare atualizado.")
-
-
-def cloudflare_menu(config: McpConfiguration) -> None:
-    """Configura perfis Cloudflare que compartilham o cofre MCP."""
-    while True:
-        data = config.cloudflare(); names = sorted(data["profiles"]); status = "ATIVA" if config.cloudflare_tool_available() else "inativa"
-        screen("MCP · Cloudflare", f"Zonas e registros DNS · {status}")
-        item("1.", "Criar perfil")
-        item("2.", "Gerenciar perfil", f"{len(names)} configurado(s)")
-        item("X.", "Voltar")
-        choice = prompt("Opção: ").strip().casefold()
-        if choice in {"x", "\x1b"}:
-            return
-        if choice == "1":
-            update = CloudflareSetupUpdate(config, data)
-            name = ask_new_profile_name("Nome do perfil Cloudflare", data["profiles"]); vault = select("Escolha o perfil de vault", config.vault_profile_names())
-            if not name or not vault or name in data["profiles"]:
-                result(False, "Nome inválido, repetido ou retorno solicitado.")
-                continue
-            entry = ask("Entrada KeePass do API Token", f"{cloudflare_entry_prefix(config.root)}{name}:ApiToken", True)
-            if not entry:
-                result(False, "Perfil Cloudflare inválido.")
-                continue
-            credential = configure_vault_password_entry(config, vault, entry, "Cloudflare", save_password=update.prepare_token)
-            if credential is None:
-                continue
-            entry, field = credential
-            description = ask("Descrição de quando utilizar este perfil", required=True)
-            if not description:
-                result(False, "Perfil Cloudflare inválido.")
-                continue
-            zone_id = ask("Zone ID padrão (opcional)")
-            if zone_id is None:
-                continue
-            data["profiles"][name] = {"enabled": True, "description": description, "credential_profile": vault, "credential_entry_path": entry, "credential_field": field, "zone_id": zone_id}
-            update.save("Perfil Cloudflare atualizado.")
-        elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil Cloudflare", names, manage_cloudflare_profile)
         else:
             alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
@@ -2888,7 +2745,6 @@ def integrations_menu(config: McpConfiguration) -> None:
         todoist_profiles = config.todoist()["profiles"]
         omie_profiles = config.omie()["profiles"]
         btg_profiles = config.btg()["profiles"]
-        cloudflare_profiles = config.cloudflare()["profiles"]
         eccovox_profiles = config.eccovox()["profiles"]
         forward_email_profiles = config.forward_email()["profiles"]
         notion_profiles = config.notion()["profiles"]
@@ -2908,7 +2764,6 @@ def integrations_menu(config: McpConfiguration) -> None:
         integration_item("2.", "Omie", omie_profiles)
         integration_item("3.", "BTG Empresas", btg_profiles)
         integration_item("4.", "EccoVox", eccovox_profiles)
-        integration_item("5.", "Cloudflare", cloudflare_profiles)
         integration_item("6.", "Forward Email", forward_email_profiles)
         integration_item("7.", "Notion", notion_profiles)
         integration_item("8.", "AWS", aws_profiles)
@@ -2937,8 +2792,6 @@ def integrations_menu(config: McpConfiguration) -> None:
             btg_menu(config)
         elif choice == "4":
             eccovox_menu(config)
-        elif choice == "5":
-            cloudflare_menu(config)
         elif choice == "6":
             forward_email_menu(config)
         elif choice == "7":
@@ -2984,17 +2837,16 @@ def menu(root: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Abre as integrações, os cofres ou os perfis DNS sem instalar o SDK MCP."""
+    """Abre as integrações ou os cofres sem instalar o SDK MCP."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--onmyoji-root", type=Path, default=ROOT)
-    parser.add_argument("--action", choices=["menu", "vault", "cloudflare"], default="menu")
+    parser.add_argument("--action", choices=["menu", "vault"], default="menu")
     args = parser.parse_args(argv)
     root = args.onmyoji_root.resolve()
     if args.action == "menu":
         return menu(root)
-    section = vault_profiles_menu if args.action == "vault" else cloudflare_menu
     try:
-        section(McpConfiguration(root))
+        vault_profiles_menu(McpConfiguration(root))
     except McpConfigurationError as error:
         result(False, str(error))
         return 2

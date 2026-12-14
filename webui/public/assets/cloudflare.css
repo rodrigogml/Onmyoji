@@ -45,7 +45,7 @@
 @media (max-width: 540px) {
     .cloudflare-tablist {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         gap: 0.2rem;
         overflow-x: visible;
     }
@@ -60,6 +60,12 @@
 
     .cloudflare-tab svg {
         display: none;
+    }
+}
+
+@media (max-width: 450px) {
+    .cloudflare-tablist {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 }
 
@@ -413,4 +419,25 @@
     background: var(--field);
     color: var(--muted);
     cursor: default;
+}
+
+.cloudflare-mcp-form {
+    display: grid;
+    gap: 1rem;
+    justify-items: start;
+}
+
+.cloudflare-mcp-form fieldset {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding: 0.75rem 1rem;
+}
+
+.cloudflare-mcp-form label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding-block: 0.25rem;
+    overflow-wrap: anywhere;
 }

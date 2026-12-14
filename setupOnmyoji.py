@@ -3842,14 +3842,12 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
 
     def cloudflare_menu() -> None:
         while True:
-            screen("Cloudflare", "Perfis DNS e inventário da instância")
-            item("D.", "Perfis DNS", "Zonas e registros DNS da integração Cloudflare")
+            screen("Cloudflare", "Inventário da instância")
             item("C.", "Catálogo Cloudflare", "Contas, zonas, hostnames, origens e túneis")
             item("X.", "Voltar")
             choice = prompt("Opção: ").strip().casefold()
             if choice in {"x", "\x1b"}: return
-            if choice == "d": launch_mcp_configuration_menu(root, "cloudflare", "Cloudflare DNS")
-            elif choice == "c": cloudflare_catalog_menu(root)
+            if choice == "c": cloudflare_catalog_menu(root)
             else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
     def miniapps_publications() -> None:

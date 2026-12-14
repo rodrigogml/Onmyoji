@@ -114,11 +114,21 @@ class CloudflareClient:
 
     def _call(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
         payload = json.dumps(body).encode("utf-8") if body is not None else None
+        return self._request(method, path, payload)
+
+    def _request(self, method: str, path: str, payload: bytes | None, *,
+                 content_type: str = "application/json", plain_text: bool = False) -> Any:
         token = self.dns_token if self.dns_token is not None and path.startswith("/zones/") else self.token
-        request = urllib.request.Request(self.base_url + path, data=payload, headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"}, method=method)
+        headers = {"Authorization": "Bearer " + token, "Content-Type": content_type}
+        if plain_text:
+            headers["Accept"] = "text/plain"
+        request = urllib.request.Request(self.base_url + path, data=payload, headers=headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                value = json.loads(response.read())
+                content = response.read()
+                if plain_text:
+                    return content.decode("utf-8")
+                value = json.loads(content)
         except urllib.error.HTTPError as error:
             try:
                 remote_error = json.loads(error.read(4096))

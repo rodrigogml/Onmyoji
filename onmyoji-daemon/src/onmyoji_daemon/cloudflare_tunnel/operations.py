@@ -54,7 +54,8 @@ class TunnelOperations:
         with self.lock:
             return self.active is not None
 
-    def start(self, name: str, action: Callable[[Callable[[str], None]], Any]) -> dict[str, Any]:
+    def start(self, name: str, action: Callable[[Callable[[str], None]], Any], *,
+              scope: dict[str, str] | None = None) -> dict[str, Any]:
         """Agenda trabalho ou lança operation_in_progress sem iniciar outra mutação."""
         with self.lock:
             if self.closed:
@@ -63,6 +64,8 @@ class TunnelOperations:
                 raise TunnelError("operation_in_progress", "Já existe uma operação administrativa em execução.")
             identifier = uuid4().hex
             record = {"operation_id": identifier, "operation": name, "state": "queued", "created_at": time.time(), "progress": "aguardando execução"}
+            if scope is not None:
+                record["scope"] = scope
             self.records[identifier] = record
             # Retém um histórico limitado de resultados; o pedido ativo nunca é removido.
             for old in list(self.records)[:-100]:

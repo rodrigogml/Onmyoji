@@ -1,4 +1,4 @@
-"""Ferramentas explícitas para Gateway e Cloudflare Tunnel independentes."""
+"""Ferramentas explícitas para administração do Gateway."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -36,10 +36,6 @@ class PublicationToolRegistry:
             "gateway.status": ("Consulta disponibilidade local, listeners e publicação externa.", False, {}, []),
             "gateway.configure": ("Configura a porta HTTPS local do Gateway; reinicie para aplicar.", True, {"http_port": {"type": "integer", "minimum": 1, "maximum": 65535}}, ["http_port"]),
             "gateway.listeners_list": ("Lista as reservas de primeiro segmento do Gateway.", False, {}, []),
-            "cloudflare_management.status": ("Lista contas, zonas, hostnames, túneis externos e conectores cadastrados.", False, {}, []),
-            "cloudflare_management.list_tunnels": ("Consulta túneis da conta cadastrada, com indicação de recursos reservados.", False, {"account": alias}, ["account"]),
-            "cloudflare_management.operation_status": ("Consulta o progresso ou resultado de uma operação de túnel externo.", False,
-                {"operation_id": identifier}, ["operation_id"]),
         }
         for action in ("inspect", "enable", "disable", "remove", "restore"):
             tools["gateway.listeners_" + action] = ("Administra uma reserva de path pelo Gateway: " + action + ".", action != "inspect", {"path_prefix": {"type": "string", "minLength": 1}, "owner": {"type": "string"}}, ["path_prefix"])
@@ -73,8 +69,6 @@ class PublicationToolRegistry:
         params = dict(arguments)
         if action in {"start", "stop", "restart", "enable", "disable"}:
             method, params = action, {"service": service}
-        elif service == "cloudflare-management":
-            method = service + "." + ("operations.status" if action == "operation_status" else action.replace("_", "-"))
         else:
             action = action.replace("listeners_", "listeners.").replace("install_cloudflared", "install-cloudflared").replace("update_cloudflared", "update-cloudflared").replace("rollback_cloudflared", "rollback-cloudflared").replace("operation_status", "operations.status")
             method = service + "." + action

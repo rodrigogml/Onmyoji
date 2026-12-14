@@ -1,217 +1,213 @@
+"""Contrato MCP no catálogo Cloudflare e transporte DNS."""
 from __future__ import annotations
 
+from io import BytesIO
 import json
-from pathlib import Path
-from unittest.mock import Mock
+from types import SimpleNamespace
 
 import pytest
 
+from onmyoji_daemon.cloudflare_tunnel.exception import TunnelError
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
-from onmyoji_daemon.mcp.cloudflare import CloudflareError, CloudflareService
-from onmyoji_daemon.mcp.cloudflare.credentials import token_update
+from onmyoji_daemon.cloudflare_tunnel.management.service import CloudflareManagementService
+from onmyoji_daemon.cloudflare_tunnel.web import CloudflareWebSetup
 from onmyoji_daemon.mcp.cloudflare.tools import CloudflareToolRegistry
-from onmyoji_daemon.mcp.configuration import McpConfiguration, cloudflare_revision
-from onmyoji_daemon.mcp.credentials import KeePassCredentialResolver
 
 
-class Response:
-    def __init__(self, payload):
-        self.payload = payload
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_args):
-        return False
-
-    def read(self):
-        return json.dumps(self.payload).encode("utf-8")
-
-
-def configured_service(tmp_path, *, zone_id="zone-default"):
-    configuration = McpConfiguration(tmp_path)
-    document = configuration.cloudflare()
-    document["profiles"]["dns"] = {"enabled": True, "description": "DNS público.", "credential_profile": "vault", "credential_entry_path": "APIs/Cloudflare/dns", "credential_field": "password", "zone_id": zone_id}
-    configuration.save_cloudflare(document)
-    credentials = Mock()
-    credentials.resolve.return_value = "private-token"
-    return CloudflareService(tmp_path, credentials), credentials
-
-
-def test_list_zones_uses_bearer_token_and_query_without_exposing_it(tmp_path, monkeypatch):
-    service, credentials = configured_service(tmp_path)
-    requests = []
-
-    def open_request(request, timeout):
-        requests.append((request, timeout))
-        return Response({"success": True, "result": [{"id": "zone-1", "name": "example.test"}]})
-
-    monkeypatch.setattr("onmyoji_daemon.mcp.cloudflare.service.urlopen", open_request)
-    result = service.invoke("dns", "list_zones", {"query": {"name": "example.test"}})
-
-    assert result == {"data": [{"id": "zone-1", "name": "example.test"}]}
-    assert requests[0][0].full_url.endswith("/zones?name=example.test")
-    assert requests[0][0].get_header("Authorization") == "Bearer private-token"
-    credentials.resolve.assert_called_once_with("vault", "APIs/Cloudflare/dns", "password")
-    assert "private-token" not in repr(result)
-
-
-def test_dns_operations_use_profile_zone_and_require_write_confirmation(tmp_path, monkeypatch):
-    service, _ = configured_service(tmp_path)
-    requests = []
-    monkeypatch.setattr("onmyoji_daemon.mcp.cloudflare.service.urlopen", lambda request, timeout: requests.append(request) or Response({"success": True, "result": {"id": "record-1"}}))
-
-    with pytest.raises(CloudflareError, match="confirm=true"):
-        service.invoke("dns", "create_dns_record", {"body": {"type": "A", "name": "www", "content": "192.0.2.1"}})
-    result = service.invoke("dns", "create_dns_record", {"body": {"type": "A", "name": "www", "content": "192.0.2.1"}, "confirm": True})
-
-    assert result == {"data": {"id": "record-1"}}
-    assert requests[0].full_url.endswith("/zones/zone-default/dns_records")
-    assert requests[0].method == "POST"
-
-
-def test_record_identifier_and_zone_are_validated_before_credentials(tmp_path):
-    service, credentials = configured_service(tmp_path, zone_id="")
-
-    with pytest.raises(CloudflareError, match="zone_id"):
-        service.invoke("dns", "list_dns_records", {})
-    with pytest.raises(CloudflareError, match="record_id"):
-        service.invoke("dns", "get_dns_record", {"zone_id": "zone-1"})
-    credentials.resolve.assert_not_called()
-
-
-def test_connection_requires_a_zone_list(tmp_path, monkeypatch):
-    service, _ = configured_service(tmp_path)
-    monkeypatch.setattr("onmyoji_daemon.mcp.cloudflare.service.urlopen", lambda *_args, **_kwargs: Response({"success": True, "result": []}))
-
-    assert service.test_connection("dns") == {"profile": "dns", "authenticated": True}
-
-
-def test_catalog_tracks_enabled_profiles_and_rejects_old_setup_revision(tmp_path):
-    service, _ = configured_service(tmp_path)
-    config = McpConfiguration(service.root)
-    config.credentials_path.write_text(
-        'schema_version = 1\n[vaults.test]\n[profiles.vault]\nvault = "test"\n', encoding="utf-8",
-    )
-    registry = CloudflareToolRegistry(config)
-    earlier = config.cloudflare()
-    assert registry.definitions()[0]["name"] == "cloudflare.list_zones"
-    document = config.cloudflare()
-    document["profiles"]["second"] = {**document["profiles"]["dns"], "description": "Outra zona"}
-    config.save_cloudflare(document, expected_revision=cloudflare_revision(earlier))
-    assert registry.definitions()[0]["name"] == "cloudflare.list_profiles"
-    with pytest.raises(CloudflareError, match="mudaram"):
-        config.save_cloudflare(earlier, expected_revision=cloudflare_revision(earlier))
-    for profile in document["profiles"].values():
-        profile["enabled"] = False
-    config.save_cloudflare(document)
-    assert registry.definitions() == []
-
-
-def test_cloudflare_restores_vault_if_profile_publication_fails(tmp_path, monkeypatch):
-    pykeepass = pytest.importorskip("pykeepass")
-    service, _ = configured_service(tmp_path)
-    config = McpConfiguration(service.root)
-    resolver = KeePassCredentialResolver(config.root)
-    database = Path(tmp_path) / "test.kdbx"
-    vault = pykeepass.create_database(database, password="fixture")
-    vault.add_entry(vault.root_group, "Cloudflare", "", "token-anterior", notes="Preservar")
-    vault.save()
-    original = database.read_bytes()
-    monkeypatch.setattr(resolver, "_managed_field", lambda *_: (database, "fixture", "Cloudflare", "Password"))
-
-    def fail_publication(*_):
-        raise OSError("falha simulada")
-
-    monkeypatch.setattr(config, "_save", fail_publication)
-    document = config.cloudflare()
-    previous_revision = cloudflare_revision(document)
-    document["profiles"]["dns"]["description"] = "Novo texto"
-    with pytest.raises(OSError, match="falha simulada"):
-        config.save_cloudflare(document, expected_revision=previous_revision,
-                               credential_update=token_update(resolver, "vault", "Cloudflare", "token-novo", replace=True))
-    assert database.read_bytes() == original
-    assert cloudflare_revision(config.cloudflare()) == previous_revision
-
-
-def test_cloudflare_failure_is_sanitized(tmp_path, monkeypatch):
-    service, _ = configured_service(tmp_path)
-    monkeypatch.setattr("onmyoji_daemon.mcp.cloudflare.service.urlopen", lambda *_args, **_kwargs: Response({"success": False, "errors": [{"message": "private upstream detail"}]}))
-
-    with pytest.raises(CloudflareError, match="recusou") as raised:
-        service.invoke("dns", "list_zones", {})
-    assert "private upstream detail" not in str(raised.value)
-
-
-def test_registered_tunnel_hostname_cannot_be_changed_in_dns_mcp(tmp_path, monkeypatch):
-    service, credentials = configured_service(tmp_path)
-    from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
-
-    with CloudflareManagementCatalog(tmp_path).transaction() as state:
-        state["zones"]["example"] = {"zone_id": "zone-default", "domain": "example.test"}
-        state["tunnels"]["apps"] = {"zone": "example", "hostname": "apps.example.test"}
-    with pytest.raises(CloudflareError) as create:
-        service.invoke("dns", "create_dns_record", {
-            "confirm": True, "body": {"name": "Apps.Example.Test.", "type": "CNAME"},
-        })
-    assert create.value.code == "managed_dns_record"
-    credentials.resolve.assert_not_called()
-
-    request = Mock(return_value=Response({"success": True, "result": {"name": "apps.example.test"}}))
-    monkeypatch.setattr("onmyoji_daemon.mcp.cloudflare.service.urlopen", request)
-    with pytest.raises(CloudflareError) as update:
-        service.invoke("dns", "update_dns_record", {
-            "confirm": True, "record_id": "tunnel-record", "body": {"name": "other.example.test"},
-        })
-    assert update.value.code == "managed_dns_record"
-    assert request.call_count == 1
-    assert request.call_args.args[0].method == "GET"
+PUBLIC_ID = "a" * 32
+PRIVATE_ID = "b" * 32
+RECORD_ID = "c" * 32
+MANAGED_ID = "d" * 32
 
 
 @pytest.fixture
-def managed_route(tmp_path):
+def catalog(tmp_path):
     catalog = CloudflareManagementCatalog(tmp_path)
-    with catalog.transaction() as state:
-        state["zones"]["default"] = {"zone_id": "zone-default", "domain": "example.test"}
-        state["routes"]["dashboard.example.test"] = {
-            "zone": "default", "hostname": "dashboard.example.test", "dns_record_id": "dashboard-id",
-        }
+    for account, account_id in (("principal", "1" * 32), ("privada", "2" * 32)):
+        catalog.save("account", {"alias": account, "account_id": account_id, "credential_profile": "cofre",
+                                 "credential_entry_path": f"Contas/{account}", "confirm": True})
+    for zone, account, zone_id in (("publica", "principal", PUBLIC_ID), ("interna", "principal", PRIVATE_ID),
+                                    ("privada", "privada", "3" * 32)):
+        data = {"alias": zone, "account": account, "zone_id": zone_id, "domain": f"{zone}.example",
+                "credential_source": "account", "confirm": True}
+        if zone == "publica":
+            data.update(credential_source="zone", credential_profile="cofre", credential_entry_path="Zonas/Publica")
+        catalog.save("zone", data)
+    return catalog
 
 
-def test_managed_route_blocks_record_id_and_dns_name_before_credentials(tmp_path, managed_route):
-    service, credentials = configured_service(tmp_path)
-    with pytest.raises(CloudflareError) as delete:
-        service.invoke("dns", "delete_dns_record", {"confirm": True, "record_id": "dashboard-id"})
-    assert delete.value.code == "managed_dns_record"
-    with pytest.raises(CloudflareError) as replace:
-        service.invoke("dns", "replace_dns_record", {
-            "confirm": True, "record_id": "unrelated", "body": {"name": "dashboard"},
-        })
-    assert replace.value.code == "managed_dns_record"
-    credentials.resolve.assert_not_called()
+def publish(catalog, accounts=("principal",), zones=("publica",)):
+    catalog.save_mcp_scope(list(accounts), list(zones), catalog.read()["revision"])
 
 
-def test_protected_zone_allows_changes_to_other_records_and_blocks_unvalidated_import(tmp_path, monkeypatch, managed_route):
-    service, _ = configured_service(tmp_path)
-    requests = []
+def test_tools_are_opt_in_and_use_the_current_scope(catalog):
+    registry = CloudflareToolRegistry(catalog.root)
+    assert registry.definitions() == []
+    publish(catalog, zones=())
+    assert {tool["name"] for tool in registry.definitions()} == {
+        "cloudflare.status", "cloudflare.list_tunnels", "cloudflare.operation_status",
+    }
+
+    publish(catalog)
+    tools = {tool["name"]: tool["input_schema"] for tool in registry.definitions()}
+    assert len(tools) == 14
+    assert tools["cloudflare.get_zone"]["properties"]["zone"]["enum"] == ["publica"]
+    assert tools["cloudflare.list_tunnels"]["properties"]["account"]["enum"] == ["principal"]
+    assert registry.call("cloudflare.list_zones", {}) == {"data": [
+        {"alias": "publica", "domain": "publica.example", "account": "principal", "zone_id": PUBLIC_ID},
+    ]}
+    for name, arguments in (
+        ("cloudflare.get_zone", {"zone": "interna"}),
+        ("cloudflare.list_tunnels", {"account": "privada"}),
+        ("cloudflare.list_zones", {"account": "privada"}),
+    ):
+        with pytest.raises(TunnelError) as denied:
+            registry.call(name, arguments)
+        assert denied.value.code == "mcp_resource_unavailable"
+
+    publish(catalog, accounts=(), zones=())
+    with pytest.raises(TunnelError, match="indisponível"):
+        registry.call("cloudflare.get_zone", {"zone": "publica"})
+
+
+def test_mcp_scope_save_is_revisioned_and_requires_the_zone_account(catalog):
+    setup = CloudflareWebSetup(catalog.root)
+    revision = catalog.read()["revision"]
+    payload = {"accounts": ["principal"], "zones": ["privada"], "revision": revision, "confirm": True}
+    with pytest.raises(TunnelError) as invalid:
+        setup.perform("save_mcp_scope", payload)
+    assert invalid.value.code == "mcp_account_required"
+    assert catalog.status()["mcp"] == {"accounts": [], "zones": []}
+
+    payload["zones"] = ["publica"]
+    assert setup.perform("save_mcp_scope", payload) == {"saved": True}
+    assert catalog.status()["mcp"] == {"accounts": ["principal"], "zones": ["publica"]}
+    with pytest.raises(TunnelError) as stale:
+        setup.perform("save_mcp_scope", {**payload, "zones": []})
+    assert stale.value.code == "stale_config"
+    assert catalog.status()["mcp"]["zones"] == ["publica"]
+
+
+def test_editing_or_recreating_a_zone_needs_a_new_selection(catalog):
+    publish(catalog, zones=("publica", "interna"))
+    catalog.save("zone", {"alias": "publica", "account": "principal", "zone_id": "e" * 32,
+                          "domain": "new.example", "credential_source": "account", "confirm": True})
+    catalog.delete_zone("interna", catalog.read()["revision"])
+    catalog.save("zone", {"alias": "interna", "account": "principal", "zone_id": PRIVATE_ID,
+                          "domain": "interna.example", "credential_source": "account", "confirm": True})
+
+    assert catalog.status()["mcp"] == {"accounts": ["principal"], "zones": []}
+
+
+@pytest.fixture
+def api(monkeypatch):
+    requests, resolved = [], []
+
+    def resolve(*args):
+        resolved.append(args)
+        return "test-token"
 
     def open_request(request, timeout):
-        requests.append((request.method, request.full_url))
-        return Response({"success": True, "result": {"name": "other.example.test"}})
+        requests.append(request)
+        path = request.full_url.split("?")[0]
+        if path.endswith("/export"):
+            return BytesIO(b"test.example. 300 IN A 192.0.2.3\n")
+        result = {"name": "regular.publica.example"}
+        return BytesIO(json.dumps({"success": True, "result": result}).encode())
 
-    monkeypatch.setattr("onmyoji_daemon.mcp.cloudflare.service.urlopen", open_request)
-    body = {"file": "other 3600 IN A 192.0.2.1"}
-    with pytest.raises(CloudflareError) as import_error:
-        service.invoke("dns", "import_dns_records", {"confirm": True, "body": body})
-    assert import_error.value.code == "managed_dns_import"
-    assert requests == []
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.dns.KeePassCredentialResolver",
+                        lambda _root: SimpleNamespace(resolve=resolve))
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.client.urllib.request.urlopen", open_request)
+    return requests, resolved
 
-    service.invoke("dns", "delete_dns_record", {"confirm": True, "record_id": "other-id"})
-    service.invoke("dns", "delete_dns_record", {"confirm": True, "zone_id": "different", "record_id": "dashboard-id"})
-    service.invoke("dns", "import_dns_records", {"confirm": True, "zone_id": "different", "body": body})
-    assert requests == [
-        ("GET", "https://api.cloudflare.com/client/v4/zones/zone-default/dns_records/other-id"),
-        ("DELETE", "https://api.cloudflare.com/client/v4/zones/zone-default/dns_records/other-id"),
-        ("DELETE", "https://api.cloudflare.com/client/v4/zones/different/dns_records/dashboard-id"),
-        ("POST", "https://api.cloudflare.com/client/v4/zones/different/dns_records/import"),
-    ]
+
+@pytest.mark.parametrize(("operation", "method", "suffix", "arguments"), [
+    ("get_zone", "GET", "", {}),
+    ("list_dns_records", "GET", "/dns_records?type=TXT", {"query": {"type": "TXT"}}),
+    ("get_dns_record", "GET", f"/dns_records/{RECORD_ID}", {"record_id": RECORD_ID}),
+    ("create_dns_record", "POST", "/dns_records", {"body": {"name": "record"}, "confirm": True}),
+    ("update_dns_record", "PATCH", f"/dns_records/{RECORD_ID}", {"record_id": RECORD_ID, "body": {"ttl": 300}, "confirm": True}),
+    ("replace_dns_record", "PUT", f"/dns_records/{RECORD_ID}", {"record_id": RECORD_ID, "body": {"name": "record"}, "confirm": True}),
+    ("delete_dns_record", "DELETE", f"/dns_records/{RECORD_ID}", {"record_id": RECORD_ID, "confirm": True}),
+    ("get_dns_usage", "GET", "/dns_records/usage", {}),
+])
+def test_dns_operations_use_catalog_credential(catalog, api, operation, method, suffix, arguments):
+    publish(catalog)
+    registry = CloudflareToolRegistry(catalog.root)
+    assert registry.call(f"cloudflare.{operation}", {"zone": "publica", **arguments}) == {"data": {"name": "regular.publica.example"}}
+    requests, resolved = api
+    assert resolved == [("cofre", "Zonas/Publica", "password")]
+    request, = requests
+    assert request.full_url == f"https://api.cloudflare.com/client/v4/zones/{PUBLIC_ID}{suffix}"
+    assert request.get_method() == method
+    assert request.get_header("Authorization") == "Bearer test-token"
+
+
+def test_bind_formats_and_account_credential(catalog, api):
+    publish(catalog, zones=("interna",))
+    registry = CloudflareToolRegistry(catalog.root)
+    text = registry.call("cloudflare.export_dns_records", {"zone": "interna"})["data"]
+    assert text == "test.example. 300 IN A 192.0.2.3\n"
+    registry.call("cloudflare.import_dns_records", {"zone": "interna", "confirm": True, "body": {"file": text, "proxied": True}})
+    (exported, imported), resolved = api
+    assert exported.get_header("Accept") == "text/plain"
+    assert imported.get_header("Content-type").startswith("multipart/form-data; boundary=")
+    assert b'name="file"; filename="zone.txt"' in imported.data
+    assert text.encode() in imported.data
+    assert b'name="proxied"\r\n\r\ntrue\r\n' in imported.data
+    assert resolved == [("cofre", "Contas/principal", "password")] * 2
+
+
+def test_dns_writes_only_change_records_outside_managed_publications(catalog, api):
+    publish(catalog)
+    with catalog.transaction() as state:
+        state["tunnels"]["managed"] = {"zone": "publica", "hostname": "tunnel.publica.example", "dns_record_id": MANAGED_ID}
+    registry = CloudflareToolRegistry(catalog.root)
+    for operation, arguments, code in (
+        ("create_dns_record", {"body": {"name": "regular"}, "confirm": False}, "confirmation_required"),
+        ("create_dns_record", {"body": {"name": "tunnel"}, "confirm": True}, "managed_dns_record"),
+        ("update_dns_record", {"record_id": MANAGED_ID, "body": {"ttl": 10}, "confirm": True}, "managed_dns_record"),
+        ("import_dns_records", {"body": {"file": "text"}, "confirm": True}, "managed_dns_import"),
+        ("delete_dns_record", {"record_id": "../zones", "confirm": True}, "invalid_identifier"),
+    ):
+        with pytest.raises(TunnelError) as rejected:
+            registry.call(f"cloudflare.{operation}", {"zone": "publica", **arguments})
+        assert rejected.value.code == code
+    assert not api[0]
+
+    registry.call("cloudflare.delete_dns_record", {"zone": "publica", "record_id": RECORD_ID, "confirm": True})
+    assert [request.get_method() for request in api[0]] == ["GET", "DELETE"]
+
+
+def test_tunnel_operations_use_only_published_accounts_and_hide_admin_operations(catalog, monkeypatch):
+    publish(catalog)
+    service = CloudflareManagementService(catalog.root)
+    monkeypatch.setattr("onmyoji_daemon.cloudflare_tunnel.management.service.credential_client", lambda *_: SimpleNamespace(
+        tunnels=lambda account_id, **_kwargs: [{"account": account_id, "name": "tunnel"}],
+    ))
+    prefix = "cloudflare-management."
+    try:
+        status = service.rpc(prefix + "mcp.status", {})
+        assert status["accounts"] == [{"alias": "principal", "account_id": "1" * 32}]
+        assert [zone["alias"] for zone in status["zones"]] == ["publica"]
+        assert "credential_entry_path" not in str(status)
+        with pytest.raises(TunnelError, match="não está disponível"):
+            service.rpc(prefix + "mcp.list-tunnels", {"account": "privada"})
+
+        admin = service.operations.start("diagnose", lambda _: {"private": "result"})
+        service.operations.worker.join(5)
+        with pytest.raises(TunnelError, match="indisponível"):
+            service.rpc(prefix + "mcp.operation-status", {"operation_id": admin["operation_id"]})
+
+        queued = service.rpc(prefix + "mcp.list-tunnels", {"account": "principal"})
+        service.operations.worker.join(5)
+        params = {"operation_id": queued["operation_id"]}
+        result = service.rpc(prefix + "mcp.operation-status", params)
+        assert result["result"] == {"account": "principal", "tunnels": [{"account": "1" * 32, "name": "tunnel"}]}
+        assert "scope" not in queued and "scope" not in result
+
+        publish(catalog, accounts=("privada",), zones=())
+        with pytest.raises(TunnelError, match="indisponível"):
+            service.rpc(prefix + "mcp.operation-status", params)
+    finally:
+        service.close()

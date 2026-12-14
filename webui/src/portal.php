@@ -22,7 +22,8 @@ function portalPublicationFragments(string $action): array
         'inspect_binary', 'use_binary', 'install_binary', 'update_binary', 'uninstall_binary', 'rollback_binary' => [
             'cloudflare-executable-current', 'cloudflare-executable-selection', 'cloudflare-executable-install',
         ],
-        'save_account', 'delete_account', 'save_zone', 'delete_zone' => ['cloudflare-contas', 'cloudflare-tuneis', 'cloudflare-consultas'],
+        'save_account', 'delete_account', 'save_zone', 'delete_zone' => ['cloudflare-contas', 'cloudflare-tuneis', 'cloudflare-consultas', 'cloudflare-mcp'],
+        'save_mcp_scope' => ['cloudflare-contas', 'cloudflare-tuneis', 'cloudflare-mcp'],
         'diagnose_access' => ['cloudflare-contas'],
         'test_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic'],
         'repair_registered_tunnel' => ['cloudflare-registered-tunnel-diagnostic', 'cloudflare-tunnels', 'cloudflare-tunnel-editors'],

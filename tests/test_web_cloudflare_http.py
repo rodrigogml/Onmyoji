@@ -117,6 +117,15 @@ else:
         assert data['confirm'] is True and data['revision'] == catalog_revision
         assert any(account['alias'] == data['account'] for account in accounts)
         result = {'alias': data.get('alias', 'interno-exemplo-test'), 'saved': True}
+    elif action == 'save_mcp_scope':
+        status_path = request_path.with_name('status.json')
+        status = json.loads(status_path.read_text(encoding='utf-8'))
+        catalog = status['management']
+        assert catalog['revision'] == data['revision'] and data['confirm'] is True
+        catalog['mcp'] = {key: data[key] for key in ('accounts', 'zones')}
+        catalog['revision'] += 1
+        status_path.write_text(json.dumps(status), encoding='utf-8')
+        result = {'saved': True}
     elif action == 'list_tunnels':
         assert data == {'account': 'principal'}
         result = {'state': 'succeeded', 'result': {'account': data['account'],
@@ -378,7 +387,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
 
             assert 'href="?section=tuneis"' not in page
             assert page.index('href="?section=keepass"') < page.index('href="?section=codex"') < page.index('href="?section=cloudflare"')
-            assert re.findall(r'data-portal-tab="([^"]+)"', page) == ["executavel", "contas", "tuneis", "consultas"]
+            assert re.findall(r'data-portal-tab="([^"]+)"', page) == ["executavel", "contas", "tuneis", "consultas", "mcp"]
             layout = CloudflareLayout(page)
             assert layout.page_header and layout.compact_details
             executable_fragments = {
@@ -633,7 +642,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             request = json.loads(request_path.read_text(encoding="utf-8"))["data"]
             assert "account_id" not in request and "received_fixture_token" not in request
             reused = post_json(account_url, {"action": "cloudflare:save_account", **existing, "confirm": "1"})
-            assert reused["ok"] and reused["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis", "cloudflare-consultas"]
+            assert reused["ok"] and reused["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis", "cloudflare-consultas", "cloudflare-mcp"]
             assert all(VAULT_ACCOUNT_ID not in json.dumps(result) and API_TOKEN not in json.dumps(result) for result in (existing_check, checked, reused))
 
             with browser.open(account_url, timeout=5) as response:
@@ -960,7 +969,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
             unconfirmed_zone_deletion = post_json(account_url, zone_deletion, expected_status=422)
             assert not unconfirmed_zone_deletion["ok"] and request_path.read_bytes() == previous_request
             deleted_zone = post_json(account_url, zone_deletion | {"confirm": "1", "delete_keepass": "1"})
-            assert deleted_zone["ok"] and deleted_zone["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis", "cloudflare-consultas"]
+            assert deleted_zone["ok"] and deleted_zone["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis", "cloudflare-consultas", "cloudflare-mcp"]
             assert deleted_zone["message"] == {"kind": "success", "text": "Zona Cloudflare excluída do catálogo."}
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
                 "action": "delete_zone", "data": {"alias": "portal_interno", "revision": 6, "confirm": True},
@@ -973,7 +982,7 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 assert not refused["ok"] and request_path.read_bytes() == previous_request
 
             deleted = post_json(account_url, deletion | {"confirm": "1", **reference})
-            assert deleted["ok"] and deleted["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis", "cloudflare-consultas"]
+            assert deleted["ok"] and deleted["fragments"] == ["cloudflare-notice", "cloudflare-contas", "cloudflare-tuneis", "cloudflare-consultas", "cloudflare-mcp"]
             assert deleted["message"] == {"kind": "success", "text": "Conta Cloudflare excluída."}
             assert json.loads(request_path.read_text(encoding="utf-8")) == {
                 "action": "delete_account", "data": {"alias": "principal", "revision": 6, "confirm": True, "delete_keepass": False},
@@ -1158,6 +1167,34 @@ def test_cloudflare_page_orders_integrations_and_submits_only_authorized_fields(
                 assert config_error in fallback
                 assert (tunnel_error in fallback) == tunnel_visible
                 assert (catalog_error in fallback) == catalog_visible
+            scope_url = url + "&tab=mcp"
+            request_path.with_name("status.json").write_text(json.dumps({"management": {
+                "revision": 20,
+                "accounts": [{"alias": "principal"}],
+                "zones": [{"alias": "exemplo", "domain": "exemplo.test", "account": "principal"}],
+            }}), encoding="utf-8")
+            with browser.open(scope_url, timeout=5) as response:
+                scope_page = response.read().decode("utf-8")
+            assert 'Exposição ao MCP' in scope_page
+            assert 'name="accounts[]" value="principal"' in scope_page
+            assert 'name="zones[]" value="exemplo"' in scope_page
+            assert 'value="exemplo" checked' not in scope_page
+            assert 'section=mcp-cloudflare' not in scope_page
+
+            scope = {"action": "cloudflare:save_mcp_scope", "confirm": "1", "revision": "20",
+                     "accounts[]": "principal", "zones[]": "exemplo", "api_token": "must-not-forward"}
+            previous_request = request_path.read_bytes()
+            assert not post_json(account_url, scope, expected_status=422)["ok"]
+            assert request_path.read_bytes() == previous_request
+            saved_scope = post_json(scope_url, scope)
+            assert saved_scope["ok"] and "cloudflare-mcp" in saved_scope["fragments"]
+            assert 'name="zones[]" value="exemplo" checked' in saved_scope["markup"]
+            assert json.loads(request_path.read_text(encoding="utf-8")) == {
+                "action": "save_mcp_scope",
+                "data": {"revision": 20, "confirm": True, "accounts": ["principal"], "zones": ["exemplo"]},
+            }
+            cleared_scope = post_json(scope_url, {"action": scope["action"], "confirm": "1", "revision": "21"})
+            assert cleared_scope["ok"] and 'name="zones[]" value="exemplo" checked' not in cleared_scope["markup"]
         finally:
             server.terminate()
 
@@ -1278,7 +1315,9 @@ def test_tunnel_actions_show_right_aligned_icons_when_stacked(tmp_path: Path) ->
                       encoding="utf-8")
     fixture = tmp_path / "tmp/status.json"
     fixture.parent.mkdir(exist_ok=True)
-    fixture.write_text(json.dumps({"management": {"revision": 9, "accounts": [], "zones": [], "tunnels": [{
+    fixture.write_text(json.dumps({"management": {"revision": 9, "accounts": [{"alias": "principal"}],
+                                                       "zones": [{"alias": "exemplo", "domain": "exemplo.test", "account": "principal"}],
+                                                       "tunnels": [{
         "alias": "responsive", "hostname": "long-hostname-for-responsive-layout.exemplo.test",
         "destination_type": "forward", "destination_url": "http://127.0.0.1:8000",
         "active": True, "operational_state": "active", "tunnel_id": REMOTE_TUNNEL_ID,
@@ -1300,7 +1339,7 @@ def test_tunnel_actions_show_right_aligned_icons_when_stacked(tmp_path: Path) ->
     await waitFor("document.readyState === 'complete' && document.querySelector('#cloudflare-panel-consultas:not([hidden])')", 'Consultas não abriu.');
     if (!await evaluate(`(() => {
         const tabs = [...document.querySelectorAll('.cloudflare-tablist [role=tab]')];
-        return tabs.map(tab => tab.textContent.trim()).join('|') === 'Executável|Contas e Zonas|Túneis|Consultas'
+        return tabs.map(tab => tab.textContent.trim()).join('|') === 'Executável|Contas e Zonas|Túneis|Consultas|MCP'
             && tabs.every(tab => tab.getBoundingClientRect().right <= innerWidth)
             && document.querySelector('#cloudflare-remote-tunnels').checkVisibility()
             && document.querySelector('#cloudflare-remote-dns').checkVisibility()
@@ -1350,6 +1389,21 @@ def test_tunnel_actions_show_right_aligned_icons_when_stacked(tmp_path: Path) ->
             }
         }
     }
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 900, deviceScaleFactor: 1, mobile: false});
+    await evaluate("document.querySelector('#cloudflare-tab-mcp').click()");
+    await waitFor("document.querySelector('#cloudflare-panel-mcp:not([hidden]) form')", 'MCP não abriu.');
+    const account = '#cloudflare-panel-mcp [name="accounts[]"]';
+    const zone = '#cloudflare-panel-mcp [name="zones[]"]';
+    if (await evaluate("document.querySelector(" + JSON.stringify(account) + ").checked || document.querySelector(" + JSON.stringify(zone) + ").checked")) {
+        throw new Error('A exposição inicial do MCP deveria estar vazia.');
+    }
+    await evaluate("document.querySelector(" + JSON.stringify(zone) + ").click()");
+    if (!await evaluate("document.querySelector(" + JSON.stringify(account) + ").checked")) throw new Error('A zona precisa marcar a conta.');
+    await evaluate("document.querySelector(" + JSON.stringify(account) + ").click()");
+    if (await evaluate("document.querySelector(" + JSON.stringify(zone) + ").checked")) throw new Error('Desmarcar a conta precisa limpar a zona.');
+    await evaluate("document.querySelector(" + JSON.stringify(zone) + ").click(); document.querySelector('#cloudflare-panel-mcp button[type=submit]').click()");
+    await waitFor("document.querySelector('#cloudflare-panel-mcp [name=revision]').value === '10'", 'A seleção MCP não foi salva.');
+    if (!await evaluate("document.querySelector(" + JSON.stringify(zone) + ").checked")) throw new Error('A zona publicada precisa continuar marcada.');
 """, timeout=45)
         finally:
             server.terminate()

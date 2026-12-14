@@ -35,6 +35,7 @@ ACTIONS = {
     "cleanup-remote-tunnel-connections": {"account", "tunnel_id", "cleanup_ticket", "confirm"},
     "delete-remote-tunnel": {"account", "tunnel_id", "delete_ticket", "confirm"},
     "operations.status": {"operation_id"},
+    "mcp.status": set(), "mcp.list-tunnels": {"account"}, "mcp.operation-status": {"operation_id"},
     "preview-route": {"action", "hostname", "tunnel", "origin"},
     "apply-route": {"preview_id", "confirm"}, "rollback-route": {"preview_id", "confirm"},
     "start-connector": {"tunnel", "confirm"}, "stop-connector": {"tunnel", "confirm"},
@@ -142,11 +143,50 @@ class CloudflareManagementService:
                 checks.append({"state": "error", "label": label, "detail": str(error), "error_code": error.code})
         return {"checks": checks}
 
-    def _list_tunnels(self, params, progress):
+    @staticmethod
+    def _mcp_account(state: dict[str, Any], account: str) -> dict[str, Any]:
+        accounts, _ = CloudflareManagementCatalog.mcp_scope(state)
+        if account not in accounts:
+            raise TunnelError("mcp_resource_unavailable", "A conta não está disponível para o MCP.")
+        return accounts[account]
+
+    def _mcp_status(self) -> dict[str, Any]:
+        state = self.status()
+        accounts, zones = (set(state["mcp"][group]) for group in ("accounts", "zones"))
+        return {
+            "accounts": [{"alias": item["alias"], "account_id": item["account_id"]}
+                         for item in state["accounts"] if item["alias"] in accounts],
+            "zones": [{key: item[key] for key in ("alias", "account", "zone_id", "domain")}
+                      for item in state["zones"] if item["alias"] in zones],
+            "hostnames": [{key: item[key] for key in ("hostname", "zone")}
+                          for item in state["hostnames"] if item["zone"] in zones],
+            "tunnels": [{key: item[key] for key in ("alias", "account", "zone", "hostname", "name", "tunnel_id", "enabled", "connected")
+                         if key in item} for item in state["tunnels"]
+                        if item["account"] in accounts and item.get("zone") in zones],
+        }
+
+    def _mcp_operation_status(self, operation_id: str) -> dict[str, Any]:
+        record = self.operations.status(operation_id)
+        scope = record.get("scope", {})
+        accounts, _ = self.catalog.mcp_scope(self.catalog.read())
+        account = accounts.get(scope.get("account"))
+        if record["operation"] != "mcp.list-tunnels" or not account or account["account_id"] != scope.get("account_id"):
+            raise TunnelError("operation_not_found", "Operação MCP Cloudflare indisponível.")
+        record.pop("scope")
+        return record
+
+    def _list_tunnels(self, params, progress, *, mcp_account_id: str | None = None):
         state = self.catalog.read()
-        account = self.catalog.require(state, "accounts", alias(params, "account"))
+        key = alias(params, "account")
+        account = self._mcp_account(state, key) if mcp_account_id is not None else self.catalog.require(state, "accounts", key)
+        if mcp_account_id is not None and account["account_id"] != mcp_account_id:
+            raise TunnelError("mcp_resource_unavailable", "A conta não está disponível para o MCP.")
         progress("consultando Tunnels cadastrados na conta Cloudflare")
         result = credential_client(self.credentials, account).tunnels(account["account_id"], include_status=True)
+        if mcp_account_id is not None:
+            if self._mcp_account(self.catalog.read(), key)["account_id"] != mcp_account_id:
+                raise TunnelError("mcp_resource_unavailable", "A conta não está disponível para o MCP.")
+            return {"account": key, "tunnels": result}
         now = time.monotonic()
         self.tunnel_delete_tickets = {key: value for key, value in self.tunnel_delete_tickets.items() if value.expires_at > now}
         claims = self._local_tunnel_claims(state, account["account_id"])
@@ -408,6 +448,10 @@ class CloudflareManagementService:
             return {"activated": True}
         if action == "operations.status":
             return self.operations.status(field(params, "operation_id", 32))
+        if action == "mcp.status":
+            return self._mcp_status()
+        if action == "mcp.operation-status":
+            return self._mcp_operation_status(field(params, "operation_id", 32))
         if "confirm" in ACTIONS[action] and action != "test-registered-tunnel" and params.get("confirm") is not True:
             raise TunnelError("confirmation_required", "Confirme a operação Cloudflare antes de continuar.")
         if action == "release-executable":
@@ -425,6 +469,13 @@ class CloudflareManagementService:
                 return self.operations.start(action, lambda progress: self._diagnose(params, progress))
             if action == "list-tunnels":
                 return self.operations.start(action, lambda progress: self._list_tunnels(params, progress))
+            if action == "mcp.list-tunnels":
+                key = alias(params, "account")
+                account_id = self._mcp_account(self.catalog.read(), key)["account_id"]
+                record = self.operations.start(action, lambda progress: self._list_tunnels(params, progress, mcp_account_id=account_id),
+                                               scope={"account": key, "account_id": account_id})
+                record.pop("scope")
+                return record
             if action == "list-dns-records":
                 return self.operations.start(action, lambda progress: self._list_dns_records(params, progress))
             if action in {"inspect-remote-tunnel", "prepare-delete-remote-tunnel", "cleanup-remote-tunnel-connections", "delete-remote-tunnel"}:

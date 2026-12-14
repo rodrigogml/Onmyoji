@@ -7,6 +7,7 @@ $cloudflareTabs = [
     'contas' => ['label' => 'Contas e Zonas', 'icon' => 'vault', 'view' => 'cloudflare-accounts.php'],
     'tuneis' => ['label' => 'Túneis', 'icon' => 'tunnel', 'view' => 'tuneis-view.php'],
     'consultas' => ['label' => 'Consultas', 'icon' => 'search', 'view' => 'cloudflare-routes.php'],
+    'mcp' => ['label' => 'MCP', 'icon' => 'cloudflare', 'view' => 'cloudflare-mcp.php'],
 ];
 $cloudflareTabFragments = [
     'executavel' => ['cloudflare-executable-current', 'cloudflare-executable-selection',
@@ -66,7 +67,7 @@ $cloudflareDetails = static function (array $rows) use ($escape): void { ?>
                         renderPortalMessage('error', ($management['error'] ?? '') ?: 'O catálogo Cloudflare está indisponível.', 'cloudflare-catalog', fallback: $isCurrentTab);
                     } elseif ($tab === 'contas' && $vaultProfiles === []) {
                         renderPortalMessage('warning', 'Cadastre um perfil na seção Cofres KeePass para vincular as credenciais.', 'cloudflare-vault-required', fallback: $isCurrentTab);
-                    } elseif (!$daemonRunning) {
+                    } elseif ($tab !== 'mcp' && !$daemonRunning) {
                         renderPortalMessage('warning', 'Inicie o daemon para executar operações Cloudflare.', 'cloudflare-daemon', fallback: $isCurrentTab);
                     }
                 }

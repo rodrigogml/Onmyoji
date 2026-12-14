@@ -2,15 +2,18 @@
 
 **Proposta de implementação · 29 de novembro de 2026**
 
+> [!NOTE]
+> A exposição pelo MCP foi unificada na guia **Configurações → Cloudflare → MCP**. O catálogo é a fonte das contas, zonas e referências KeePass. Consulte o [contrato em uso](../mcp-cloudflare.md) para configurar a seleção e consultar as operações disponíveis.
+
 O Akuma poderá consultar contas e zonas cadastradas, administrar DNS, criar ou adotar túneis gerenciados remotamente e operar os conectores no servidor da instância. Cada rota pública apontará para uma origem HTTP ou HTTPS autorizada e alcançável pelo `cloudflared`, seja um processo local, outro equipamento da rede ou um servidor externo. O Gateway mantém sua publicação integrada para Mini Apps, OAuth e outros listeners registrados.
 
 O [plano da interface Cloudflare e da publicação de Mini Apps](interface-cloudflare-mini-apps.md) detalha as abas, a escolha de hostname por consumidor e a transição da publicação integrada.
 
-## O que existe hoje
+## Situação em 29 de novembro de 2026
 
 | Componente | Comportamento atual e implicação |
 | --- | --- |
-| MCP `cloudflare.*` | Consulta zonas e administra registros DNS com múltiplos perfis de Vault. O `zone_id` da chamada prevalece sobre o padrão do perfil. O alcance efetivo de cada perfil vem das permissões do token. O cliente descarta os metadados de paginação e usa JSON em operações de importação e exportação que têm contrato BIND. [MCP Cloudflare](../mcp-cloudflare.md) · [Cliente DNS](../../src/onmyoji_daemon/mcp/cloudflare/service.py) · [Importação BIND](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/import/) · [Exportação BIND](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/export/) |
+| MCP `cloudflare.*` | Consulta zonas e administra registros DNS com múltiplos perfis de Vault. O `zone_id` da chamada prevalece sobre o padrão do perfil. O alcance efetivo de cada perfil vem das permissões do token. O cliente descarta os metadados de paginação e usa JSON em operações de importação e exportação que têm contrato BIND. [MCP Cloudflare](../mcp-cloudflare.md) · [Importação BIND](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/import/) · [Exportação BIND](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/export/) |
 | MCP `cloudflare_tunnel.*` | Já configura, provisiona, inspeciona e recupera a publicação do Gateway, opera o serviço e instala ou atualiza o binário. O `tunnel.toml` representa uma conta, uma zona, um hostname, um Tunnel ID e uma referência KeePass. [Ferramentas atuais](../../src/onmyoji_daemon/mcp/publication/tools.py) · [Publicação externa](../publicacao-externa.md) |
 | Daemon e Gateway | O serviço atual opera um conector e publica um ingress para o Gateway HTTPS. O coordenador usa o estado desse túnel para informar a disponibilidade pública a Mini Apps. Os listeners do Gateway encaminham para loopback por contrato. [Coordenador](../../src/onmyoji_daemon/supervision/publication.py) · [Destinos de listeners](../../src/onmyoji_daemon/gateway/repository.py) |
 | Setup e binário | O setup de publicação já pede `Account ID`, `Zone ID`, hostname e API Token. A instalação pode preceder o cadastro de credenciais, adotar um executável existente ou baixar uma release oficial, verificar SHA-256 e `--version` e manter uma versão para rollback. O instalador cobre Windows amd64 e Linux amd64/arm64. [Assistente](../../../setupOnmyoji.py) · [Instalador](../../src/onmyoji_daemon/cloudflare_tunnel/installer.py) |

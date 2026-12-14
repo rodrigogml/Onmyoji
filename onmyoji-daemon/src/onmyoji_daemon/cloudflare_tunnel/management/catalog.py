@@ -183,6 +183,50 @@ class CloudflareManagementCatalog:
             raise TunnelError("invalid_catalog", "O formato do catálogo Cloudflare é inválido.")
         return value
 
+    @staticmethod
+    def mcp_scope(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Retorna somente contas e zonas explicitamente autorizadas com a identidade atual."""
+        selection = state.get("mcp")
+        if not isinstance(selection, dict):
+            return {}, {}
+        account_ids, zone_ids = selection.get("accounts"), selection.get("zones")
+        if not isinstance(account_ids, dict) or not isinstance(zone_ids, dict):
+            return {}, {}
+        accounts = {
+            key: entry for key, entry in state["accounts"].items()
+            if isinstance(account_ids.get(key), str) and account_ids[key] == entry.get("account_id")
+        }
+        zones = {
+            key: entry for key, entry in state["zones"].items()
+            if entry.get("account") in accounts and zone_ids.get(key) == CloudflareManagementCatalog._mcp_zone_identity(entry)
+        }
+        return accounts, zones
+
+    @staticmethod
+    def _mcp_zone_identity(zone: dict[str, Any]) -> list[str]:
+        return [zone["account"], zone["zone_id"], zone["domain"]]
+
+    @staticmethod
+    def _mcp_selection(accounts: dict[str, Any], zones: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "accounts": {key: entry["account_id"] for key, entry in accounts.items()},
+            "zones": {key: CloudflareManagementCatalog._mcp_zone_identity(entry) for key, entry in zones.items()},
+        }
+
+    def save_mcp_scope(self, accounts: Any, zones: Any, revision: Any) -> None:
+        """Grava a seleção do portal. Zonas exigem uma conta selecionada na mesma revisão."""
+        if type(revision) is not int or revision < 0 or any(
+            not isinstance(selection, list) or any(not isinstance(key, str) or not ALIAS.fullmatch(key) for key in selection)
+            for selection in (accounts, zones)
+        ):
+            raise TunnelError("invalid_arguments", "Confira a seleção de contas e zonas para o MCP.")
+        with self.transaction(revision) as state:
+            selected_accounts = {key: self.require(state, "accounts", key) for key in accounts}
+            selected_zones = {key: self.require(state, "zones", key) for key in zones}
+            if any(entry["account"] not in selected_accounts for entry in selected_zones.values()):
+                raise TunnelError("mcp_account_required", "Selecione também a conta de cada zona marcada para o MCP.")
+            state["mcp"] = self._mcp_selection(selected_accounts, selected_zones)
+
     def migrate_panel_hosts(self) -> None:
         """Preserva uma vez os hosts da Web UI já publicados na configuração legada."""
         path = panel_hosts_path(self.root)
@@ -210,7 +254,8 @@ class CloudflareManagementCatalog:
             if legacy_zone_uses_standard_entry(self.root, zone):
                 projected["legacy_standard_credential"] = True
             resources["zones"].append(projected)
-        return {"revision": state["revision"], **resources}
+        accounts, zones = self.mcp_scope(state)
+        return {"revision": state["revision"], "mcp": {"accounts": sorted(accounts), "zones": sorted(zones)}, **resources}
 
     def origin_ports(self) -> set[int]:
         """Reserva portas de origens autorizadas ao selecionar o transporte RPC."""
@@ -230,6 +275,8 @@ class CloudflareManagementCatalog:
                     raise TunnelError("stale_config", "O catálogo Cloudflare mudou. Atualize a consulta e revise os dados.")
                 before = json.dumps(state, ensure_ascii=False, sort_keys=True)
                 yield state
+                if "mcp" in state:
+                    state["mcp"] = self._mcp_selection(*self.mcp_scope(state))
                 if json.dumps(state, ensure_ascii=False, sort_keys=True) != before:
                     state["revision"] += 1
                     write_local_json(self.root, self.path, state)

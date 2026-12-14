@@ -58,11 +58,37 @@ function submitCloudflare(string $root, string $tab, string $action, array $form
         'contas' => $accounts,
         'tuneis' => $tunnels,
         'consultas' => $queries,
+        'mcp' => ['save_mcp_scope'],
         default => [],
     };
     $managementActions = [...$accounts, ...$tunnels, ...$queries];
     if ($allowed === [] || ($action !== 'operation_status' && !in_array($action, $allowed, true))) {
         throw new RuntimeException('Operação indisponível nesta seção.');
+    }
+    if ($action === 'save_mcp_scope') {
+        $revision = $form['revision'] ?? null;
+        if (!is_string($revision) || !preg_match('/\A[0-9]{1,14}\z/', $revision)
+            || ($form['confirm'] ?? null) !== '1') {
+            throw new RuntimeException('Atualize a aba antes de salvar a exposição MCP.');
+        }
+        $input = ['revision' => (int) $revision, 'confirm' => true];
+        foreach (['accounts', 'zones'] as $group) {
+            $selection = $form[$group] ?? [];
+            if (!is_array($selection) || !array_is_list($selection)) {
+                throw new RuntimeException('Seleção de recursos MCP inválida.');
+            }
+            foreach ($selection as $alias) {
+                if (!is_string($alias) || !preg_match('/\A[a-z0-9][a-z0-9_-]{0,63}\z/', $alias)) {
+                    throw new RuntimeException('Seleção de recursos MCP inválida.');
+                }
+            }
+            $input[$group] = $selection;
+        }
+        $response = cloudflareCall($root, readInstance($root), $action, $input);
+        if (($response['saved'] ?? false) !== true) {
+            throw new RuntimeException('O catálogo não confirmou a configuração do MCP.');
+        }
+        return ['action' => $action, 'kind' => 'success', 'text' => 'Exposição MCP salva.'];
     }
     $credentialReference = ['alias', 'credential_profile', 'credential_path_mode', 'credential_entry_path'];
     $accountCredentials = ['account_id', 'credential_mode', 'keepass_ticket', 'api_token'];

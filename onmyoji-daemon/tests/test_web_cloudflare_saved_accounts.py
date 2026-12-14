@@ -6,7 +6,6 @@ import pytest
 
 from onmyoji_daemon.cloudflare_tunnel import web
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
-from onmyoji_daemon.mcp.configuration import McpConfiguration
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver, KeePassEntryRemoval
 
 
@@ -143,18 +142,13 @@ def test_vault_error_reports_partial_delete_without_returning_secret(saved_accou
     assert not catalog.read()["accounts"]
 
 
-@pytest.mark.parametrize("source", ["account", "zone", "mcp-cloudflare"])
+@pytest.mark.parametrize("source", ["account", "zone"])
 def test_optional_exclusion_protects_shared_entry_across_profiles(saved_account, source):
     setup, catalog, vault = saved_account
-    if source in {"account", "zone"}:
-        save_account(catalog, name="outra", account_id="b" * 32, profile="alternativo", path=ENTRY if source == "account" else "Outra/Conta")
+    save_account(catalog, name="outra", account_id="b" * 32, profile="alternativo", path=ENTRY if source == "account" else "Outra/Conta")
     if source == "zone":
         catalog.save("zone", {"alias": "zona", "account": "outra", "zone_id": "c" * 32, "domain": "example.com",
                               "credential_profile": "alternativo", "credential_entry_path": ENTRY, "confirm": True})
-    if source == "mcp-cloudflare":
-        path = McpConfiguration(setup.root).cloudflare_path
-        path.parent.mkdir(parents=True)
-        path.write_text('[profiles.padrao]\ncredential_profile = "alternativo"\ncredential_entry_path = "Conta de teste"\n', encoding="utf-8")
 
     revision = catalog.read()["revision"]
     with pytest.raises(web.TunnelError) as failure:

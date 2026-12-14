@@ -9,6 +9,8 @@ import sys
 
 import pytest
 
+from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
+
 
 def test_publication_stdio_advertises_new_contracts_and_sanitizes_unavailable_daemon(tmp_path):
     pytest.importorskip("mcp")
@@ -25,9 +27,16 @@ def test_publication_stdio_advertises_new_contracts_and_sanitizes_unavailable_da
             async with ClientSession(read, write, read_timeout_seconds=15) as session:
                 await session.initialize()
                 tools = {tool.name: tool for tool in (await session.list_tools()).tools}
-                assert {"gateway.status", "gateway.listeners_remove", "cloudflare_management.list_tunnels"} <= tools.keys()
+                assert {"gateway.status", "gateway.listeners_remove"} <= tools.keys()
                 assert not any(name.startswith("mini_apps.tunnel_") for name in tools)
-                assert "confirm" not in tools["cloudflare_management.list_tunnels"].input_schema["required"]
+                assert not any(name.startswith("cloudflare") for name in tools)
+                catalog = CloudflareManagementCatalog(tmp_path)
+                catalog.save("account", {"alias": "principal", "account_id": "a" * 32, "credential_profile": "cofre",
+                                         "credential_entry_path": "Conta/Teste", "confirm": True})
+                catalog.save_mcp_scope(["principal"], [], catalog.read()["revision"])
+                tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+                assert "confirm" not in tools["cloudflare.list_tunnels"].input_schema["required"]
+                assert "cloudflare.list_dns_records" not in tools
                 assert not any(name.startswith("cloudflare_tunnel.") for name in tools)
                 response = await session.call_tool("gateway.status", {})
                 assert response.is_error

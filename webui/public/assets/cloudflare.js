@@ -176,6 +176,18 @@ import { showPortalNotification } from './portal-notifications.js';
     document.addEventListener('input', updateCredentialPathFromEvent);
     document.addEventListener('change', updateCredentialPathFromEvent);
 
+    document.addEventListener('change', (event) => {
+        const field = event.target;
+        if (!(field instanceof HTMLInputElement)) return;
+        const group = field.closest('[data-cloudflare-mcp-account]');
+        if (!group) return;
+        if (field.name === 'zones[]' && field.checked) {
+            group.querySelector('[name="accounts[]"]').checked = true;
+        } else if (field.name === 'accounts[]' && !field.checked) {
+            group.querySelectorAll('[name="zones[]"]').forEach((zone) => { zone.checked = false; });
+        }
+    });
+
     function updateTunnelFormFromEvent(event) {
         const control = event.target;
         if (!(control instanceof Element) || !control.matches('[name="hostname_label"], [name="zone"], [name="destination_type"]')) return;

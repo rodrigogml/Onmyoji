@@ -12,6 +12,7 @@ from .configuration import McpConfiguration
 from .todoist.tools import TodoistToolRegistry
 from .omie.tools import OmieToolRegistry
 from .btg.tools import BtgToolRegistry
+from ..cloudflare_tunnel.exception import TunnelError
 from .cloudflare.tools import CloudflareToolRegistry
 from .eccovox.tools import EccoVoxToolRegistry
 from .forward_email.tools import ForwardEmailToolRegistry
@@ -61,7 +62,7 @@ class McpApplication:
         self.todoist = TodoistToolRegistry(self.configuration)
         self.omie = OmieToolRegistry(self.configuration)
         self.btg = BtgToolRegistry(self.configuration)
-        self.cloudflare = CloudflareToolRegistry(self.configuration)
+        self.cloudflare = CloudflareToolRegistry(self.configuration.root)
         self.eccovox = EccoVoxToolRegistry(self.configuration)
         self.forward_email = ForwardEmailToolRegistry(self.configuration)
         self.notion = NotionToolRegistry(self.configuration)
@@ -108,7 +109,7 @@ class McpApplication:
             return self.vintem.call(name, arguments)
         if name.startswith(("mercado.", "mercadolivre.", "mercadopago.")):
             return self.mercado.call(name, arguments)
-        if name.startswith(("gateway.", "cloudflare_management.")):
+        if name.startswith("gateway."):
             return self.publication.call(name, arguments)
         if name.startswith("pdf."):
             return self.pdf.call(name, arguments)
@@ -171,7 +172,7 @@ def create_server(root: Path):
 
     async def call_tool(_ctx, params):
         try:
-            if params.name.startswith(("pdf.", "ocr.", "excel.", "bis10cmd.", "file_review.", "mercado.", "mercadolivre.", "mercadopago.", "omie.", "vintem.", "nfse.", "tasks.", "notes.")):
+            if params.name.startswith(("pdf.", "ocr.", "excel.", "bis10cmd.", "file_review.", "mercado.", "mercadolivre.", "mercadopago.", "omie.", "vintem.", "nfse.", "tasks.", "notes.", "cloudflare.")):
                 data = await asyncio.to_thread(application.call, params.name, params.arguments or {})
             else:
                 data = application.call(params.name, params.arguments or {})
@@ -179,6 +180,13 @@ def create_server(root: Path):
             return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=data)
         except Exception as error:
             # Erros de domínio já são sanitizados; nunca serialize exceções ou tracebacks.
+            if params.name.startswith("cloudflare."):
+                code, message = ("cloudflare_unavailable", "Não foi possível concluir a operação Cloudflare.")
+                if isinstance(error, TunnelError):
+                    code, message = error.code, str(error)
+                data = {"error": {"code": code, "message": message}}
+                return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))],
+                                      structured_content=data, is_error=True)
             if params.name.startswith("notes."):
                 data = {"error": {"code": "notes_unavailable", "message": "Não foi possível concluir a operação de Notas."}}
                 if isinstance(error, NotesError):
