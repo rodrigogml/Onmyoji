@@ -19,16 +19,33 @@ from ..tasks import SCHEDULE_PREFIX
 from ..telegram_persistence import GatewayStore
 
 
-def definition_paths(directory: Path):
-    return {path.stem: path for path in directory.iterdir() if path.is_file() and path.suffix.casefold() == ".toml"
-            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", path.stem)}
+def definition_paths(directory: Path, generated: Path | None = None):
+    paths = {}
+    # A fonte legada ainda pode estar presente até a primeira reconciliação
+    # de Tarefas. O disparo gerado substitui a entrada com o mesmo ID.
+    for source in (directory, generated):
+        if source is None:
+            continue
+        try:
+            entries = list(source.iterdir())
+        except FileNotFoundError:
+            continue
+        for path in entries:
+            if source == generated and not path.name.startswith(SCHEDULE_PREFIX):
+                continue
+            if (path.suffix.casefold() == ".toml" and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", path.stem)
+                    and path.is_file()):
+                paths[path.stem] = path
+    return paths
 
 
-def read_definition(path, workspace, now, script_timeout_seconds):
+def read_definition(path, workspace, now, script_timeout_seconds, *, generated=False):
     if path.is_symlink():
         raise RpcError("Definição não pode ser link.", "invalid_schedule")
     value = validate_definition(tomllib.loads(path.read_text(encoding="utf-8")), workspace, now, script_timeout_seconds)
     action = value["action"]
+    if generated and action["type"] != "delegated_task":
+        raise RpcError("O catálogo operacional é reservado aos disparos de Tarefas.", "invalid_schedule")
     if action["type"] == "delegated_task" and path.stem != SCHEDULE_PREFIX + action["task_id"]:
         raise RpcError("Identificador reservado de Tarefas inválido.", "invalid_schedule")
     return value
@@ -45,9 +62,11 @@ def occurrence_page(db, identifier, offset, limit):
 class TaskRepository:
     """Mantém arquivos como fonte de verdade e SQLite apenas como estado runtime."""
 
-    def __init__(self, path: Path, workspace: Path, clock=None, schedules_dir: Path | None = None, script_timeout_seconds: int = 900):
+    def __init__(self, path: Path, workspace: Path, clock=None, schedules_dir: Path | None = None,
+                 script_timeout_seconds: int = 900, *, generated_dir: Path | None = None):
         self.workspace = workspace.resolve()
         self.schedules_dir = schedules_dir or path.parent.parent / "schedules"
+        self.generated_dir = generated_dir
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.script_timeout_seconds = script_timeout_seconds
         self.lock = threading.RLock()
@@ -109,18 +128,30 @@ class TaskRepository:
     def reconcile(self, *, force: bool = False) -> None:
         """Revalida somente fontes novas ou cujo mtime mudou."""
         now = self.clock()
-        paths = definition_paths(self.schedules_dir)
+        paths = definition_paths(self.schedules_dir, self.generated_dir)
         with self.lock, self.db:
             known = {row["id"]: row for row in self.db.execute("SELECT * FROM definitions")}
             for identifier, path in paths.items():
-                mtime = path.stat().st_mtime_ns
+                try:
+                    mtime = path.stat().st_mtime_ns
+                except FileNotFoundError:
+                    continue
                 row = known.get(identifier)
                 if not force and row and row["source_present"] and row["source_mtime_ns"] == mtime:
                     continue
                 try:
-                    value = read_definition(path, self.workspace, now, self.script_timeout_seconds)
+                    value = read_definition(path, self.workspace, now, self.script_timeout_seconds,
+                                            generated=path.parent == self.generated_dir)
+                except FileNotFoundError:
+                    continue
                 except (OSError, UnicodeError, tomllib.TOMLDecodeError, RpcError) as error:
                     self._record_invalid(identifier, mtime, getattr(error, "code", "invalid_toml"))
+                    continue
+                if (row and row["source_present"] and row["diagnosis"] is None
+                        and value["action"]["type"] == "delegated_task" and json.loads(row["document"]) == value):
+                    # Republicar o mesmo disparo durante a migração preserva a
+                    # revisão e as ocorrências já materializadas.
+                    self.db.execute("UPDATE definitions SET source_mtime_ns=? WHERE id=?", (mtime, identifier))
                     continue
                 if row:
                     self._discard_pending(identifier, "definition_changed")

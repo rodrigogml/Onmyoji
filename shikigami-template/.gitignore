@@ -114,6 +114,7 @@
 /configs/daemon/services/callbacks/tls/
 /configs/daemon/services/mini-apps/*.sqlite3
 /configs/daemon/services/mini-apps/*.sqlite3-*
+/configs/daemon/services/task-scheduler/schedules/onmyoji-tasks-*.toml
 /configs/mcp/secrets/
 /configs/mcp/email/signatures/
 # END ONMYOJI MANAGED GITIGNORE

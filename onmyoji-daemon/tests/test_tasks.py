@@ -1,13 +1,17 @@
 """Verifica calendário, estado por ciclo e projeção para o agendador."""
 
 from datetime import date, datetime, timezone
+import os
 import tomllib
 from uuid import uuid4
 
 import pytest
 
 from onmyoji_daemon.task_scheduler.contracts import validate_definition
-from onmyoji_daemon.tasks import TasksError
+from onmyoji_daemon.task_scheduler.service import TaskScheduler
+from onmyoji_daemon.task_scheduler.web import inspect_schedules
+from onmyoji_daemon.tasks import GENERATED_SCHEDULES, SCHEDULE_PREFIX, TasksError
+from onmyoji_daemon.tasks import scheduling
 from onmyoji_daemon.tasks.calendar import next_date, parse, parse_prompt_schedule, instant, zone, civil_time
 from onmyoji_daemon.tasks.repository import TaskRepository
 from onmyoji_daemon.tasks.scheduling import reconcile
@@ -282,7 +286,7 @@ def test_postpone_replaces_dispatch_and_recovery_admits_it_once(tasks, tmp_path)
     assert first["schedule_key"] != second["schedule_key"]
     assert repository.reserve(None, item["id"], first["schedule_key"], scheduled=True) == {"discarded": True}
     reconcile(tmp_path, repository.schedules())
-    directory = tmp_path / "configs/daemon/services/task-scheduler/schedules"
+    directory = tmp_path / GENERATED_SCHEDULES
     definition = tomllib.loads(next(directory.iterdir()).read_text(encoding="utf-8"))
     action = validate_definition(definition, tmp_path, current[0])["action"]
     assert action["dispatch_id"] == second["schedule_key"]
@@ -293,6 +297,66 @@ def test_postpone_replaces_dispatch_and_recovery_admits_it_once(tasks, tmp_path)
     assert len(repository.pending()) == 1
     reconcile(tmp_path, repository.schedules())
     assert list(directory.iterdir()) == []
+
+
+def test_migrating_generated_dispatch_preserves_reserved_occurrence(tasks, tmp_path, monkeypatch):
+    repository, current = tasks
+    root, workspace = tmp_path / "instance", tmp_path / "workspace"
+    workspace.mkdir()
+    item = repository.create("owner", uuid4().hex, {
+        "title": "Acompanhar", "responsible": "agent", "date": "2026-12-11",
+    })
+    identifier = SCHEDULE_PREFIX + item["id"]
+    data_dir = root / "configs/daemon/services/task-scheduler"
+    generated = root / GENERATED_SCHEDULES / f"{identifier}.toml"
+    legacy = data_dir / "schedules" / generated.name
+    legacy.parent.mkdir(parents=True)
+    reconcile(root, repository.schedules())
+    generated.replace(legacy)
+    os.utime(legacy, (1_700_000_000, 1_700_000_000))
+    manual = legacy.with_name("local.toml")
+    manual.write_text("[unfinished", encoding="utf-8")
+
+    def fail_publication(*args):
+        raise OSError("falha na publicação")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scheduling, "publish_instance_file", fail_publication)
+        with pytest.raises(OSError, match="falha na publicação"):
+            reconcile(root, repository.schedules())
+    assert legacy.is_file() and not generated.exists()
+
+    current[0] = datetime(2026, 12, 15, 12, tzinfo=timezone.utc)
+    scheduler = TaskScheduler(root, data_dir, workspace=workspace, clock=lambda: current[0])
+    store = scheduler.repository
+    try:
+        store.reconcile()
+        store.materialize()
+        occurrence = store.claim()
+        assert occurrence["definition_id"] == identifier
+        revision = store.get(identifier)["revision"]
+
+        reconcile(root, repository.schedules())
+        assert generated.is_file() and not legacy.exists()
+        assert manual.read_text(encoding="utf-8") == "[unfinished"
+        # Um stash antigo pode voltar a expor a mesma cópia legada.
+        legacy.write_bytes(generated.read_bytes())
+        catalog = inspect_schedules(root, schedule_id=identifier)
+        assert [row["id"] for row in catalog["items"]].count(identifier) == 1
+        assert catalog["selected"]["origin"] == "delegated_task"
+        reconcile(root, repository.schedules())
+        assert not legacy.exists()
+
+        store.reconcile()
+        store.materialize()
+        assert store.get(identifier)["revision"] == revision
+        assert store.begin(occurrence["id"])
+        store.finish(occurrence["id"], "completed")
+        assert store.claim() is None
+        history = store.history(identifier)["items"]
+        assert [(row["id"], row["state"]) for row in history] == [(occurrence["id"], "completed")]
+    finally:
+        scheduler.close()
 
 
 def test_uncertain_attempt_requires_confirmed_outcome_before_retry(tasks):

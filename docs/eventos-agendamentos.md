@@ -61,7 +61,7 @@ Serviço `task-scheduler` supervisionado pelo daemon, namespace `task.`, com SQL
 
 Em **Serviços → Eventos e agendamentos**, a aba **Agendamentos** reúne a lista e o histórico da seleção. A aba **Agendador** reúne os controles do serviço e do ingresso de eventos de e-mail.
 
-A fonte de verdade é um TOML versionado por agendamento em `configs/daemon/services/task-scheduler/schedules/<id>.toml`. O serviço verifica mtimes a cada cinco segundos; arquivo inválido pausa aquela definição e expõe diagnóstico. Alterações não mudam o snapshot de uma execução em curso e exclusão impede o próximo início.
+As definições declarativas usam um TOML por agendamento em `configs/daemon/services/task-scheduler/schedules/<id>.toml`. Os disparos gerados pelo recurso Tarefas são derivados de seu banco e publicados em `state/daemon/services/tasks/schedules/`. O serviço verifica mtimes a cada cinco segundos. Um arquivo inválido pausa a definição e expõe o diagnóstico. Alterações preservam o snapshot de uma execução em curso. A exclusão impede o próximo início.
 
 **Checar Agora** solicita ao agendador uma ocorrência manual de e-mail pelo RPC autenticado `task.check-now`. O painel de e-mail solicita todas as checagens ativas e a lista de agendamentos permite selecionar uma. A execução segue os mesmos limites e aparece no histórico. Uma checagem que já esteja na fila ou em andamento atende ao pedido sem duplicação. A solicitação preserva o calendário regular da conta.
 

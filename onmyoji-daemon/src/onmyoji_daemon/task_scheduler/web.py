@@ -17,6 +17,7 @@ from ..agent_notification.contract import is_uuid7
 from ..mcp.email.scheduling import MANAGED_BY
 from ..rpc import RpcError, call
 from ..supervisor import endpoint
+from ..tasks import GENERATED_SCHEDULES
 
 
 PAGE_SIZE = 20
@@ -54,9 +55,10 @@ def _saved_history(root, schedule_id):
 
 def _saved_catalog(root, offset, schedule_id):
     directory = root / "configs/daemon/services/task-scheduler/schedules"
-    if not directory.resolve().is_relative_to(root):
+    generated = root / GENERATED_SCHEDULES
+    if any(not source.resolve().is_relative_to(root) for source in (directory, generated)):
         raise OSError("Catálogo fora da instância.")
-    paths = definition_paths(directory) if directory.exists() else {}
+    paths = definition_paths(directory, generated)
     latest, history = _saved_history(root, schedule_id)
     system = root / "configs/onmyoji-system.toml"
     scheduler = directory.parent / "config.toml"
@@ -68,7 +70,8 @@ def _saved_catalog(root, offset, schedule_id):
     candidates = dict.fromkeys(page_ids + ([schedule_id] if schedule_id in paths else []))
     for identifier in candidates:
         try:
-            item = read_definition(paths[identifier], workspace, now, timeout)
+            path = paths[identifier]
+            item = read_definition(path, workspace, now, timeout, generated=path.parent == generated)
             item["status"] = "enabled" if item["enabled"] else "disabled"
         except UNAVAILABLE as error:
             item = {"status": "invalid", "diagnosis": getattr(error, "code", "invalid_toml")}

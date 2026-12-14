@@ -12,6 +12,7 @@ import tomllib
 from .actions import delegated_task_action, email_check_action, event_action, script_action
 from .repository import TaskRepository
 from ..rpc import RpcError, RpcServer
+from ..tasks import GENERATED_SCHEDULES
 
 
 class TaskScheduler:
@@ -31,7 +32,9 @@ class TaskScheduler:
         self.script_timeout_seconds = options.get("script_timeout_seconds", 900)
         if type(self.script_timeout_seconds) is not int or not 1 <= self.script_timeout_seconds <= 604800:
             raise RpcError("Timeout padrão de scripts inválido.", "invalid_config")
-        self.repository = TaskRepository(self.root / "state" / "daemon" / "services" / "task-scheduler" / "scheduler.sqlite3", self.workspace, clock, self.data_dir / "schedules", self.script_timeout_seconds)
+        self.repository = TaskRepository(
+            self.root / "state/daemon/services/task-scheduler/scheduler.sqlite3", self.workspace, clock,
+            self.data_dir / "schedules", self.script_timeout_seconds, generated_dir=self.root / GENERATED_SCHEDULES)
         self.stop_event, self.changed = threading.Event(), threading.Event()
         self.lock = threading.Lock()
         self.active = {}

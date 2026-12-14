@@ -150,6 +150,22 @@ def test_ignores_directories_without_a_local_git_repository(tmp_path):
     assert validate_gitignore(tmp_path) == ()
 
 
+def test_synchronized_rules_exclude_legacy_task_dispatches(repository):
+    template = (PROJECT / TEMPLATE).read_bytes()
+    write(repository, ".gitignore", b"!/configs/\n!/configs/**\n")
+    schedule_dir = "configs/daemon/services/task-scheduler/schedules"
+    legacy = f"{schedule_dir}/onmyoji-tasks-{'a' * 32}.toml"
+    email = f"{schedule_dir}/onmyoji-email-akuma.toml"
+    manual = f"{schedule_dir}/relatorio.toml"
+    for path in (legacy, email, manual):
+        write(repository, path, b"test")
+
+    assert synchronize_gitignore(repository, template=template)
+    assert git(repository, "check-ignore", "--", legacy, email, manual).decode().splitlines() == [legacy]
+    git(repository, "add", "--", schedule_dir)
+    assert git(repository, "ls-files", "--", schedule_dir).decode().splitlines() == [email, manual]
+
+
 def test_only_mini_app_sources_enter_git(repository):
     template = (PROJECT / TEMPLATE).read_bytes()
     write(repository, TEMPLATE, template)

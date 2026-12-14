@@ -20,6 +20,6 @@ Em **Acompanhamento**, abra a conversa para ver o resultado e responder ao agent
 
 ## Persistência e operação
 
-O daemon guarda tarefas, configurações, tentativas e histórico em `state/daemon/services/tasks/tasks.sqlite3`. O Gateway reconcilia a intenção de disparo com os TOMLs gerenciados `onmyoji-tasks-*.toml` do agendador. O identificador do disparo permite repetir sua admissão após uma falha de transporte sem abrir outra conversa. O estado da tentativa é observado na fila Web existente e o resultado fica na tarefa mesmo depois da conclusão.
+O daemon guarda tarefas, configurações, tentativas e histórico em `state/daemon/services/tasks/tasks.sqlite3`. O Gateway reconcilia a intenção de disparo com os TOMLs gerenciados `onmyoji-tasks-*.toml` em `state/daemon/services/tasks/schedules/`. Na primeira reconciliação, o Gateway publica os disparos ativos e remove as cópias gerenciadas do diretório legado em `configs/`. O identificador do disparo permite repetir sua admissão após uma falha de transporte sem abrir outra conversa. O estado da tentativa é observado na fila Web existente e o resultado fica na tarefa mesmo depois da conclusão.
 
 Para diagnosticar um disparo, confira **Serviços > Eventos e agendamentos** e o **Acompanhamento** da tarefa. Se o disparo for aceito pelo agendador e a conversa falhar por Projeto arquivado ou workspace indisponível, corrija o vínculo e solicite outra tentativa. [Eventos e agendamentos](../../docs/eventos-agendamentos.md)
