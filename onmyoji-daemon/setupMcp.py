@@ -27,7 +27,7 @@ from setupOnmyoji import Ui, alert, flow_choice, flow_heading, install_linux_pac
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError, memory_configuration_revision, ssh_revision
+from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError, memory_configuration_revision, ssh_revision, todoist_revision
 from onmyoji_daemon.config_publication import apply_shared_file_mode, operational_file_mode
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
 from onmyoji_daemon.mcp.credentials import profile_operations as keepass_profiles
@@ -789,6 +789,7 @@ def manage_todoist_profile(config: McpConfiguration, name: str) -> None:
     """Mantém o operador no perfil Todoist até voltar ou removê-lo."""
     while True:
         data = config.todoist()
+        revision = todoist_revision(data)
         profile = data["profiles"].get(name)
         if not isinstance(profile, dict):
             return
@@ -839,9 +840,9 @@ def manage_todoist_profile(config: McpConfiguration, name: str) -> None:
                 continue
             del data["profiles"][name]
             try:
-                config.save_todoist(data)
+                config.save_todoist(data, expected_revision=revision)
                 result(True, "Perfil Todoist removido.")
-            except McpConfigurationError as error:
+            except (McpConfigurationError, McpReconciliationError, TodoistError) as error:
                 result(False, f"Perfil Todoist não removido: {error}")
                 continue
             return
@@ -849,9 +850,9 @@ def manage_todoist_profile(config: McpConfiguration, name: str) -> None:
             alert("Opção inválida. Escolha uma das alternativas ou cancele.")
             continue
         try:
-            config.save_todoist(data)
+            config.save_todoist(data, expected_revision=revision)
             result(True, "Perfil Todoist atualizado.")
-        except McpConfigurationError as error:
+        except (McpConfigurationError, McpReconciliationError, TodoistError) as error:
             result(False, str(error))
 
 
@@ -865,6 +866,7 @@ def todoist_menu(config: McpConfiguration) -> None:
         choice = prompt("Opção: ").strip().casefold()
         if choice == "x": return
         if choice == "1":
+            revision = todoist_revision(data)
             name = ask_new_profile_name("Nome do perfil Todoist", data["profiles"]); vault = select("Escolha o perfil de vault", config.vault_profile_names())
             if not name or not vault or name in data["profiles"]: result(False, "Nome inválido, repetido ou retorno solicitado."); continue
             entry = ask("Entrada KeePass da chave", vault_entry_path(config.root, "MCP", "Todoist", name, "Token"), True)
@@ -880,8 +882,8 @@ def todoist_menu(config: McpConfiguration) -> None:
             alert("Opção inválida. Escolha uma das alternativas ou cancele.")
             continue
         if choice == "1":
-            try: config.save_todoist(data); result(True, "Perfil Todoist atualizado.")
-            except McpConfigurationError as error: result(False, str(error))
+            try: config.save_todoist(data, expected_revision=revision); result(True, "Perfil Todoist atualizado.")
+            except (McpConfigurationError, McpReconciliationError, TodoistError) as error: result(False, str(error))
 
 
 def manage_omie_profile(config: McpConfiguration, name: str) -> None:

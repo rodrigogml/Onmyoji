@@ -34,9 +34,10 @@ UPLOAD_OPERATIONS = {"upload_file", "delete_upload"}
 class TodoistError(ValueError):
     """Erro funcional sanitizado da integração Todoist."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, status: int | None = None):
         super().__init__(message)
         self.code = code
+        self.status = status
 
 
 def todoist_config_path(onmyoji_root: Path) -> Path:
@@ -115,10 +116,19 @@ class TodoistService:
     def test_connection(self, profile_name: str) -> dict[str, Any]:
         """Confirma a credencial do perfil sem devolver token ou dados da conta."""
         profile, defaults = self._profile(profile_name)
-        payload = self._request_json("/user", self._token(profile), defaults)
+        self.check_connection(self._token(profile), defaults)
+        return {"profile": profile_name, "authenticated": True}
+
+    def check_connection(self, token: str, defaults: Mapping[str, Any]) -> None:
+        """Valida uma credencial administrativa sem depender da habilitação do perfil."""
+        try:
+            payload = self._request_json("/user", token, defaults)
+        except TodoistError as error:
+            if error.status in {401, 403}:
+                raise TodoistError("token_refused", "O Todoist recusou o token de API.") from None
+            raise
         if not isinstance(payload, Mapping) or not payload.get("id"):
             raise TodoistError("invalid_response", "Todoist não confirmou a identidade da credencial.")
-        return {"profile": profile_name, "authenticated": True}
 
     def _profile(self, profile_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
         if not isinstance(profile_name, str) or not profile_name.strip():
@@ -178,7 +188,7 @@ class TodoistService:
                         return {"content_base64": base64.b64encode(raw).decode("ascii")}
             except HTTPError as error:
                 if error.code not in {429, 500, 502, 503, 504} or attempt == retries:
-                    raise TodoistError("todoist_http_error", f"Todoist retornou HTTP {error.code}.") from error
+                    raise TodoistError("todoist_http_error", f"Todoist retornou HTTP {error.code}.", status=error.code) from error
             except (URLError, TimeoutError) as error:
                 if attempt == retries:
                     raise TodoistError("network_error", "Não foi possível consultar a API Todoist.") from error

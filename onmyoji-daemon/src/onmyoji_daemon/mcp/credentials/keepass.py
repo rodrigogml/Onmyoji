@@ -9,6 +9,7 @@ notes diretamente no KDBX criptografado, sem tokens na linha de comando.
 from __future__ import annotations
 
 import ctypes
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import hmac
@@ -447,6 +448,28 @@ class KeePassCredentialResolver:
             save_protected_field(database, password, entry, attribute, secret, expected_revision=expected_revision, create_entry=True)
         finally:
             del password, secret
+
+    @contextmanager
+    def managed_field_update(self, profile_name: str, entry_path: str, field: str, value: str, *,
+                             expected_revision: str, replace: bool):
+        """Atualiza um campo e o restaura se a gravação que o referencia falhar."""
+        from ..artifacts import reject_links
+        from .encrypted import protected_field_update
+        from .profile_lock import vault_profile_lock
+
+        with vault_profile_lock(self.root):
+            database, password, entry, attribute = self._managed_field(profile_name, entry_path, field)
+            database = database.resolve()
+            staging = self.root / "tmp"
+            reject_links(staging)
+            staging.mkdir(exist_ok=True)
+            if staging.stat().st_dev != database.stat().st_dev:
+                if database.is_relative_to(self.root):
+                    raise CredentialError("vault_volume_mismatch", "O cofre local deve estar no mesmo volume de tmp/.")
+                staging = database.parent
+            with protected_field_update(database, password, entry, attribute, value, expected_revision=expected_revision,
+                                        create_entry=True, replace=replace, staging=staging):
+                yield
 
     def _managed_field(self, profile_name: str, entry_path: str, field: str) -> tuple[Path, str, str, str]:
         profile_id = _require_string(profile_name, "invalid_profile", "Perfil de credencial inválido.")

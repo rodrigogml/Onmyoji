@@ -1,6 +1,6 @@
 # Plano da tela de configuração do MCP Todoist
 
-Adicionar **Todoist** ao grupo **Configurações › MCP: Ferramentas**, junto de E-mail e SSH. A rota `?section=mcp-todoist` abre o painel **Perfis Todoist** para cadastrar, editar, testar, ativar, inativar e remover perfis locais. A primeira entrega cobre a configuração usada pelo agente. O terminal e a WebUI usam o mesmo catálogo. [Navegação do portal](../public/index.php#L126) · [Contrato do MCP Todoist](../../onmyoji-daemon/docs/mcp-todoist.md)
+**Configurações › MCP: Integrações › Todoist** abre a rota `?section=mcp-todoist`. O painel **Perfis Todoist** cadastra, edita, testa, ativa, inativa e remove perfis locais. O terminal e a WebUI usam o mesmo catálogo. [Navegação do portal](../public/index.php#L126) · [Contrato do MCP Todoist](../../onmyoji-daemon/docs/mcp-todoist.md)
 
 ## Contrato atual e decisões para a WebUI
 

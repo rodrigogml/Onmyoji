@@ -96,6 +96,7 @@ require __DIR__ . '/../src/keepass-access.php';
 require __DIR__ . '/../src/keepass-vault.php';
 require __DIR__ . '/../src/mcp-email.php';
 require __DIR__ . '/../src/mcp-ssh.php';
+require __DIR__ . '/../src/mcp-todoist.php';
 require __DIR__ . '/../src/mcp-vintem.php';
 require __DIR__ . '/../src/mcp-nfse.php';
 require __DIR__ . '/../src/schedules.php';
@@ -132,6 +133,7 @@ $sections = [
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
     'mcp-ssh' => ['label' => 'SSH', 'group' => 'MCP: Ferramentas', 'icon' => 'terminal', 'menu' => 'settings'],
     'mcp-memory' => ['label' => 'Memória', 'group' => 'MCP: Ferramentas', 'icon' => 'memory', 'menu' => 'settings'],
+    'mcp-todoist' => ['label' => 'Todoist', 'group' => 'MCP: Integrações', 'icon' => 'schedule', 'menu' => 'settings'],
     'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'vintem', 'menu' => 'settings'],
     'mcp-nfse' => ['label' => 'NFS-e Nacional', 'group' => 'MCP: Integrações', 'icon' => 'file', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
@@ -416,6 +418,13 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             if (!$isPortalRequest && $mcpSshHostPreview !== null && $operation === 'verify_host') {
                 $_SESSION['mcp_ssh_dialog'] = ['host' => $mcpSshHostPreview];
             }
+        } elseif ($section === 'mcp-todoist' && str_starts_with($action, 'mcp-todoist:')) {
+            $operation = substr($action, strlen('mcp-todoist:'));
+            if ($isPortalRequest) {
+                session_write_close();
+            }
+            $todoistResult = submitMcpTodoist($root, readInstance($root), $operation, $_POST);
+            $success = $todoistResult['message'] ?? 'Entrada KeePass consultada.';
         } elseif ($section === 'mcp-vintem' && str_starts_with($action, 'mcp-vintem:')) {
             $operation = substr($action, strlen('mcp-vintem:'));
             if ($isPortalRequest) {
@@ -492,6 +501,10 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $errorCode = $error->reason;
             $revisionConflict = in_array($errorCode, ['stale_revision', 'stale_preview'], true);
         }
+        if ($section === 'mcp-todoist' && $error instanceof WebPythonOperationException) {
+            $errorCode = $error->reason;
+            $revisionConflict = in_array($errorCode, ['stale_revision', 'vault_changed'], true);
+        }
         if ($section === 'hosts' && $error instanceof WebPythonOperationException) {
             $errorCode = $error->reason;
             $revisionConflict = $errorCode === 'stale_revision';
@@ -556,6 +569,13 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $portalResponse['fragments'] = [];
             if ($portalResponse['ok']) {
                 $portalResponse['sshHostPreview'] = $mcpSshHostPreview;
+            }
+        }
+        if ($section === 'mcp-todoist' && $portalResponse['ok']) {
+            if ($operation === 'inspect') {
+                $portalResponse['todoistEntry'] = $todoistResult['entry'];
+            } elseif ($operation !== 'test') {
+                $portalResponse['fragments'] = ['portal-view'];
             }
         }
         if ($section === 'mcp-nfse' && $portalResponse['ok'] && $operation === 'save') {
@@ -657,7 +677,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || $isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
+$enabled = $isPublicationSettings || $isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-memory', 'mcp-todoist', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
     case 'notas':
@@ -762,6 +782,17 @@ switch ($section) {
             }
         } catch (RuntimeException $error) {
             $mcpSshError = $error->getMessage();
+        }
+        break;
+    case 'mcp-todoist':
+        $mcpTodoistState = [];
+        $mcpTodoistError = null;
+        try {
+            if ($portalResponse === null || $portalResponse['fragments'] !== []) {
+                $mcpTodoistState = mcpTodoistCall($root, $instance, 'status');
+            }
+        } catch (RuntimeException $error) {
+            $mcpTodoistError = $error->getMessage();
         }
         break;
     case 'mcp-vintem':

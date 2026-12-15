@@ -1,0 +1,72 @@
+.mcp-todoist-catalog {
+    container: mcp-todoist-catalog / inline-size;
+}
+
+.mcp-todoist-editor-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.75rem;
+    inline-size: 100%;
+}
+
+.mcp-todoist-entry-check {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+[data-mcp-todoist-status] {
+    overflow-wrap: anywhere;
+}
+
+[data-mcp-todoist-editor] [hidden],
+[data-mcp-todoist-status]:empty {
+    display: none;
+}
+
+@container mcp-todoist-catalog (max-width: 48rem) {
+    .catalog-table-frame {
+        position: relative;
+    }
+
+    .catalog-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+
+    :is(.catalog-table, .catalog-table tbody) {
+        display: block;
+    }
+
+    .catalog-table tbody tr {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .catalog-table tbody tr + tr {
+        border-block-start: 1px solid var(--border);
+    }
+
+    .catalog-row-actions {
+        flex-wrap: wrap;
+    }
+
+    .mcp-todoist-editor-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@container mcp-todoist-catalog (max-width: 30rem) {
+    [data-mcp-todoist-editor] > .form-fields {
+        gap: 0.8rem;
+    }
+
+    dialog > .form-footer {
+        gap: 0.4rem;
+        padding-inline: 0.75rem;
+    }
+}

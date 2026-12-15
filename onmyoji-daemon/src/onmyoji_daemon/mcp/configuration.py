@@ -15,7 +15,7 @@ from typing import Any, ContextManager
 from ..config_publication import publish_instance_file
 from .credentials import mcp_credentials_path
 from .reconciliation import McpReconciliation, McpReconciliationError
-from .todoist import todoist_config_path
+from .todoist import TodoistError, todoist_config_path
 from .btg.configuration import BtgConfigurationError, configuration_lock as btg_configuration_lock, empty_configuration as empty_btg, render_configuration as render_btg, validate_configuration as validate_btg
 from .google.configuration import empty_configuration as empty_google, render_configuration as render_google, validate_configuration as validate_google
 from .spotify.configuration import empty_configuration as empty_spotify, render_configuration as render_spotify, validate_configuration as validate_spotify
@@ -46,6 +46,11 @@ def empty_credentials() -> dict[str, Any]:
 
 def empty_todoist() -> dict[str, Any]:
     return {"schema_version": 1, "defaults": {"api_base": "https://api.todoist.com/api/v1", "timeout_seconds": 30, "max_retries": 2}, "profiles": {}}
+
+
+def todoist_revision(document: dict[str, Any]) -> str:
+    """Identifica a configuração Todoist observada antes de uma edição."""
+    return hashlib.sha256(json.dumps(document, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
 
 
 def empty_omie() -> dict[str, Any]:
@@ -379,10 +384,16 @@ class McpConfiguration:
         self._save(self.credentials_path, self._render_credentials(data))
         McpReconciliation(self.root).mark_pending()
 
-    def save_todoist(self, data: dict[str, Any]) -> None:
-        self._validate_todoist(data)
-        self._save(self.todoist_path, self._render_todoist(data))
-        McpReconciliation(self.root).mark_pending()
+    def save_todoist(self, data: dict[str, Any], *, expected_revision: str | None = None,
+                     credential_update: ContextManager | None = None) -> None:
+        """Publica a revisão do catálogo e restaura a credencial se a gravação falhar."""
+        self.validate_todoist(data)
+        with McpReconciliation(self.root).configuration_update() as mark_pending:
+            if expected_revision is not None and todoist_revision(self.todoist()) != expected_revision:
+                raise TodoistError("stale_revision", "Os perfis Todoist mudaram. Reabra a página e revise a configuração.")
+            mark_pending()
+            with credential_update if credential_update is not None else nullcontext():
+                self._save(self.todoist_path, self._render_todoist(data))
 
     def save_omie(self, data: dict[str, Any]) -> None:
         self._validate_omie(data)
@@ -717,7 +728,8 @@ class McpConfiguration:
                 if not isinstance(linux_auth.get("path"), str) or not linux_auth["path"]:
                     raise McpConfigurationError("Arquivo protegido da autenticação Linux não configurado.")
 
-    def _validate_todoist(self, data: dict[str, Any]) -> None:
+    def validate_todoist(self, data: dict[str, Any]) -> None:
+        """Valida os perfis e as referências KeePass antes da publicação."""
         if data.get("schema_version") != 1 or not isinstance(data.get("defaults"), dict) or not isinstance(data.get("profiles"), dict):
             raise McpConfigurationError("Estrutura de perfis Todoist inválida.")
         for name, profile in data["profiles"].items():
