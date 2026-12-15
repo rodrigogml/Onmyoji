@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from hashlib import sha256
-from importlib import metadata
 import os
 import json
 from pathlib import Path
@@ -17,6 +16,7 @@ from ..credentials.keepass import CredentialError
 from ..credentials.profile_lock import vault_catalog_revision
 from ..runtime import mcp_runtime_python
 from .configuration import BrowserConfiguration, BrowserError, PROJECT_ID, normalize, origin, portal_definition
+from .dependencies import BrowserDependencies
 from .runtime import BrowserRuntime
 from .tools import validate_call
 
@@ -28,27 +28,8 @@ _CAPABILITY = re.compile(r"[A-Za-z0-9_-]{43}")
 _VIEWER = re.compile(r"[A-Za-z0-9_-]{16,64}")
 
 
-def chrome_executable() -> Path | None:
-    for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-        folder = os.environ.get(name)
-        if folder:
-            path = Path(folder) / "Google" / "Chrome" / "Application" / "chrome.exe"
-            if path.is_file():
-                return path
-    return None
-
-
-def diagnostics() -> dict:
-    windows = os.name == "nt"
-    try:
-        available = (1, 59) <= tuple(map(int, metadata.version("playwright").split(".")[:2])) < (2, 0)
-    except (metadata.PackageNotFoundError, ValueError):
-        available = False
-    try:
-        mcp = metadata.version("mcp").split(".", 1)[0] == "2"
-    except metadata.PackageNotFoundError:
-        mcp = False
-    return {"windows": windows, "playwright": available, "chrome": windows and chrome_executable() is not None, "mcp": mcp}
+def diagnostics(root: Path) -> dict:
+    return BrowserDependencies(root).inspect()
 
 
 @dataclass(frozen=True)
@@ -90,6 +71,7 @@ class BrowserService:
         self.logins: set[str] = set()
         self.drafts: dict[tuple[str, str], dict] = {}
         self.jobs: dict[str, dict] = {}
+        self.preparation: dict | None = None
         self.port = None
 
     def close(self):
@@ -137,7 +119,7 @@ class BrowserService:
             grant, _, _ = self._effective(conversation)
         except BrowserError:
             return None, None
-        if grant.project != project or grant.generation != generation or not all(diagnostics().values()):
+        if grant.project != project or grant.generation != generation or not diagnostics(self.root)["ready"]:
             return None, None
         with self.changed:
             capability = self.channels.get(conversation)
@@ -149,10 +131,12 @@ class BrowserService:
                 self.tokens[capability] = grant
             port = self.port
         source = Path(__file__).resolve().parents[3]
+        packages = self.runtime.dependencies.python_path()
+        python_path = os.pathsep.join(filter(None, (str(source), packages)))
         entry = {
             "command": str(mcp_runtime_python(self.root)),
             "args": ["-B", "-m", "onmyoji_daemon.mcp.browser.tools"],
-            "env": {"PYTHONPATH": str(source), "ONMYOJI_BROWSER_CAPABILITY": capability,
+            "env": {"PYTHONPATH": python_path, "ONMYOJI_BROWSER_CAPABILITY": capability,
                     "ONMYOJI_BROWSER_PORT": str(port)},
             "tool_timeout_sec": 220,
         }
@@ -280,7 +264,7 @@ class BrowserService:
                 return {"enabled": False}
             raise
         with self.changed:
-            return {"enabled": all(diagnostics().values()), "approval": self._pending(grant)}
+            return {"enabled": diagnostics(self.root)["ready"], "approval": self._pending(grant)}
 
     def _pending(self, grant: BrowserGrant):
         pending = self.pending.get(grant.lane)
@@ -323,11 +307,14 @@ class BrowserService:
             keepass = bool(McpConfiguration(self.root).credentials()["profiles"])
         except (OSError, RuntimeError, ValueError):
             keepass = False
+        with self.changed:
+            preparation = dict(self.preparation) if self.preparation else None
         return {
             "configuration": configured | {"projects": {key: value for key, value in configured["projects"].items()
                                                           if key in visible}},
             "projects": [{"id": item["id"], "name": item["name"], "archived": item["archived"]} for item in projects],
-            "diagnostics": diagnostics() | {"keepass": keepass}, "audit": self._audit(owner),
+            "diagnostics": diagnostics(self.root) | {"keepass": keepass, "conversations": self.port is not None},
+            "preparation": preparation, "audit": self._audit(owner),
         }
 
     def project_access(self, project: dict, configured: dict):
@@ -356,6 +343,15 @@ class BrowserService:
                      for key, value in current["projects"].items() if key not in projects}
             configuration = configuration | {"projects": other | incoming}
             checked = normalize(configuration)
+            if checked["revision"] != current["revision"]:
+                raise BrowserError("revision_conflict", 409)
+            if checked["enabled"] and not current["enabled"]:
+                if self.port is None:
+                    raise BrowserError("browser_conversations_required", 409)
+                if not diagnostics(self.root)["ready"]:
+                    raise BrowserError("browser_preparation_required", 409)
+                if self.preparation and self.preparation["status"] == "running":
+                    raise BrowserError("browser_preparation_running", 409)
             previous = current["portals"]
             changed = [portal for key, portal in checked["portals"].items() if portal != previous.get(key)]
             additions = any(set(grant["portals"]) - set(current["projects"].get(key, {}).get("portals", ()))
@@ -393,6 +389,8 @@ class BrowserService:
 
     def admin(self, owner: str, fields: dict, *, vault_access: bool):
         action = fields.get("action")
+        if action in ("prepare", "check_browser") and fields.keys() == {"action"}:
+            return self._prepare(action)
         if action == "save" and fields.keys() == {"action", "configuration"} and isinstance(fields["configuration"], dict):
             return self.save(owner, fields["configuration"], vault_access)
         if action == "vault_catalog" and fields.keys() <= {"action", "profile"}:
@@ -411,6 +409,39 @@ class BrowserService:
             return self._preview(owner, fields)
         raise BrowserError("invalid_request")
 
+    def _prepare(self, action: str):
+        available = diagnostics(self.root)
+        if not available["windows"]:
+            raise BrowserError("browser_requires_windows", 409)
+        with self.changed:
+            if self.preparation and self.preparation["status"] == "running":
+                return dict(self.preparation)
+            if action == "check_browser" and not available["ready"]:
+                raise BrowserError("browser_preparation_required", 409)
+            job = {"action": action, "status": "running", "phase": "starting"}
+            self.preparation = job
+
+        def announce(phase):
+            with self.changed:
+                job["phase"] = phase
+
+        def prepare():
+            error = None
+            try:
+                if action == "prepare":
+                    self.runtime.dependencies.install(announce)
+                announce("rendering")
+                self.runtime.submit(self.runtime.check_rendering, timeout=35)
+            except BrowserError as failure:
+                error = failure.code
+            except Exception:
+                error = "browser_launch_failed"
+            with self.changed:
+                job.update(status="failed" if error else "done", error=error)
+
+        threading.Thread(target=prepare, name="browser-preparation", daemon=True).start()
+        return dict(job)
+
     def _vault_catalog(self, profile):
         from ..credentials.vault_browser import VaultBrowser
         from ..credentials.web import KeePassWebProfiles
@@ -427,7 +458,7 @@ class BrowserService:
         return {"entries": result["entries"]}
 
     def _preview(self, owner: str, fields: dict):
-        if not all(diagnostics().values()):
+        if not diagnostics(self.root)["ready"]:
             raise BrowserError("browser_unavailable", 503)
         revision = self.configuration.load()["revision"]
         identifier = fields.get("viewer")
@@ -470,7 +501,7 @@ class BrowserService:
         return result
 
     def _test(self, owner: str, identifier: str):
-        if not all(diagnostics().values()):
+        if not diagnostics(self.root)["ready"]:
             raise BrowserError("browser_unavailable", 503)
         configured = self.configuration.load()
         portal = configured["portals"].get(identifier) if isinstance(identifier, str) else None

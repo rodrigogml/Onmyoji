@@ -863,7 +863,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _handle(self):
         from ..mcp.browser.configuration import BrowserError
-        from ..mcp.browser.service import TOOL_PATH
+        from ..mcp.browser.service import SETTINGS_PATH as BROWSER_SETTINGS_PATH, TOOL_PATH
 
         if self.path == TOOL_PATH:
             self._handle_browser_tool()
@@ -884,7 +884,8 @@ class _Handler(BaseHTTPRequestHandler):
                     or re.search(r"%(?![0-9A-Fa-f]{2})", target.query)):
                 raise ValueError
             task_path = TASK_PATH.fullmatch(target.path)
-            if not task_path and not self.server.conversations_enabled and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH, CODEX_LOGIN_PATH):
+            if (not task_path and not self.server.conversations_enabled
+                    and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH, CODEX_LOGIN_PATH, BROWSER_SETTINGS_PATH)):
                 self._error(404, "not_found")
                 return
             allowed = None

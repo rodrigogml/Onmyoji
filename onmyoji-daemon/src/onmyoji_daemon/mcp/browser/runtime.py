@@ -19,6 +19,7 @@ from ..artifacts import reject_links
 from ..credentials.keepass import CredentialError
 from ..credentials.profile_lock import vault_catalog_revision
 from .configuration import BrowserError, origin, public_url
+from .dependencies import BrowserDependencies
 from .network import BrowserProxy
 
 
@@ -133,6 +134,7 @@ class BrowserRuntime:
 
     def __init__(self, root: Path, workspace: Path):
         self.root = root
+        self.dependencies = BrowserDependencies(root)
         self.profiles = workspace.resolve() / ".onmyoji" / "browser"
         self.scratch = root / "tmp" / "browser-runtime"
         self.loop = None
@@ -251,6 +253,7 @@ class BrowserRuntime:
             self.starting = asyncio.Lock()
         async with self.starting:
             if self.driver is None:
+                self.dependencies.load_playwright()
                 from playwright.async_api import async_playwright
 
                 if any(os.environ.get(name) for name in ("PWDEBUG", "PLAYWRIGHT_DEBUG", "DEBUG")):
@@ -306,11 +309,7 @@ class BrowserRuntime:
         context = None
         try:
             settings = await proxy.start()
-            from .service import chrome_executable
-
-            executable = chrome_executable()
-            if executable is None:
-                raise BrowserError("chrome_unavailable", 503)
+            executable = self.dependencies.load_playwright()
             chrome_environment = {**os.environ, "TMP": str(self.scratch), "TEMP": str(self.scratch),
                                   "TMPDIR": str(self.scratch)}
             context = await browser.launch_persistent_context(
@@ -366,6 +365,20 @@ class BrowserRuntime:
         response = await session.page.goto(url, wait_until="domcontentloaded", timeout=12000)
         if response and response.status >= 400:
             raise BrowserError("navigation_failed")
+
+    async def check_rendering(self) -> None:
+        """Confirma que o navegador abre, renderiza e captura em um perfil temporário."""
+        marker = f"check-{time.monotonic_ns()}"
+        session = await self.session(marker, ("check", marker), None, lambda: None)
+        try:
+            await session.page.set_content("<main>Onmyōji</main>", timeout=5000)
+            if await session.page.locator("main").inner_text() != "Onmyōji":
+                raise BrowserError("browser_launch_failed", 503)
+            image = await session.page.screenshot(type="jpeg", timeout=5000)
+            if not image.startswith(b"\xff\xd8"):
+                raise BrowserError("browser_launch_failed", 503)
+        finally:
+            await self.release_lane(marker)
 
     async def navigate(self, owner: str, key: tuple, portal: dict | None, url: str, check):
         session = await self.session(owner, key, portal, check)

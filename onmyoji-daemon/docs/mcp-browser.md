@@ -1,13 +1,19 @@
 # MCP Navegador
 
-O navegador dá a projetos da WebUI acesso a páginas públicas e a portais cadastrados. No Windows, o Gateway controla o Chrome instalado com Playwright em modo headless. As sessões do agente usam perfis próprios, administrados no workspace da instância. O Chrome pessoal pode permanecer aberto durante o uso.
+O navegador dá a projetos da WebUI acesso a páginas públicas e a portais cadastrados. No Windows, o Gateway usa Playwright em modo headless com o Chrome instalado ou com o Chromium preparado pela instância. As sessões do agente usam perfis próprios, administrados no workspace da instância. O Chrome pessoal pode permanecer aberto durante o uso.
 
 ## Configurar na WebUI
 
-1. Em **Configurações › MCP: Ferramentas › Navegador**, confira a disponibilidade de Chrome, Playwright e SDK MCP. A instalação ou atualização do runtime do daemon prepara a biblioteca Playwright. O setup MCP prepara o SDK no mesmo runtime. O Chrome pertence à máquina Windows que executa o Gateway.
-2. Para um portal, informe a URL inicial HTTPS e as origens HTTPS usadas pelo portal, pelo provedor de identidade e pelos recursos que a página precisa carregar. Abra a prévia e aponte os controles de cada etapa. Use **Navegar na prévia** para passar para outra página do fluxo. Os seletores também podem ser editados. Escolha um elemento da área autenticada para confirmar que o login terminou.
-3. Desbloqueie **Cofres KeePass** e use **Carregar cofres** para vincular a entrada de usuário e senha e, se necessário, uma entrada TOTP separada. O cadastro guarda o perfil e o UUID de cada entrada. Quando a etapa tem TOTP e o cadastro indica apenas a entrada de login, o código vem dessa entrada.
-4. Salve o portal, use **Testar login** e confira o resultado em **Autenticações recentes**. Depois selecione o projeto, conceda os portais e a navegação pública desejados e salve a configuração. A habilitação começa desativada.
+1. Em **Configurações › MCP: Ferramentas › Navegador**, avance pelo painel **Estado do navegador**. Quando houver componentes pendentes, use **Preparar navegador**. A WebUI acompanha a instalação do Playwright e do SDK MCP no ambiente local da instância, baixa Chromium quando falta Chrome e confirma a abertura e a captura da página. O daemon precisa estar ativo e ter conexão para a instalação.
+2. Com **Conversas Web** disponíveis, clique em **Ativar navegador**. A primeira ativação testa o navegador quando o painel ainda não tem um resultado de teste bem-sucedido.
+3. Em **Acesso por projeto**, selecione o projeto, conceda navegação pública e clique em **Salvar acesso**. Use **Abrir conversas** para seguir ao projeto. O KeePass é necessário para portais com login.
+
+### Portais com login
+
+1. Use **Novo portal** no catálogo. Informe o nome e o endereço HTTPS. A origem desse endereço é incluída automaticamente. Em **Identificador e origens autorizadas**, acrescente as origens usadas pelo provedor de identidade ou pelos recursos da página.
+2. Desbloqueie **Cofres KeePass** na WebUI e clique em **Carregar cofres** no cadastro. Vincule a entrada de usuário e senha e, se necessário, uma entrada TOTP separada. Quando a etapa tem TOTP e o cadastro indica apenas a entrada de login, o código vem dessa entrada.
+3. Abra a prévia. Use **Ação ao clicar na página** para alternar entre navegar e apontar os campos, botões e o elemento que confirma o login. É possível apontar vários elementos na mesma prévia. O cadastro também aceita os seletores manualmente.
+4. Selecione um projeto em **Autorizar ao salvar** para cadastrar o portal e conceder o acesso na mesma operação. Para conceder ou rever o acesso depois, use **Acesso por projeto**. A ação **Testar login** fica na linha do portal e o resultado aparece em **Autenticações recentes**.
 
 Os envios de formulários nativos com credenciais exigem HTTPS e POST. Cada etapa vincula a origem dos campos à origem do envio. Depois de uma falha, a página é recarregada para remover os valores inseridos antes de permitir observação ou intervenção manual.
 

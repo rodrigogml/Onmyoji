@@ -21,7 +21,8 @@ from pykeepass import create_database
 from onmyoji_daemon.mcp.browser.configuration import BrowserConfiguration, BrowserError, origin, portal_definition
 from onmyoji_daemon.mcp.browser.network import BrowserProxy, allowed_address
 from onmyoji_daemon.mcp.browser.runtime import BrowserRuntime
-from onmyoji_daemon.mcp.browser.service import BrowserService, chrome_executable
+from onmyoji_daemon.mcp.browser.dependencies import chrome_executable
+from onmyoji_daemon.mcp.browser.service import BrowserService
 from onmyoji_daemon.mcp.configuration import McpConfiguration
 from onmyoji_daemon.mcp.credentials.keepass import KeePassCredentialResolver
 from onmyoji_daemon.telegram import Gateway, Settings
@@ -85,7 +86,7 @@ def gateway(tmp_path, monkeypatch):
     gateway = Gateway(Settings.load(tmp_path, service))
     gateway.browser.port = 23456
     monkeypatch.setattr("onmyoji_daemon.mcp.browser.service.diagnostics",
-                        lambda: {"windows": True, "chrome": True, "playwright": True})
+                        lambda _root: {"windows": True, "chrome": True, "playwright": True, "ready": True})
     try:
         yield gateway
     finally:

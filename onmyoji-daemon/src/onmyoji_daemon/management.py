@@ -58,7 +58,6 @@ assert (4, 0) <= parsed('jsonschema') < (5, 0)
 assert (7, 0) <= parsed('croniter') < (8, 0)
 assert parsed('tzdata') >= (2024, 1)
 assert (12, 1) <= parsed('Pillow') < (14, 0)
-if sys.platform == 'win32': assert (1, 59) <= parsed('playwright') < (2, 0)
 from jsonschema import Draft202012Validator, FormatChecker
 from croniter import croniter
 from PIL import Image

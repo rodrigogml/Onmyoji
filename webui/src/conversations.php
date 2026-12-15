@@ -263,7 +263,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
             $resume = true;
         }
     }
-    if (!$usage && !$codexSettings && !$codexLogin && !$tasks && !webConversationsConfigured($root)) {
+    if (!$usage && !$codexSettings && !$codexLogin && !$tasks && !$browserSettings && !webConversationsConfigured($root)) {
         webConversationsError(503, 'service_unavailable');
     }
     try {

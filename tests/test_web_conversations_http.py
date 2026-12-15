@@ -178,8 +178,15 @@ def test_browser_settings_and_project_access_cross_the_authenticated_panel(tmp_p
     (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
     gateway = gateway_for(tmp_path)
     install_model_catalog(gateway, monkeypatch)
-    monkeypatch.setattr("onmyoji_daemon.mcp.browser.service.diagnostics",
-                        lambda: {"windows": True, "chrome": True, "playwright": True})
+    browser_ready = threading.Event()
+    monkeypatch.setattr("onmyoji_daemon.mcp.browser.service.diagnostics", lambda _root: {
+        "windows": True, "browser": "chrome" if browser_ready.is_set() else None, "ready": browser_ready.is_set(),
+        "chrome": browser_ready.is_set(), "playwright": browser_ready.is_set(), "mcp": browser_ready.is_set(),
+    })
+    monkeypatch.setattr(gateway.browser.runtime.dependencies, "install", lambda _announce: browser_ready.set())
+    async def browser_check():
+        assert browser_ready.is_set()
+    monkeypatch.setattr(gateway.browser.runtime, "check_rendering", browser_check)
     browser, _ = new_browser()
     with closing(gateway.database), closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
         settings = "/api/browser/settings"
@@ -206,6 +213,16 @@ def test_browser_settings_and_project_access_cross_the_authenticated_panel(tmp_p
             "enabled": True, "revision": 0, "portals": {}, "projects": {project: {"public": True, "portals": []}},
         }}
         assert request(browser, url, settings, body)[0] == 403
+        assert request(browser, url, settings, body, csrf=csrf) == (
+            409, {"error": {"code": "browser_preparation_required"}},
+        )
+        assert request(browser, url, settings, {"action": "prepare"}, csrf=csrf)[0] == 200
+        for _ in range(20):
+            _, state = request(browser, url, settings)
+            if state["preparation"]["status"] != "running":
+                break
+            threading.Event().wait(0.05)
+        assert state["preparation"]["status"] == "done"
         assert request(browser, url, settings, body, csrf=csrf) == (200, {"revision": 1})
         assert request(browser, url, route) == (200, {"enabled": True, "approval": None})
         status, projects = request(browser, url, "/api/projects")
@@ -219,8 +236,8 @@ def test_browser_settings_and_project_access_cross_the_authenticated_panel(tmp_p
 
 def test_browser_portal_editor_picks_a_field_from_the_live_preview(tmp_path, monkeypatch):
     playwright = pytest.importorskip("playwright.sync_api")
+    from onmyoji_daemon.mcp.browser.dependencies import BrowserDependencies, chrome_executable
     from onmyoji_daemon.mcp.browser.runtime import BrowserRuntime
-    from onmyoji_daemon.mcp.browser.service import chrome_executable
     from onmyoji_daemon.web_conversations.usage import WebCodexUsage
 
     php, executable = shutil.which("php"), chrome_executable()
@@ -233,6 +250,17 @@ def test_browser_portal_editor_picks_a_field_from_the_live_preview(tmp_path, mon
     (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
     gateway = gateway_for(tmp_path)
     monkeypatch.setattr(WebCodexUsage, "_load", lambda *_args, **_kwargs: None)
+    installed = threading.Event()
+    inspect = BrowserDependencies.inspect
+    monkeypatch.setattr(BrowserDependencies, "inspect", lambda self: inspect(self) if installed.is_set() else {
+        "windows": True, "browser": None, "ready": False, "playwright": False, "mcp": False, "chrome": False,
+    })
+
+    def prepare(_dependencies, announce):
+        announce("packages")
+        installed.set()
+
+    monkeypatch.setattr(BrowserDependencies, "install", prepare)
 
     async def portal(route, origins):
         assert origins == {"https://portal.example.test"}
@@ -245,7 +273,8 @@ def test_browser_portal_editor_picks_a_field_from_the_live_preview(tmp_path, mon
     monkeypatch.setattr(BrowserRuntime, "_route", staticmethod(portal))
     browser, cookies = new_browser()
     with closing(gateway.database), closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
-        sign_in(browser, url, server=process)
+        csrf = csrf_from(sign_in(browser, url, server=process))
+        assert request(browser, url, "/api/projects", {"name": "Projeto de teste"}, csrf=csrf)[0] == 201
         with playwright.sync_playwright() as driver:
             chrome = driver.chromium.launch_persistent_context(
                 str(tmp_path / "panel-profile"), executable_path=str(executable), headless=True,
@@ -256,10 +285,19 @@ def test_browser_portal_editor_picks_a_field_from_the_live_preview(tmp_path, mon
                 page = chrome.pages[0]
                 page.set_default_timeout(12000)
                 page.goto(url + "/?section=mcp-browser")
+                playwright.expect(page.locator("[data-browser-toggle]")).to_be_hidden()
+                page.locator("[data-browser-prepare]").click()
+                playwright.expect(page.locator("[data-browser-job-status]")).to_contain_text("testado com sucesso")
+                playwright.expect(page.locator("[data-browser-prepare]")).to_be_hidden()
+                page.locator("[data-browser-toggle]").click()
+                playwright.expect(page.locator("[data-browser-state]")).to_have_text("Ativo")
+                page.locator("[data-browser-public]").check()
+                page.locator("[data-browser-save-grant]").click()
+                playwright.expect(page.locator("[data-browser-project-status]")).to_have_text("Acesso salvo.")
+                playwright.expect(page.locator("[data-browser-open-project]")).to_be_visible()
                 page.locator("[data-browser-add-portal]").click()
                 page.locator("input[name=label]").fill("Portal de teste")
                 page.locator("input[name=url]").fill("https://portal.example.test/")
-                page.locator("textarea[name=origins]").fill("https://portal.example.test")
                 page.locator(".browser-step .browser-target button").first.click()
                 preview = page.locator("[data-browser-view-image]")
                 preview.wait_for()
