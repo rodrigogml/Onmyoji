@@ -133,7 +133,7 @@ $sections = [
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
     'mcp-ssh' => ['label' => 'SSH', 'group' => 'MCP: Ferramentas', 'icon' => 'terminal', 'menu' => 'settings'],
     'mcp-memory' => ['label' => 'Memória', 'group' => 'MCP: Ferramentas', 'icon' => 'memory', 'menu' => 'settings'],
-    'mcp-todoist' => ['label' => 'Todoist', 'group' => 'MCP: Integrações', 'icon' => 'schedule', 'menu' => 'settings'],
+    'mcp-todoist' => ['label' => 'Todoist', 'group' => 'MCP: Integrações', 'icon' => 'todoist', 'menu' => 'settings'],
     'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'vintem', 'menu' => 'settings'],
     'mcp-nfse' => ['label' => 'NFS-e Nacional', 'group' => 'MCP: Integrações', 'icon' => 'file', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],

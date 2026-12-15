@@ -109,7 +109,7 @@ $editor = static function (?array $profile = null) use ($dialog, $fields, $escap
         <?php });
 };
 
-$renderContentPanel('mcp-todoist-profiles', 'schedule', 'Perfis Todoist', static function () use (
+$renderContentPanel('mcp-todoist-profiles', 'todoist', 'Perfis Todoist', static function () use (
     $profiles, $vaults, $todoistUrl, $mcpTodoistError, $renderCatalogTable, $fields, $iconButton, $dialog, $editor, $escape, $sectionUrl
 ): void {
     if ($mcpTodoistError !== null) : ?>
