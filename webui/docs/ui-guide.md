@@ -315,6 +315,8 @@ Na **Visão geral**, **Sistema** exibe a versão instalada e usa o resultado da 
 
 O painel **Alterações locais** e o diálogo de revisão usam o losango do Git, criado por Jason Long e adaptado ao dourado dos cabeçalhos do portal. [Logomarca do Git](https://git-scm.com/community/logos) · [Licença Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/)
 
+Em **MCP: Integrações**, os ícones do menu também aparecem nos cabeçalhos das seções. O mascote do Forward Email e o cubo preto e branco do Notion são servidos como SVGs locais. O símbolo do Omie herda a cor do tema, como o do Todoist. Notion e seu logotipo são marcas da Notion Labs, Inc. [SVG do Forward Email](https://github.com/forwardemail/forwardemail.net/blob/master/assets/img/favicon.svg) · [Licença do Forward Email](https://github.com/forwardemail/forwardemail.net/blob/master/LICENSE.md) · [SVG do Omie](https://cdn.omie.com.br/images/2021/favicon.svg) · [SVG do Notion](https://www.notion.com/front-static/shared/logos/block-sticker.svg)
+
 ### Controle de ativação
 
 Use **Ativar** e **Inativar** para ações sobre contas. Exiba **Ativa** ou **Inativa** como estado da conta. Para o controle, combine `primary-button secondary-button catalog-icon-button activation-switch` com `role="switch"` e `aria-checked` para representar o estado atual. O nome acessível identifica a ativação do item e permanece estável. O `title` informa a próxima ação.

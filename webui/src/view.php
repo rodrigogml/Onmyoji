@@ -19,7 +19,7 @@ $versionedAsset = static function (string $name): string {
     return $digest === false ? $url : $url . '?v=' . substr($digest, 0, 16);
 };
 
-$icon = static function (string $name): string {
+$icon = static function (string $name) use ($versionedAsset, $escape): string {
     $path = match ($name) {
         'overview' => '<rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/>',
         'projects' => '<circle cx="12" cy="7.5" r="2.5"/><path d="M12 2.5V5m-1.2 4.7L5 21m8.2-11.3L19 21M7.8 15.5h8.4"/>',
@@ -82,6 +82,11 @@ $icon = static function (string $name): string {
             . '<path stroke-width="12" d="m31 118 23.77 13.33a6 6 0 0 0 5.93 0L108 104m-77-8 23.77 13.33a6 6 0 0 0 5.93 0L108 82m-77-8 23.77 13.33a6 6 0 0 0 5.93 0L108 60"/>'
             . '<path fill="currentColor" stroke="none" d="M156 36v120H36V36h120m6.6-12H29.4a5.4 5.4 0 0 0-5.4 5.4v133.2a5.4 5.4 0 0 0 5.4 5.4h133.2a5.4 5.4 0 0 0 5.4-5.4V29.4a5.4 5.4 0 0 0-5.4-5.4Z"/>'
             . '</g>',
+        'forward-email', 'notion' => '<image x="2" y="2" width="20" height="20" href="' . $escape($versionedAsset('mcp-' . $name . '.svg')) . '"/>',
+        'omie' => '<path transform="translate(1 1) scale(.183333)" fill="currentColor" stroke="none"'
+            . ' d="M5.7 59.9c0 31.6 24.3 52.8 54.6 52.8 30.4 0 54.6-21.1 54.6-52.8 0-15.3-5.5-29-13.9-37.6'
+            . 'C75.6-3.6 53.3 11 47.8 24c-1.1 2.6-.5 4.8 2.8 6.5l44.5 27.8c2 1.1 2 3.9 0 5l-54 26.5'
+            . 'c-1.9 1-4.1-.4-4.1-2.5V41c0-17.4 2-23.7 3.5-27.9 1.1-3.2-.5-4.2-2.8-3.1C33.7 12 5.7 30.5 5.7 59.9z"/>',
         'vintem' => '<path fill="currentColor" stroke="none" d="M4.15 4.45h1.42c1.45 0 2.56.68 3.24 2.03l2.93 5.86 4.75-8.03c.76-1.29 1.86-1.95 3.3-1.95h.48c1.95 0 2.94 1.67 2.03 3.33l-3.87 7.19c-2.87 2.06-6.43 3.39-9.81 3.86 2.79.5 5.85-.34 8.75-1.89l-2.65 4.94a3.34 3.34 0 0 1-3.04 1.85c-1.32 0-2.31-.63-2.98-1.85L1.97 7.69C1.13 6.13 2.25 4.45 4.15 4.45Z"/>',
         'arrow-left' => '<path d="M20 12H4m6-6-6 6 6 6"/>',
         'arrow-right' => '<path d="M4 12h15m-6-6 6 6-6 6"/>',
