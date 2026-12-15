@@ -315,7 +315,7 @@ Na **Visão geral**, **Sistema** exibe a versão instalada e usa o resultado da 
 
 O painel **Alterações locais** e o diálogo de revisão usam o losango do Git, criado por Jason Long e adaptado ao dourado dos cabeçalhos do portal. [Logomarca do Git](https://git-scm.com/community/logos) · [Licença Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/)
 
-Em **MCP: Integrações**, os ícones do menu também aparecem nos cabeçalhos das seções. O mascote do Forward Email e o cubo preto e branco do Notion são servidos como SVGs locais. O símbolo do Omie herda a cor do tema, como o do Todoist. Notion e seu logotipo são marcas da Notion Labs, Inc. [SVG do Forward Email](https://github.com/forwardemail/forwardemail.net/blob/master/assets/img/favicon.svg) · [Licença do Forward Email](https://github.com/forwardemail/forwardemail.net/blob/master/LICENSE.md) · [SVG do Omie](https://cdn.omie.com.br/images/2021/favicon.svg) · [SVG do Notion](https://www.notion.com/front-static/shared/logos/block-sticker.svg)
+Em **MCP: Integrações**, os SVGs do Forward Email, do Notion, do Omie e do Todoist herdam a cor do tema no menu e nos cabeçalhos das seções. O mascote do Forward Email foi simplificado para manter o rosto legível em tamanho reduzido. Notion e seu logotipo são marcas da Notion Labs, Inc. [SVG do Forward Email](https://github.com/forwardemail/forwardemail.net/blob/master/assets/img/favicon.svg) · [Licença do Forward Email](https://github.com/forwardemail/forwardemail.net/blob/master/LICENSE.md) · [SVG do Omie](https://cdn.omie.com.br/images/2021/favicon.svg) · [SVG do Notion](https://www.notion.com/front-static/shared/logos/block-sticker.svg)
 
 ### Controle de ativação
 
