@@ -48,10 +48,16 @@ class ForwardEmailService:
 
     def test_connection(self, profile_name: str) -> dict[str, Any]:
         """Confirma o token por uma listagem mínima de domínios."""
-        data = self.invoke(profile_name, "list_domains", {"query": {"limit": 1}}).get("data")
+        profile, defaults = self._profile(profile_name)
+        self.check_profile_connection(profile, defaults)
+        return {"profile": profile_name, "authenticated": True}
+
+    def check_profile_connection(self, profile: Mapping[str, Any], defaults: Mapping[str, Any]) -> None:
+        """Verifica a credencial administrativa de um perfil usando uma consulta de leitura."""
+        path, method, _ = OPERATIONS["list_domains"]
+        data = self._request(profile, defaults, method, path, {"limit": 1}, None)
         if not isinstance(data, list):
             raise ForwardEmailError("invalid_response", "Forward Email não confirmou uma lista de domínios.")
-        return {"profile": profile_name, "authenticated": True}
 
     def invoke(self, profile_name: str, operation: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """Valida e executa uma operação publicada pelo MCP."""

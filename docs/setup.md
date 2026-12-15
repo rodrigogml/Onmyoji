@@ -179,9 +179,9 @@ Uma skill própria pode também aceitar estas ações:
 - `status`: faz um diagnóstico sem gravar a configuração da skill; retorna ao menos `configured` e `valid` em JSON.
 - `configure`: abre o menu interativo da própria skill. Ele cria ou altera arquivos somente após a confirmação e a validação apropriadas.
 
-Omie, BTG Empresas, EccoVox, Forward Email, Notion, AWS, MySQL, BIS2CMD, BIS10CMD, Google e Spotify são configurados pelo menu MCP e consumidos pelo servidor MCP interno. Consulte a documentação específica em `onmyoji-daemon/docs/mcp-*.md`, incluindo a [integração Google MCP](../onmyoji-daemon/docs/mcp-google.md) e a [integração Spotify MCP](../onmyoji-daemon/docs/mcp-spotify.md).
+BTG Empresas, EccoVox, AWS, MySQL, BIS2CMD, BIS10CMD, Google e Spotify são configurados pelo menu MCP e consumidos pelo servidor MCP interno. Consulte a documentação específica em `onmyoji-daemon/docs/mcp-*.md`, incluindo a [integração Google MCP](../onmyoji-daemon/docs/mcp-google.md) e a [integração Spotify MCP](../onmyoji-daemon/docs/mcp-spotify.md).
 
-Administre os perfis Todoist pelo menu MCP do terminal ou em **Configurações › MCP: Integrações › Todoist** na WebUI. [Configuração do Todoist](../onmyoji-daemon/docs/mcp-todoist.md)
+Administre os perfis Todoist, Forward Email, Omie e Notion pelo menu MCP do terminal ou em **Configurações › MCP: Integrações** na WebUI. [Todoist](../onmyoji-daemon/docs/mcp-todoist.md) · [Forward Email](../onmyoji-daemon/docs/mcp-forward-email.md) · [Omie](../onmyoji-daemon/docs/mcp-omie.md) · [Notion](../onmyoji-daemon/docs/mcp-notion.md)
 
 Para Cloudflare, cadastre os recursos em **Configurações → Cloudflare → Contas e Zonas** e publique a seleção na guia **MCP**. [Operações Cloudflare](../onmyoji-daemon/docs/mcp-cloudflare.md)
 

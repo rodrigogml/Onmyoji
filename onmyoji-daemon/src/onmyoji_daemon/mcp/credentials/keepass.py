@@ -428,11 +428,20 @@ class KeePassCredentialResolver:
 
     def inspect_managed_field(self, profile_name: str, entry_path: str, field: str) -> tuple[bool, str, str]:
         """Consulta um campo editável autorizado e retorna a revisão para eventual gravação."""
-        from .encrypted import inspect_protected_field
+        exists, values, revision = self.inspect_managed_fields(profile_name, entry_path, (field,))
+        return exists, values[field], revision
 
-        database, password, entry, attribute = self._managed_field(profile_name, entry_path, field)
+    def inspect_managed_fields(self, profile_name: str, entry_path: str, fields: tuple[str, ...]) -> tuple[bool, dict[str, str], str]:
+        """Consulta os campos autorizados com uma revisão única para a entrada."""
+        from .encrypted import inspect_protected_fields
+
+        if not fields:
+            raise CredentialError("invalid_field", "Informe ao menos um campo KeePass.")
+        attributes = {field: self._managed_attribute(field) for field in fields}
+        database, password, entry, _ = self._managed_field(profile_name, entry_path, fields[0])
         try:
-            return inspect_protected_field(database, password, entry, attribute)
+            exists, snapshot, revision = inspect_protected_fields(database, password, entry, tuple(attributes.values()))
+            return exists, {field: snapshot[attribute] for field, attribute in attributes.items()}, revision
         finally:
             del password
 
@@ -450,15 +459,18 @@ class KeePassCredentialResolver:
             del password, secret
 
     @contextmanager
-    def managed_field_update(self, profile_name: str, entry_path: str, field: str, value: str, *,
-                             expected_revision: str, replace: bool):
-        """Atualiza um campo e o restaura se a gravação que o referencia falhar."""
+    def managed_fields_update(self, profile_name: str, entry_path: str, values: dict[str, str], *,
+                              expected_revision: str, replace: bool):
+        """Publica os campos juntos e os restaura se a gravação do perfil falhar."""
         from ..artifacts import reject_links
-        from .encrypted import protected_field_update
+        from .encrypted import protected_fields_update
         from .profile_lock import vault_profile_lock
 
+        if not values:
+            raise CredentialError("invalid_field", "Informe ao menos um campo KeePass.")
+        attributes = {self._managed_attribute(field): value for field, value in values.items()}
         with vault_profile_lock(self.root):
-            database, password, entry, attribute = self._managed_field(profile_name, entry_path, field)
+            database, password, entry, _ = self._managed_field(profile_name, entry_path, next(iter(values)))
             database = database.resolve()
             staging = self.root / "tmp"
             reject_links(staging)
@@ -467,22 +479,27 @@ class KeePassCredentialResolver:
                 if database.is_relative_to(self.root):
                     raise CredentialError("vault_volume_mismatch", "O cofre local deve estar no mesmo volume de tmp/.")
                 staging = database.parent
-            with protected_field_update(database, password, entry, attribute, value, expected_revision=expected_revision,
-                                        create_entry=True, replace=replace, staging=staging):
+            with protected_fields_update(database, password, entry, attributes, expected_revision=expected_revision,
+                                         create_entry=True, replace=replace, staging=staging):
                 yield
 
     def _managed_field(self, profile_name: str, entry_path: str, field: str) -> tuple[Path, str, str, str]:
         profile_id = _require_string(profile_name, "invalid_profile", "Perfil de credencial inválido.")
         entry = _normalize_entry_path(_require_string(entry_path, "invalid_entry", "Entrada de credencial inválida."))
-        attribute = _require_string(field, "invalid_field", "Campo protegido do KeePass inválido.")
+        attribute = self._managed_attribute(field)
         if any(not part.strip() or part in {".", ".."} for part in entry.split("/")):
             raise CredentialError("invalid_entry", "Informe o caminho completo da entrada do KeePass.")
-        if attribute.casefold() in {"title", "otp"}:
-            raise CredentialError("invalid_field", "Escolha um campo KeePass reservado ao token da integração.")
         defaults, profile, vault = self._settings(profile_id)
         self._require_allowed_entry(profile, entry, literal=True)
         _, database, _ = self._command_settings(vault, defaults)
-        return Path(database), self._master_password(profile), entry, "Password" if attribute == "password" else attribute
+        return Path(database), self._master_password(profile), entry, attribute
+
+    @staticmethod
+    def _managed_attribute(field: str) -> str:
+        attribute = _require_string(field, "invalid_field", "Campo protegido do KeePass inválido.")
+        if attribute.casefold() in {"title", "otp"}:
+            raise CredentialError("invalid_field", "Escolha um campo KeePass reservado à credencial da integração.")
+        return "Password" if attribute == "password" else attribute
 
     def save_totp_uri(self, profile_name: str, entry_path: str, uri: str) -> None:
         """Grava atomicamente uma URI TOTP protegida em entrada existente."""

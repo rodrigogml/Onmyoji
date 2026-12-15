@@ -22,6 +22,8 @@ O setup oferece reutilizar, substituir ou informar cada credencial. Testar a
 conexão executa somente uma leitura mínima de departamentos. Editar, testar ou
 cancelar uma remoção mantém o operador no perfil; remover volta à sua listagem.
 
+Na WebUI, abra **Configurações › MCP: Integrações › Omie**. Em **Adicionar perfil**, selecione a entrada KeePass que guarda a chave e o segredo do aplicativo e confira os campos correspondentes. Deixe os valores vazios para reutilizar as credenciais existentes ou informe os valores que deseja gravar. Confirme a substituição de um campo preenchido após verificar a entrada. O perfil começa inativo. **Testar conexão** consulta departamentos na API. Com o catálogo e o cofre na mesma revisão, a ativação pode reutilizar a confirmação pelos 61 segundos seguintes. Ao modificar credenciais de um perfil ativo, a WebUI testa a configuração candidata na API antes de gravá-la e respeita o intervalo de consultas do Omie.
+
 ## Contratos e operações
 
 Os cadastros e NF-e preservam nomes como `omie.customers_list` e

@@ -1,0 +1,274 @@
+"""Administra pelo portal os catálogos de perfis autenticados pelo KeePass."""
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import hashlib
+from hmac import compare_digest
+import json
+from pathlib import Path
+import re
+import sys
+from typing import Callable
+
+from ..instance import identity
+from .configuration import McpConfiguration, McpConfigurationError, ProfileCatalogConflict, profile_catalog_revision
+from .credentials import CredentialError, KeePassCredentialResolver
+from .forward_email import ForwardEmailError, ForwardEmailService
+from .notion import NotionError, NotionService
+from .omie import OmieError, OmieService
+from .reconciliation import McpReconciliationError
+from .todoist import TodoistError, TodoistService
+
+
+ACTIONS = ("status", "inspect", "create", "edit", "test", "enable", "disable", "remove")
+KEEPASS_FIELDS = {"username": "UserName", "password": "Password", "url": "URL", "notes": "Notes"}
+REFERENCE_FIELDS = ("credential_profile", "credential_entry_path")
+
+
+class ProfileCatalogError(ValueError):
+    """Falha operacional do catálogo com mensagem segura para o painel."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class CredentialField:
+    name: str
+    setting: str
+    label: str
+    default: str
+    options: tuple[str, ...]
+    writable: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ProfileCatalog:
+    label: str
+    entry_title: str
+    entry_suffix: str
+    load: Callable
+    validate: Callable
+    save: Callable
+    service: type
+    fields: tuple[CredentialField, ...]
+    extra: str = ""
+
+    def entry_prefix(self, root: Path) -> str:
+        return f"{identity(root)}/MCP/{self.entry_title}:"
+
+
+TOKEN = (CredentialField("token", "credential_field", "Token de API", "password", ("password", "notes"), ("password",)),)
+OMIE_FIELDS = (
+    CredentialField("app_key", "app_key_field", "Chave do aplicativo (App Key)", "username", tuple(KEEPASS_FIELDS), tuple(KEEPASS_FIELDS)),
+    CredentialField("app_secret", "app_secret_field", "Segredo do aplicativo (App Secret)", "password", tuple(KEEPASS_FIELDS), tuple(KEEPASS_FIELDS)),
+)
+CATALOGS = {
+    "todoist": ProfileCatalog("Todoist", "Todoist", ":Token", McpConfiguration.todoist, McpConfiguration.validate_todoist,
+                              McpConfiguration.save_todoist, TodoistService, TOKEN),
+    "forward-email": ProfileCatalog("Forward Email", "ForwardEmail", ":Token", McpConfiguration.forward_email,
+                                    McpConfiguration.validate_forward_email, McpConfiguration.save_forward_email,
+                                    ForwardEmailService, TOKEN, extra="domain"),
+    "omie": ProfileCatalog("Omie", "Omie", ":Credenciais", McpConfiguration.omie, McpConfiguration.validate_omie,
+                           McpConfiguration.save_omie, OmieService, OMIE_FIELDS),
+    "notion": ProfileCatalog("Notion", "Notion", ":Token", McpConfiguration.notion, McpConfiguration.validate_notion,
+                             McpConfiguration.save_notion, NotionService, TOKEN, extra="readable_roots"),
+}
+
+
+class InspectedCredentials:
+    """Fornece ao teste remoto os valores candidatos sem publicá-los no cofre."""
+
+    def __init__(self, vault: str, entry: str, values: dict[str, str]):
+        self.reference = (vault, entry)
+        self.values = values
+
+    def resolve(self, vault: str, entry: str, field: str) -> str:
+        if (vault, entry) != self.reference or field not in self.values:
+            raise CredentialError("invalid_reference", "A referência da credencial mudou durante o teste.")
+        return self.values[field].strip()
+
+
+def _form_profile(catalog: ProfileCatalog, root: Path, name: str, form: dict, previous: dict | None) -> dict:
+    profile = {**(previous or {}), "enabled": bool(previous and previous["enabled"]),
+               "description": form.get("description", "").strip(), "credential_profile": form.get("credential_profile", "")}
+    entry = catalog.entry_prefix(root) + name + catalog.entry_suffix
+    if form.get("customize_credential_entry_path") == "1":
+        entry = form.get("credential_entry_path", "").replace("\\", "/").strip("/")
+        if any(not part.strip() or part in {".", ".."} for part in entry.split("/")):
+            raise ProfileCatalogError("invalid_entry", "Informe o caminho completo da entrada KeePass.")
+    profile["credential_entry_path"] = entry
+    for credential in catalog.fields:
+        field = form.get(credential.setting, (previous or {}).get(credential.setting, credential.default))
+        if field not in credential.options:
+            raise ProfileCatalogError("invalid_field", "Selecione um campo KeePass válido para cada credencial.")
+        profile[credential.setting] = field
+    if catalog.extra == "domain":
+        profile["domain"] = form.get("domain", "").strip()
+    if catalog.extra == "readable_roots":
+        profile["readable_roots"] = [line.strip() for line in form.get("readable_roots", "").splitlines() if line.strip()]
+    return profile
+
+
+def _reference(catalog: ProfileCatalog, profile: dict) -> tuple[str, ...]:
+    return tuple(profile[key] for key in (*REFERENCE_FIELDS, *(field.setting for field in catalog.fields)))
+
+
+def _shared_profiles(config: McpConfiguration, catalog: ProfileCatalog, profiles: dict, name: str,
+                     reference: tuple[str, ...]) -> list[str]:
+    vault_profiles = config.credentials()["profiles"]
+    vault, entry, *fields = reference
+    database = vault_profiles[vault]["vault"]
+    return sorted(other for other, profile in profiles.items() if other != name
+                  and vault_profiles.get(profile["credential_profile"], {}).get("vault") == database
+                  and profile["credential_entry_path"].replace("\\", "/").strip("/") == entry.replace("\\", "/").strip("/")
+                  and any(profile[field.setting] in fields for field in catalog.fields))
+
+
+def _status(config: McpConfiguration, catalog: ProfileCatalog, profiles: dict, revision: str, vaults: list[str]) -> dict:
+    keys = (*REFERENCE_FIELDS, *(field.setting for field in catalog.fields))
+    return {"revision": revision, "vaults": vaults, "entry_prefix": catalog.entry_prefix(config.root),
+            "entry_suffix": catalog.entry_suffix, "suggested_name": "default" if "default" not in profiles else "",
+            "credential_fields": [asdict(field) for field in catalog.fields], "extra": catalog.extra,
+            "profiles": [{"name": name, "enabled": profile["enabled"], "description": profile["description"],
+                          "vault_missing": profile["credential_profile"] not in vaults,
+                          **{key: profile[key] for key in keys},
+                          **({catalog.extra: profile.get(catalog.extra, "")} if catalog.extra else {})}
+                         for name, profile in sorted(profiles.items())]}
+
+
+def _credential_candidates(catalog: ProfileCatalog, profile: dict, form: dict, unchanged: bool) -> dict[str, str]:
+    values = {}
+    for credential in catalog.fields:
+        candidate = form.get(credential.name, "").strip()
+        if not candidate:
+            continue
+        field = profile[credential.setting]
+        if field not in credential.writable:
+            raise ProfileCatalogError("invalid_field", "Selecione Senha para gravar um novo token no KeePass.")
+        if any(ord(character) < 32 or ord(character) == 127 for character in candidate):
+            raise ProfileCatalogError("invalid_secret", "Informe cada credencial em uma única linha.")
+        values[field] = candidate
+    fields = [profile[credential.setting] for credential in catalog.fields]
+    if len(set(fields)) != len(fields) and (values or not unchanged):
+        raise ProfileCatalogError("duplicate_fields", "Escolha campos KeePass diferentes para a chave e o segredo.")
+    return values
+
+
+def dispatch(config: McpConfiguration, catalog: ProfileCatalog, action: str, form: dict) -> dict:
+    """Aplica as operações administrativas à revisão vigente, inclusive para perfis inativos."""
+    if action not in ACTIONS or not isinstance(form, dict) or any(not isinstance(value, str) for value in form.values()):
+        raise ProfileCatalogError("invalid_form", "Operação de perfil MCP inválida.")
+    document = catalog.load(config)
+    catalog.validate(config, document)
+    profiles = document["profiles"]
+    revision = profile_catalog_revision(document)
+    if action == "status":
+        return _status(config, catalog, profiles, revision, config.vault_profile_names())
+    if form.get("revision") != revision:
+        raise ProfileCatalogConflict("O catálogo de perfis mudou. Reabra a página e revise a configuração.")
+    name = form.get("name", "")
+    previous = profiles.get(name)
+    creating = action == "create" or (action == "inspect" and form.get("editor_action") == "create")
+    if creating:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
+            raise ProfileCatalogError("invalid_name", "Informe um nome interno de até 64 letras, números, hífens ou sublinhados.")
+        if previous is not None:
+            raise ProfileCatalogError("profile_exists", f"Já existe um perfil {catalog.label} com esse nome.")
+    elif previous is None:
+        raise ProfileCatalogError("profile_unavailable", "O perfil deixou de estar disponível. Atualize a página.")
+    if action == "remove":
+        if form.get("confirm") != "1":
+            raise ProfileCatalogError("confirmation_required", "Confirme a remoção do perfil.")
+        del profiles[name]
+        catalog.save(config, document, expected_revision=revision)
+        return {"message": "Perfil removido. A entrada KeePass foi preservada."}
+    if action == "disable":
+        previous["enabled"] = False
+        catalog.save(config, document, expected_revision=revision)
+        return {"message": f"Perfil {catalog.label} inativado."}
+
+    editing = action in {"create", "edit"}
+    profile = _form_profile(catalog, config.root, name, form, previous) if editing or action == "inspect" else previous
+    reference = _reference(catalog, profile)
+    unchanged = previous is not None and _reference(catalog, previous) == reference
+    candidates = _credential_candidates(catalog, profile, form, unchanged) if editing else {}
+    if editing:
+        profiles[name] = profile
+        catalog.validate(config, document)
+    if action == "edit" and unchanged and not candidates:
+        catalog.save(config, document, expected_revision=revision)
+        return {"message": f"Perfil {catalog.label} atualizado."}
+
+    return _credential_action(config, catalog, document, revision, action, name, form, profile, reference, candidates)
+
+
+def _credential_action(config: McpConfiguration, catalog: ProfileCatalog, document: dict, revision: str, action: str,
+                       name: str, form: dict, profile: dict, reference: tuple[str, ...], candidates: dict[str, str]) -> dict:
+    vault, entry, *fields = reference
+    if vault not in config.vault_profile_names():
+        raise ProfileCatalogError("credential_required", "Selecione um perfil KeePass disponível.")
+    resolver = KeePassCredentialResolver(config.root)
+    attributes = {field: KEEPASS_FIELDS[field] for field in fields}
+    exists, snapshot, vault_revision = resolver.inspect_managed_fields(vault, entry, tuple(attributes.values()))
+    saved = {field: snapshot[attribute] for field, attribute in attributes.items()}
+    ticket = hashlib.sha256(json.dumps([catalog.label, name, reference, revision, vault_revision]).encode("utf-8")).hexdigest()
+    profiles = document["profiles"]
+    shared = _shared_profiles(config, catalog, profiles, name, reference) if action == "inspect" or candidates else []
+    if action == "inspect":
+        present = [field for field, value in saved.items() if value.strip()]
+        state = "saved" if len(present) == len(saved) else "partial" if present else "empty" if exists else "missing"
+        return {"entry": {"state": state, "ticket": ticket, "shared": shared, "present": present}}
+    supplied = form.get("credential_ticket", "")
+    confirmed = bool(re.fullmatch(r"[a-f0-9]{64}", supplied) and compare_digest(supplied, ticket))
+    if supplied and not confirmed:
+        raise CredentialError("vault_changed", "A referência ou o cofre mudou. Confira a entrada KeePass novamente.")
+    replacing = any(saved[field] and candidate != saved[field] for field, candidate in candidates.items())
+    if replacing and (not confirmed or form.get("replace_credentials") != "1"):
+        raise ProfileCatalogError("replacement_required", "Confira a entrada e confirme a substituição da credencial no KeePass.")
+    values = {**saved, **candidates}
+    if any(not value.strip() for value in values.values()):
+        code = "token_required" if catalog.fields == TOKEN else "credentials_required"
+        raise ProfileCatalogError(code, "Informe as credenciais ou selecione uma entrada KeePass com os campos preenchidos.")
+    if action in {"test", "enable"} or profile["enabled"] or any(profiles[other]["enabled"] for other in shared):
+        service = catalog.service(config.root, InspectedCredentials(vault, entry, values))
+        if isinstance(service, OmieService):
+            service.check_profile_connection(profile, document["defaults"], credential_revision=ticket if values == saved else None)
+        else:
+            service.check_profile_connection(profile, document["defaults"])
+    if action == "test":
+        return {"message": f"Conexão autenticada com {catalog.label}."}
+    if action == "enable":
+        profile["enabled"] = True
+    update = resolver.managed_fields_update(vault, entry, {attributes[field]: value for field, value in values.items()},
+                                            expected_revision=vault_revision, replace=replacing)
+    catalog.save(config, document, expected_revision=revision, credential_update=update)
+    message = {"create": "cadastrado como inativo", "edit": "atualizado", "enable": "ativado"}[action]
+    return {"message": f"Perfil {catalog.label} {message}."}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--home", required=True, type=Path)
+    parser.add_argument("operation", choices=[f"{key}:{action}" for key in CATALOGS for action in ACTIONS])
+    arguments = parser.parse_args()
+    key, action = arguments.operation.split(":")
+    catalog = CATALOGS[key]
+    try:
+        result = {"ok": True, "data": dispatch(McpConfiguration(arguments.home), catalog, action, json.load(sys.stdin))}
+    except (ProfileCatalogError, CredentialError, TodoistError, ForwardEmailError, OmieError, NotionError) as error:
+        result = {"ok": False, "error": {"code": error.code, "message": str(error)}}
+    except ProfileCatalogConflict as error:
+        result = {"ok": False, "error": {"code": "stale_revision", "message": str(error)}}
+    except McpConfigurationError as error:
+        result = {"ok": False, "error": {"code": "invalid_config", "message": str(error)}}
+    except (McpReconciliationError, OSError, ImportError, ValueError, KeyError, TypeError):
+        result = {"ok": False, "error": {"code": "config_unavailable", "message": f"Não foi possível acessar ou gravar a configuração {catalog.label}."}}
+    print(json.dumps(result, ensure_ascii=False))
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

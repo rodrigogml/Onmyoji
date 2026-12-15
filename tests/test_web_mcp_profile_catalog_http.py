@@ -1,10 +1,11 @@
-"""Testa o catálogo Todoist da WebUI usando um KDBX e uma API descartáveis."""
+"""Testa os catálogos MCP da WebUI usando um KDBX descartável e APIs simuladas."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import sys
 import tomllib
 
@@ -27,7 +28,7 @@ FORM = {"name": "pessoal", "description": "Planejamento pessoal", "credential_pr
 
 
 @pytest.fixture
-def todoist_panel(tmp_path, monkeypatch):
+def profile_panel(tmp_path, monkeypatch):
     php = shutil.which("php")
     if not php:
         pytest.skip("PHP CLI não disponível.")
@@ -63,12 +64,49 @@ def fixture_request(self, path, token, defaults):
 
 TodoistService._request_json = fixture_request
 """)
+    with (mcp / "forward_email/service.py").open("a", encoding="utf-8") as output:
+        output.write(f"""
+def fixture_forward_email(request, timeout):
+    import io
+    assert request.full_url == 'https://api.forwardemail.net/v1/domains?limit=1'
+    expected = base64.b64encode(({FIRST_TOKEN!r} + ':').encode()).decode()
+    assert request.headers['Authorization'] == 'Basic ' + expected
+    return io.BytesIO(b'[]')
+
+urlopen = fixture_forward_email
+""")
+    with (mcp / "notion/service.py").open("a", encoding="utf-8") as output:
+        output.write(f"""
+def fixture_notion(request, timeout):
+    import io
+    assert request.full_url == 'https://api.notion.com/v1/users/me'
+    assert request.headers['Authorization'] == 'Bearer ' + {FIRST_TOKEN!r}
+    return io.BytesIO(b'{{"object":"user","id":"synthetic"}}')
+
+urlopen = fixture_notion
+""")
+    with (mcp / "omie/service.py").open("a", encoding="utf-8") as output:
+        output.write(f"""
+def fixture_omie(request, timeout):
+    import io
+    payload = json.loads(request.data)
+    assert request.full_url == ENDPOINTS['departments']
+    assert payload['call'] == 'ListarDepartamentos'
+    assert payload['param'] == [{{'pagina': 1, 'registros_por_pagina': 1}}]
+    assert payload['app_key'] in {{{FIRST_TOKEN!r}, {NEW_TOKEN!r}}}
+    if payload['app_secret'] == {REFUSED_TOKEN!r}:
+        raise HTTPError(request.full_url, 401, 'Acesso recusado', {{}}, io.BytesIO(b'{{}}'))
+    assert payload['app_secret'] in {{{FIRST_TOKEN!r}, {NEW_TOKEN!r}}}
+    return io.BytesIO(b'{{"pagina":1,"departamentos":[]}}')
+
+urlopen = fixture_omie
+""")
     with (mcp / "configuration.py").open("a", encoding="utf-8") as output:
         output.write("""
 _real_save = McpConfiguration._save
 
 def fixture_save(self, path, content):
-    if path.name == 'todoist.toml' and 'Simular falha de publicação' in content:
+    if path.name in {'todoist.toml', 'omie.toml'} and 'Simular falha de publicação' in content:
         raise OSError('Falha do teste na publicação do TOML.')
     _real_save(self, path, content)
 
@@ -84,10 +122,10 @@ def revision(markup):
     return re.search(r'name="revision" value="([a-f0-9]{64})"', markup)[1]
 
 
-def test_todoist_catalog_tests_inactive_profiles_and_preserves_valid_tokens(todoist_panel, tmp_path):
+def test_todoist_catalog_tests_inactive_profiles_and_preserves_valid_tokens(profile_panel, tmp_path):
     from pykeepass import PyKeePass
 
-    base, browser, _, database = todoist_panel
+    base, browser, _, database = profile_panel
     anonymous, _ = new_browser()
     assert open_panel(anonymous, base, PAGE, headers=HEADERS)[0] == 401
     status, _, page = open_panel(browser, base, PAGE)
@@ -144,10 +182,10 @@ def test_todoist_catalog_tests_inactive_profiles_and_preserves_valid_tokens(todo
     assert vault.find_entries(title=entry_title, first=True).password == NEW_TOKEN
 
 
-def test_todoist_catalog_preserves_legacy_entry_and_unavailable_vault(todoist_panel, tmp_path):
+def test_todoist_catalog_preserves_legacy_entry_and_unavailable_vault(profile_panel, tmp_path):
     from pykeepass import PyKeePass
 
-    base, browser, _, database = todoist_panel
+    base, browser, _, database = profile_panel
     config = McpConfiguration(tmp_path)
     document = config.todoist()
     entry = "Todoist legado"
@@ -173,8 +211,8 @@ def test_todoist_catalog_preserves_legacy_entry_and_unavailable_vault(todoist_pa
     assert saved["profiles"] == {"legado": legacy} and saved["defaults"]["max_retries"] == 1
 
 
-def test_todoist_menu_and_responsive_profile_catalog(todoist_panel, tmp_path):
-    base, _, cookies, _ = todoist_panel
+def test_todoist_menu_and_responsive_profile_catalog(profile_panel, tmp_path):
+    base, _, cookies, _ = profile_panel
     run_browser_check(tmp_path, base, cookies, f"const token = {json.dumps(FIRST_TOKEN)};\n" + r"""
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 800, deviceScaleFactor: 1, mobile: true});
     await command('Page.navigate', {url: base + '/?menu=settings&section=mcp-vintem'});
@@ -205,9 +243,9 @@ def test_todoist_menu_and_responsive_profile_catalog(todoist_panel, tmp_path):
         }
         form.elements.description.value = 'Planejamento de tarefas para testar a quebra de linha no celular.';
         form.elements.credential_profile.value = 'operacional';
-        form.querySelector('[data-mcp-todoist-inspect]').click();
+        form.querySelector('[data-mcp-profile-inspect]').click();
     }`);
-    await waitFor(`document.querySelector('#mcp-todoist-add [data-mcp-todoist-status]').textContent.includes('ainda não existe')`,
+    await waitFor(`document.querySelector('#mcp-todoist-add [data-mcp-profile-status]').textContent.includes('ainda não existe')`,
         'O formulário precisa exibir o estado da entrada KeePass.');
     await evaluate(`{
         const form = document.querySelector('#mcp-todoist-add-form');
@@ -241,4 +279,176 @@ def test_todoist_menu_and_responsive_profile_catalog(todoist_panel, tmp_path):
     await evaluate(`document.querySelector('#mcp-todoist-delete-perfil-teste button[type="submit"]').click()`);
     await waitFor(`!document.querySelector('#mcp-todoist-profile-perfil-teste')
         && document.activeElement.id === 'mcp-todoist-add-button'`, 'O foco deve voltar ao catálogo após a remoção.');
+    """)
+
+
+@pytest.mark.parametrize(
+    "integration, label, entry_title, fields, expected",
+    [
+        ("forward-email", "Forward Email", "ForwardEmail", {"domain": "exemplo.test"}, {"domain": "exemplo.test"}),
+        ("notion", "Notion", "Notion", {"readable_roots": "C:/Dados/Documentos\n\nC:/Dados/Anexos"},
+         {"readable_roots": ["C:/Dados/Documentos", "C:/Dados/Anexos"]}),
+    ],
+)
+def test_token_catalogs_preserve_provider_fields_and_credentials(profile_panel, tmp_path, integration, label, entry_title, fields, expected):
+    from pykeepass import PyKeePass
+
+    base, browser, _, database = profile_panel
+    path = f"/?menu=settings&section=mcp-{integration}"
+    status, _, page = open_panel(browser, base, path)
+    assert status == 200 and f"Perfis {label}" in page and f'name="{next(iter(fields))}"' in page
+    csrf = csrf_from(page)
+    form = {**FORM, **fields}
+    config = McpConfiguration(tmp_path)
+    config_path = config.forward_email_path if integration == "forward-email" else config.notion_path
+
+    def submit(action, current, **values):
+        status, _, raw = open_panel(browser, base, path, {"action": f"mcp-{integration}:{action}", "csrf": csrf,
+            "revision": current, **values}, headers=HEADERS)
+        assert FIRST_TOKEN not in raw
+        return status, json.loads(raw)
+
+    initial = revision(page)
+    assert submit("create", initial, **form)[1]["errorCode"] == "token_required"
+    status, preview = submit("inspect", initial, **form, editor_action="create")
+    assert status == 200 and preview["profileEntry"]["state"] == "missing"
+    status, saved = submit("create", initial, **form, token=FIRST_TOKEN, credential_ticket=preview["profileEntry"]["ticket"])
+    assert status == 200 and saved["fragments"] == ["portal-view"]
+    current = revision(saved["markup"])
+    profile = tomllib.loads(config_path.read_text(encoding="utf-8"))["profiles"]["pessoal"]
+    title = f"{entry_title}:pessoal:Token"
+    assert profile["credential_entry_path"] == f"Instância de teste/MCP/{title}"
+    assert {field: profile[field] for field in expected} == expected
+    assert profile["enabled"] is False
+    assert submit("test", current, name="pessoal")[0] == 200
+    status, enabled = submit("enable", current, name="pessoal")
+    assert status == 200 and tomllib.loads(config_path.read_text(encoding="utf-8"))["profiles"]["pessoal"]["enabled"]
+    assert submit("disable", current, name="pessoal")[0] == 409
+    current = revision(enabled["markup"])
+    status, updated = submit("edit", current, **{**FORM, next(iter(fields)): ""})
+    assert status == 200
+    profile = tomllib.loads(config_path.read_text(encoding="utf-8"))["profiles"]["pessoal"]
+    assert not profile[next(iter(fields))]
+    assert submit("remove", revision(updated["markup"]), name="pessoal", confirm="1")[0] == 200
+    assert PyKeePass(database, password=PASSWORD).find_entries(title=title, first=True).password == FIRST_TOKEN
+
+
+def test_omie_updates_two_credentials_together_and_tests_against_the_api(profile_panel, tmp_path):
+    from pykeepass import PyKeePass
+
+    base, browser, _, database = profile_panel
+    path = "/?menu=settings&section=mcp-omie"
+    status, _, page = open_panel(browser, base, path)
+    assert status == 200 and 'name="app_key"' in page and 'name="app_secret"' in page
+    csrf = csrf_from(page)
+    config = McpConfiguration(tmp_path)
+    form = {"name": "empresa", "description": "Empresa de teste", "credential_profile": "operacional",
+            "app_key_field": "username", "app_secret_field": "password"}
+
+    def submit(action, current, **values):
+        status, _, raw = open_panel(browser, base, path, {"action": f"mcp-omie:{action}", "csrf": csrf,
+            "revision": current, **values}, headers=HEADERS)
+        assert all(token not in raw for token in (FIRST_TOKEN, NEW_TOKEN, REFUSED_TOKEN))
+        return status, json.loads(raw)
+
+    def finish_remote_interval():
+        with sqlite3.connect(tmp_path / "state/mcp/omie/traffic.sqlite3") as traffic:
+            traffic.execute("UPDATE fingerprints SET until = 0")
+
+    initial = revision(page)
+    assert submit("create", initial, **form, app_key=FIRST_TOKEN)[1]["errorCode"] == "credentials_required"
+    assert not config.omie_path.exists()
+    assert submit("create", initial, **{**form, "app_secret_field": "username"}, app_key=FIRST_TOKEN,
+                  app_secret=NEW_TOKEN)[1]["errorCode"] == "duplicate_fields"
+    status, saved = submit("create", initial, **form, app_key=FIRST_TOKEN, app_secret=NEW_TOKEN)
+    assert status == 200
+    current = revision(saved["markup"])
+    assert submit("test", current, name="empresa")[0] == 200
+    status, enabled = submit("enable", current, name="empresa")
+    assert status == 200
+    current = revision(enabled["markup"])
+    assert submit("edit", current, **form, app_key=NEW_TOKEN, app_secret=FIRST_TOKEN)[1]["errorCode"] == "replacement_required"
+    status, inspected = submit("inspect", current, **form, editor_action="edit")
+    assert status == 200 and inspected["profileEntry"]["present"] == ["username", "password"]
+    update = {"credential_ticket": inspected["profileEntry"]["ticket"], "replace_credentials": "1"}
+    before = database.read_bytes()
+    failed = {**form, "description": "Simular falha de publicação"}
+    assert submit("edit", current, **failed, **update, app_key=NEW_TOKEN, app_secret=FIRST_TOKEN)[0] == 422
+    assert database.read_bytes() == before
+    assert config.omie()["profiles"]["empresa"]["description"] == form["description"]
+    finish_remote_interval()
+    assert submit("edit", current, **form, **update, app_key=NEW_TOKEN, app_secret=FIRST_TOKEN)[0] == 200
+    vault = PyKeePass(database, password=PASSWORD)
+    entry = vault.find_entries(title="Omie:empresa:Credenciais", first=True)
+    assert (entry.username, entry.password) == (NEW_TOKEN, FIRST_TOKEN)
+    _, inspected = submit("inspect", current, **form, editor_action="edit")
+    latest = {**update, "credential_ticket": inspected["profileEntry"]["ticket"]}
+    finish_remote_interval()
+    assert submit("edit", current, **form, **latest, app_secret=REFUSED_TOKEN)[1]["errorCode"] == "omie_http_error"
+    vault.reload()
+    assert vault.find_entries(title=entry.title, first=True).password == FIRST_TOKEN
+    assert config.omie()["profiles"]["empresa"]["enabled"] is True
+
+
+def test_integration_menu_opens_each_catalog_with_its_own_fields(profile_panel, tmp_path):
+    base, _, cookies, _ = profile_panel
+    config = McpConfiguration(tmp_path)
+    common = {"enabled": False, "description": "Perfil criado no catálogo local com uma descrição longa.",
+              "credential_profile": "operacional", "credential_entry_path": "Integrações/Exemplo"}
+    for load, save, settings in (
+        (config.forward_email, config.save_forward_email, {"credential_field": "password", "domain": "exemplo.test"}),
+        (config.omie, config.save_omie, {"app_key_field": "username", "app_secret_field": "password"}),
+        (config.notion, config.save_notion, {"credential_field": "password", "readable_roots": []}),
+    ):
+        document = load()
+        document["profiles"]["exemplo"] = {**common, **settings}
+        save(document)
+    run_browser_check(tmp_path, base, cookies, r"""
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 800, deviceScaleFactor: 1, mobile: true});
+    await command('Page.navigate', {url: base + '/?menu=settings&section=mcp-todoist'});
+    await waitFor(`document.readyState === 'complete' && document.querySelector('#mcp-todoist-profiles')`, 'Todoist indisponível.');
+    for (const [section, fields] of [
+        ['mcp-forward-email', ['domain', 'token']], ['mcp-omie', ['app_key_field', 'app_secret_field', 'app_key', 'app_secret']],
+        ['mcp-notion', ['readable_roots', 'token']],
+    ]) {
+        await evaluate(`{
+            const item = document.querySelector('a[href="?section=${section}"]');
+            if (item.closest('.navigation-group').querySelector('p').textContent.trim() !== 'MCP: Integrações') {
+                throw new Error('A integração precisa estar no menu correto.');
+            }
+            item.click();
+        }`);
+        await waitFor(`document.readyState === 'complete' && document.querySelector('#${section}-add-button')`, 'Catálogo indisponível.');
+        await evaluate(`document.querySelector('[data-settings-close]:not([hidden])')?.click()`);
+        await waitFor(`!document.querySelector('#main-content').inert`, 'O menu precisa liberar o conteúdo.');
+        const layout = `(() => {
+            const row = document.querySelector('#${section}-profile-exemplo');
+            const detail = row.querySelector('th').getBoundingClientRect();
+            const actions = row.querySelector('td').getBoundingClientRect();
+            const group = row.querySelector('.catalog-row-actions').getBoundingClientRect();
+            const last = row.querySelector('.catalog-row-actions > button:last-child').getBoundingClientRect();
+            return {stacked: actions.top >= detail.bottom && actions.width === detail.width,
+                aligned: Math.abs(group.right - last.right) < 1, fits: row.getBoundingClientRect().right <= innerWidth};
+        })()`;
+        for (const [width, stacked] of [[320, true], [768, true], [1440, false]]) {
+            await command('Emulation.setDeviceMetricsOverride', {width, height: 900, deviceScaleFactor: 1, mobile: width <= 768});
+            const actual = await evaluate(layout);
+            if (actual.stacked !== stacked || !actual.aligned || !actual.fits) {
+                throw new Error('Layout incorreto de ' + section + ' em ' + width + ' px: ' + JSON.stringify(actual));
+            }
+        }
+        await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 800, deviceScaleFactor: 1, mobile: true});
+        await evaluate(`document.querySelector('#${section}-add-button').click()`);
+        await waitFor(`document.querySelector('#${section}-add:modal')`, 'Diálogo indisponível.');
+        await evaluate(`{
+            const dialog = document.querySelector('#${section}-add');
+            const form = dialog.querySelector('form');
+            if (!${JSON.stringify(fields)}.every(field => form.elements.namedItem(field))) {
+                throw new Error('O formulário precisa ter os campos da integração.');
+            }
+            if (dialog.getBoundingClientRect().right > innerWidth) throw new Error('Diálogo largo demais.');
+            dialog.querySelector('[data-portal-close-dialog]').click();
+        }`);
+        await waitFor(`!document.querySelector('#${section}-add[open]')`, 'O diálogo precisa fechar.');
+    }
     """)

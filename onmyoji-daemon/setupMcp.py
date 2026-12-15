@@ -27,7 +27,7 @@ from setupOnmyoji import Ui, alert, flow_choice, flow_heading, install_linux_pac
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
-from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError, memory_configuration_revision, ssh_revision, todoist_revision
+from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError, memory_configuration_revision, profile_catalog_revision, ssh_revision
 from onmyoji_daemon.config_publication import apply_shared_file_mode, operational_file_mode
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
 from onmyoji_daemon.mcp.credentials import profile_operations as keepass_profiles
@@ -789,7 +789,7 @@ def manage_todoist_profile(config: McpConfiguration, name: str) -> None:
     """Mantém o operador no perfil Todoist até voltar ou removê-lo."""
     while True:
         data = config.todoist()
-        revision = todoist_revision(data)
+        revision = profile_catalog_revision(data)
         profile = data["profiles"].get(name)
         if not isinstance(profile, dict):
             return
@@ -866,7 +866,7 @@ def todoist_menu(config: McpConfiguration) -> None:
         choice = prompt("Opção: ").strip().casefold()
         if choice == "x": return
         if choice == "1":
-            revision = todoist_revision(data)
+            revision = profile_catalog_revision(data)
             name = ask_new_profile_name("Nome do perfil Todoist", data["profiles"]); vault = select("Escolha o perfil de vault", config.vault_profile_names())
             if not name or not vault or name in data["profiles"]: result(False, "Nome inválido, repetido ou retorno solicitado."); continue
             entry = ask("Entrada KeePass da chave", vault_entry_path(config.root, "MCP", "Todoist", name, "Token"), True)
@@ -890,6 +890,7 @@ def manage_omie_profile(config: McpConfiguration, name: str) -> None:
     """Mantém o operador no perfil Omie até voltar ou removê-lo."""
     while True:
         data = config.omie()
+        revision = profile_catalog_revision(data)
         profile = data["profiles"].get(name)
         if not isinstance(profile, dict):
             return
@@ -942,9 +943,9 @@ def manage_omie_profile(config: McpConfiguration, name: str) -> None:
                 continue
             del data["profiles"][name]
             try:
-                config.save_omie(data)
+                config.save_omie(data, expected_revision=revision)
                 result(True, "Perfil Omie removido.")
-            except McpConfigurationError as error:
+            except (McpConfigurationError, McpReconciliationError) as error:
                 result(False, f"Perfil Omie não removido: {error}")
                 continue
             return
@@ -952,9 +953,9 @@ def manage_omie_profile(config: McpConfiguration, name: str) -> None:
             alert("Opção inválida. Escolha uma das alternativas ou cancele.")
             continue
         try:
-            config.save_omie(data)
+            config.save_omie(data, expected_revision=revision)
             result(True, "Perfil Omie atualizado.")
-        except McpConfigurationError as error:
+        except (McpConfigurationError, McpReconciliationError) as error:
             result(False, str(error))
 
 
@@ -962,6 +963,7 @@ def omie_menu(config: McpConfiguration) -> None:
     """Configura perfis Omie que compartilham o cofre MCP."""
     while True:
         data = config.omie(); names = sorted(data["profiles"]); status = "ATIVA" if config.omie_tool_available() else "inativa"
+        revision = profile_catalog_revision(data)
         screen("MCP · Omie", f"Integração MCP · {status}")
         item("1.", "Criar perfil")
         item("2.", "Gerenciar perfil", f"{len(names)} configurado(s)")
@@ -987,8 +989,8 @@ def omie_menu(config: McpConfiguration) -> None:
                 result(False, "Perfil Omie inválido.")
                 continue
             data["profiles"][name] = {"enabled": True, "description": description, "credential_profile": vault, "credential_entry_path": entry, **fields}
-            try: config.save_omie(data); result(True, "Perfil Omie atualizado.")
-            except McpConfigurationError as error: result(False, str(error))
+            try: config.save_omie(data, expected_revision=revision); result(True, "Perfil Omie atualizado.")
+            except (McpConfigurationError, McpReconciliationError) as error: result(False, str(error))
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil Omie", names, manage_omie_profile)
         else:
             alert("Opção inválida. Escolha uma das alternativas ou cancele.")
@@ -998,6 +1000,7 @@ def manage_forward_email_profile(config: McpConfiguration, name: str) -> None:
     """Mantém o operador no perfil Forward Email até voltar ou removê-lo."""
     while True:
         data = config.forward_email()
+        revision = profile_catalog_revision(data)
         profile = data["profiles"].get(name)
         if not isinstance(profile, dict):
             return
@@ -1058,9 +1061,9 @@ def manage_forward_email_profile(config: McpConfiguration, name: str) -> None:
                 continue
             del data["profiles"][name]
             try:
-                config.save_forward_email(data)
+                config.save_forward_email(data, expected_revision=revision)
                 result(True, "Perfil Forward Email removido.")
-            except McpConfigurationError as error:
+            except (McpConfigurationError, McpReconciliationError) as error:
                 result(False, f"Perfil Forward Email não removido: {error}")
                 continue
             return
@@ -1068,9 +1071,9 @@ def manage_forward_email_profile(config: McpConfiguration, name: str) -> None:
             alert("Opção inválida. Escolha uma das alternativas ou cancele.")
             continue
         try:
-            config.save_forward_email(data)
+            config.save_forward_email(data, expected_revision=revision)
             result(True, "Perfil Forward Email atualizado.")
-        except McpConfigurationError as error:
+        except (McpConfigurationError, McpReconciliationError) as error:
             result(False, str(error))
 
 
@@ -1078,6 +1081,7 @@ def forward_email_menu(config: McpConfiguration) -> None:
     """Configura perfis Forward Email que compartilham o cofre MCP."""
     while True:
         data = config.forward_email(); names = sorted(data["profiles"]); status = "ATIVA" if config.forward_email_tool_available() else "inativa"
+        revision = profile_catalog_revision(data)
         screen("MCP · Forward Email", f"Domínios e aliases · {status}")
         item("1.", "Criar perfil")
         item("2.", "Gerenciar perfil", f"{len(names)} configurado(s)")
@@ -1107,9 +1111,9 @@ def forward_email_menu(config: McpConfiguration) -> None:
                 continue
             data["profiles"][name] = {"enabled": True, "description": description, "credential_profile": vault, "credential_entry_path": entry, "credential_field": field, "domain": domain}
             try:
-                config.save_forward_email(data)
+                config.save_forward_email(data, expected_revision=revision)
                 result(True, "Perfil Forward Email atualizado.")
-            except McpConfigurationError as error:
+            except (McpConfigurationError, McpReconciliationError) as error:
                 result(False, str(error))
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil Forward Email", names, manage_forward_email_profile)
         else:
@@ -1120,6 +1124,7 @@ def manage_notion_profile(config: McpConfiguration, name: str) -> None:
     """Mantém o operador no perfil Notion até voltar ou removê-lo."""
     while True:
         data = config.notion()
+        revision = profile_catalog_revision(data)
         profile = data["profiles"].get(name)
         if not isinstance(profile, dict):
             return
@@ -1180,9 +1185,9 @@ def manage_notion_profile(config: McpConfiguration, name: str) -> None:
                 continue
             del data["profiles"][name]
             try:
-                config.save_notion(data)
+                config.save_notion(data, expected_revision=revision)
                 result(True, "Perfil Notion removido.")
-            except McpConfigurationError as error:
+            except (McpConfigurationError, McpReconciliationError) as error:
                 result(False, f"Perfil Notion não removido: {error}")
                 continue
             return
@@ -1190,9 +1195,9 @@ def manage_notion_profile(config: McpConfiguration, name: str) -> None:
             alert("Opção inválida. Escolha uma das alternativas ou cancele.")
             continue
         try:
-            config.save_notion(data)
+            config.save_notion(data, expected_revision=revision)
             result(True, "Perfil Notion atualizado.")
-        except McpConfigurationError as error:
+        except (McpConfigurationError, McpReconciliationError) as error:
             result(False, str(error))
 
 
@@ -1200,6 +1205,7 @@ def notion_menu(config: McpConfiguration) -> None:
     """Configura perfis Notion que compartilham o cofre MCP."""
     while True:
         data = config.notion(); names = sorted(data["profiles"]); status = "ATIVA" if config.notion_tool_available() else "inativa"
+        revision = profile_catalog_revision(data)
         screen("MCP · Notion", f"Conteúdo, bases, views e arquivos · {status}")
         item("1.", "Criar perfil")
         item("2.", "Gerenciar perfil", f"{len(names)} configurado(s)")
@@ -1229,9 +1235,9 @@ def notion_menu(config: McpConfiguration) -> None:
                 continue
             data["profiles"][name] = {"enabled": True, "description": description, "credential_profile": vault, "credential_entry_path": entry, "credential_field": field, "readable_roots": [value.strip() for value in roots.split(";") if value.strip()]}
             try:
-                config.save_notion(data)
+                config.save_notion(data, expected_revision=revision)
                 result(True, "Perfil Notion atualizado.")
-            except McpConfigurationError as error:
+            except (McpConfigurationError, McpReconciliationError) as error:
                 result(False, str(error))
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil Notion", names, manage_notion_profile)
         else:

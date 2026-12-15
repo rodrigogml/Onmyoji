@@ -38,7 +38,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php elseif ($section === 'notas') : ?>
     <?php require __DIR__ . '/view-notes.php'; ?>
 <?php else : ?>
-<?php if ($isChannelMedia || in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'mcp-email', 'mcp-ssh', 'mcp-memory', 'mcp-todoist', 'mcp-vintem', 'mcp-nfse', 'git', 'daemon', 'agendamentos'], true)) : ?>
+<?php if ($isChannelMedia || $isMcpProfileSection || in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'mcp-email', 'mcp-ssh', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'git', 'daemon', 'agendamentos'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
 <?php else : ?>
 <div class="workspace-header">
@@ -112,8 +112,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
         <?php require __DIR__ . '/mcp-ssh-view.php'; ?>
     <?php elseif ($section === 'mcp-memory') : ?>
         <?php require __DIR__ . '/mcp-memory-view.php'; ?>
-    <?php elseif ($section === 'mcp-todoist') : ?>
-        <?php require __DIR__ . '/mcp-todoist-view.php'; ?>
+    <?php elseif ($isMcpProfileSection) : ?>
+        <?php require __DIR__ . '/mcp-profile-catalog-view.php'; ?>
     <?php elseif (in_array($section, ['mcp-nfse', 'mcp-vintem'], true) && ($portalResponse['navigation'] ?? false)
         && ($_GET['keepass_entry_path'] ?? null) !== '1') : ?>
         <?php $renderContentPanel('keepass-entry-reload', 'vault', 'Atualizar página', static function () use ($escape, $returnToSection): void { ?>

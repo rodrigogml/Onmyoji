@@ -116,8 +116,12 @@ class TodoistService:
     def test_connection(self, profile_name: str) -> dict[str, Any]:
         """Confirma a credencial do perfil sem devolver token ou dados da conta."""
         profile, defaults = self._profile(profile_name)
-        self.check_connection(self._token(profile), defaults)
+        self.check_profile_connection(profile, defaults)
         return {"profile": profile_name, "authenticated": True}
+
+    def check_profile_connection(self, profile: Mapping[str, Any], defaults: Mapping[str, Any]) -> None:
+        """Valida a credencial associada a um perfil candidato."""
+        self.check_connection(self._token(profile), defaults)
 
     def check_connection(self, token: str, defaults: Mapping[str, Any]) -> None:
         """Valida uma credencial administrativa sem depender da habilitação do perfil."""

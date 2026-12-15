@@ -11,7 +11,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import time
-from typing import Any
+from typing import Any, Mapping
 
 from ...config_publication import apply_shared_file_mode
 
@@ -96,6 +96,12 @@ def read_protected_field(database: Path, password: str, entry_path: str, field: 
 
 def inspect_protected_field(database: Path, password: str, entry_path: str, field: str) -> tuple[bool, str, str]:
     """Consulta a entrada exata e vincula o resultado à revisão do KDBX criptografado."""
+    exists, values, revision = inspect_protected_fields(database, password, entry_path, (field,))
+    return exists, values[field], revision
+
+
+def inspect_protected_fields(database: Path, password: str, entry_path: str, fields: tuple[str, ...]) -> tuple[bool, dict[str, str], str]:
+    """Lê todos os campos da mesma revisão do KDBX."""
     from .keepass import CredentialError
 
     try:
@@ -104,8 +110,8 @@ def inspect_protected_field(database: Path, password: str, entry_path: str, fiel
         content = database.read_bytes()
         keepass = PyKeePass(io.BytesIO(content), password=password)
         entry = _protected_entry(keepass, entry_path)
-        value = (entry._get_string_field(field) or "") if entry is not None else ""
-        return entry is not None, value, _protected_revision(database, hashlib.sha256(content).digest())
+        values = {field: (entry._get_string_field(field) or "") if entry is not None else "" for field in fields}
+        return entry is not None, values, _protected_revision(database, hashlib.sha256(content).digest())
     except CredentialError:
         raise
     except Exception as error:
@@ -182,10 +188,18 @@ def save_protected_field(database: Path, password: str, entry_path: str, field: 
         raise CredentialError("vault_write_failed", "Não foi possível persistir o campo protegido no cofre MCP.") from error
 
 
-@contextmanager
 def protected_field_update(database: Path, password: str, entry_path: str, field: str, value: str, *,
                            expected_revision: str | None = None, create_entry: bool = False,
                            replace: bool = True, staging: Path | None = None):
+    """Mantém a publicação de um campo no mesmo fluxo da publicação de múltiplos campos."""
+    return protected_fields_update(database, password, entry_path, {field: value}, expected_revision=expected_revision,
+                                   create_entry=create_entry, replace=replace, staging=staging)
+
+
+@contextmanager
+def protected_fields_update(database: Path, password: str, entry_path: str, values: Mapping[str, str], *,
+                            expected_revision: str | None = None, create_entry: bool = False,
+                            replace: bool = True, staging: Path | None = None):
     """Mantém a trava do KDBX até a publicação da configuração que referencia o campo."""
     from .keepass import CredentialError
     database = database.resolve()
@@ -203,17 +217,21 @@ def protected_field_update(database: Path, password: str, entry_path: str, field
                 if not create_entry:
                     raise CredentialError("entry_not_unique", "A entrada do KeePass não foi encontrada.")
                 entry = _create_protected_entry(keepass, normalized)
-            current = entry._get_string_field(field)
-            if current and current != value and not replace:
-                raise CredentialError("replacement_required", "Confirme a substituição do token existente no KeePass.")
+            changed = False
+            for field, value in values.items():
+                current = entry._get_string_field(field)
+                if current and current != value and not replace:
+                    raise CredentialError("replacement_required", "Confirme a substituição da credencial existente no KeePass.")
+                if current != value or expected_revision is None:
+                    entry._set_string_field(field, value, True)
+                    changed = True
             encrypted = None
-            if current != value or expected_revision is None:
-                entry._set_string_field(field, value, True)
+            if changed:
                 buffer = io.BytesIO()
                 keepass.save(buffer)
                 encrypted = buffer.getvalue()
                 checked = _protected_entry(PyKeePass(io.BytesIO(encrypted), password=password), normalized)
-                if checked is None or checked._get_string_field(field) != value:
+                if checked is None or any(checked._get_string_field(field) != value for field, value in values.items()):
                     raise CredentialError("vault_write_failed", "Falha ao validar o campo protegido criptografado.")
                 publish_database_snapshot(database, encrypted, original_hash, staging=staging)
         except CredentialError:
@@ -227,7 +245,7 @@ def protected_field_update(database: Path, password: str, entry_path: str, field
                 try:
                     publish_database_snapshot(database, original, hashlib.sha256(encrypted).digest(), staging=staging)
                 except (CredentialError, OSError) as error:
-                    raise CredentialError("vault_restore_failed", "O perfil não foi salvo e a restauração do token falhou. Confira o cofre antes de repetir.") from error
+                    raise CredentialError("vault_restore_failed", "O perfil não foi salvo e a restauração da credencial falhou. Confira o cofre antes de repetir.") from error
             raise
 
 

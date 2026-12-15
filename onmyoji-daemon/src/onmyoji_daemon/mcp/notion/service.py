@@ -62,10 +62,16 @@ class NotionService:
 
     def test_connection(self, profile_name: str) -> dict[str, Any]:
         """Confirma a integração consultando o usuário associado ao token."""
-        data = self.invoke(profile_name, "users.self", {}).get("data")
-        if not isinstance(data, Mapping):
-            raise NotionError("invalid_response", "Notion não confirmou o usuário da integração.")
+        profile, defaults = self._profile(profile_name)
+        self.check_profile_connection(profile, defaults)
         return {"profile": profile_name, "authenticated": True}
+
+    def check_profile_connection(self, profile: Mapping[str, Any], defaults: Mapping[str, Any]) -> None:
+        """Verifica o usuário da integração para a referência candidata."""
+        method, path, _ = OPERATIONS["users.self"]
+        data = self._request(profile, defaults, method, path, {}, None, None, None, False)
+        if not isinstance(data, Mapping) or data.get("object") != "user" or not data.get("id"):
+            raise NotionError("invalid_response", "Notion não confirmou o usuário da integração.")
 
     def invoke(self, profile_name: str, operation: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """Valida e executa uma operação publicada pelo MCP."""

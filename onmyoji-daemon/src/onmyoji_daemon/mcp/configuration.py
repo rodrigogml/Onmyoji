@@ -10,12 +10,12 @@ import os
 from pathlib import Path
 import tempfile
 import tomllib
-from typing import Any, ContextManager
+from typing import Any, Callable, ContextManager
 
 from ..config_publication import publish_instance_file
 from .credentials import mcp_credentials_path
 from .reconciliation import McpReconciliation, McpReconciliationError
-from .todoist import TodoistError, todoist_config_path
+from .todoist import todoist_config_path
 from .btg.configuration import BtgConfigurationError, configuration_lock as btg_configuration_lock, empty_configuration as empty_btg, render_configuration as render_btg, validate_configuration as validate_btg
 from .google.configuration import empty_configuration as empty_google, render_configuration as render_google, validate_configuration as validate_google
 from .spotify.configuration import empty_configuration as empty_spotify, render_configuration as render_spotify, validate_configuration as validate_spotify
@@ -40,6 +40,10 @@ class MemoryConfigurationConflict(McpConfigurationError):
     """A configuração da memória mudou desde que foi consultada."""
 
 
+class ProfileCatalogConflict(McpConfigurationError):
+    """O catálogo de perfis mudou desde que foi consultado."""
+
+
 def empty_credentials() -> dict[str, Any]:
     return {"schema_version": 1, "defaults": {"timeout_seconds": 30}, "vaults": {}, "profiles": {}}
 
@@ -48,8 +52,8 @@ def empty_todoist() -> dict[str, Any]:
     return {"schema_version": 1, "defaults": {"api_base": "https://api.todoist.com/api/v1", "timeout_seconds": 30, "max_retries": 2}, "profiles": {}}
 
 
-def todoist_revision(document: dict[str, Any]) -> str:
-    """Identifica a configuração Todoist observada antes de uma edição."""
+def profile_catalog_revision(document: dict[str, Any]) -> str:
+    """Identifica a revisão do catálogo observada antes de uma edição."""
     return hashlib.sha256(json.dumps(document, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
 
 
@@ -386,29 +390,37 @@ class McpConfiguration:
 
     def save_todoist(self, data: dict[str, Any], *, expected_revision: str | None = None,
                      credential_update: ContextManager | None = None) -> None:
-        """Publica a revisão do catálogo e restaura a credencial se a gravação falhar."""
+        """Publica o catálogo Todoist com sua revisão e atualização opcional da credencial."""
         self.validate_todoist(data)
+        self._save_profile_catalog(self.todoist_path, self.todoist, self._render_todoist(data), expected_revision, credential_update)
+
+    def save_omie(self, data: dict[str, Any], *, expected_revision: str | None = None,
+                  credential_update: ContextManager | None = None) -> None:
+        """Publica o catálogo Omie e coordena a entrega do par de credenciais."""
+        self.validate_omie(data)
+        self._save_profile_catalog(self.omie_path, self.omie, self._render_omie(data), expected_revision, credential_update)
+
+    def save_forward_email(self, data: dict[str, Any], *, expected_revision: str | None = None,
+                           credential_update: ContextManager | None = None) -> None:
+        """Publica o catálogo Forward Email e coordena a gravação do token."""
+        self.validate_forward_email(data)
+        self._save_profile_catalog(self.forward_email_path, self.forward_email, self._render_forward_email(data),
+                                   expected_revision, credential_update)
+
+    def save_notion(self, data: dict[str, Any], *, expected_revision: str | None = None,
+                    credential_update: ContextManager | None = None) -> None:
+        """Publica o catálogo Notion e coordena a gravação do token."""
+        self.validate_notion(data)
+        self._save_profile_catalog(self.notion_path, self.notion, self._render_notion(data), expected_revision, credential_update)
+
+    def _save_profile_catalog(self, path: Path, load: Callable[[], dict[str, Any]], content: str,
+                              expected_revision: str | None, credential_update: ContextManager | None) -> None:
         with McpReconciliation(self.root).configuration_update() as mark_pending:
-            if expected_revision is not None and todoist_revision(self.todoist()) != expected_revision:
-                raise TodoistError("stale_revision", "Os perfis Todoist mudaram. Reabra a página e revise a configuração.")
+            if expected_revision is not None and profile_catalog_revision(load()) != expected_revision:
+                raise ProfileCatalogConflict("O catálogo de perfis mudou. Reabra a página e revise a configuração.")
             mark_pending()
             with credential_update if credential_update is not None else nullcontext():
-                self._save(self.todoist_path, self._render_todoist(data))
-
-    def save_omie(self, data: dict[str, Any]) -> None:
-        self._validate_omie(data)
-        self._save(self.omie_path, self._render_omie(data))
-        McpReconciliation(self.root).mark_pending()
-
-    def save_forward_email(self, data: dict[str, Any]) -> None:
-        self._validate_forward_email(data)
-        self._save(self.forward_email_path, self._render_forward_email(data))
-        McpReconciliation(self.root).mark_pending()
-
-    def save_notion(self, data: dict[str, Any]) -> None:
-        self._validate_notion(data)
-        self._save(self.notion_path, self._render_notion(data))
-        McpReconciliation(self.root).mark_pending()
+                self._save(path, content)
 
     def save_aws(self, data: dict[str, Any]) -> None:
         self._validate_aws(data)
@@ -749,7 +761,7 @@ class McpConfiguration:
             if allowed is not None and (not isinstance(allowed, list) or not all(isinstance(item, str) for item in allowed)):
                 raise McpConfigurationError("Operações Todoist legadas inválidas.")
 
-    def _validate_omie(self, data: dict[str, Any]) -> None:
+    def validate_omie(self, data: dict[str, Any]) -> None:
         """Recusa limites Omie inválidos antes de publicar a configuração.
 
         As opções de consumo e cache são opcionais; sua ausência conserva os
@@ -787,7 +799,8 @@ class McpConfiguration:
             if profile["app_key_field"] not in {"username", "password", "url", "notes"} or profile["app_secret_field"] not in {"username", "password", "url", "notes"}:
                 raise McpConfigurationError("Campos KeePass do perfil Omie inválidos.")
 
-    def _validate_forward_email(self, data: dict[str, Any]) -> None:
+    def validate_forward_email(self, data: dict[str, Any]) -> None:
+        """Valida o catálogo local Forward Email e o endpoint do serviço."""
         if data.get("schema_version") != 1 or not isinstance(data.get("defaults"), dict) or not isinstance(data.get("profiles"), dict):
             raise McpConfigurationError("Estrutura de perfis Forward Email inválida.")
         defaults = data["defaults"]
@@ -809,7 +822,8 @@ class McpConfiguration:
             if not isinstance(profile.get("domain", ""), str):
                 raise McpConfigurationError("Domínio do perfil Forward Email inválido.")
 
-    def _validate_notion(self, data: dict[str, Any]) -> None:
+    def validate_notion(self, data: dict[str, Any]) -> None:
+        """Valida o catálogo Notion, a versão da API e as raízes de upload."""
         if data.get("schema_version") != 1 or not isinstance(data.get("defaults"), dict) or not isinstance(data.get("profiles"), dict):
             raise McpConfigurationError("Estrutura de perfis Notion inválida.")
         defaults = data["defaults"]

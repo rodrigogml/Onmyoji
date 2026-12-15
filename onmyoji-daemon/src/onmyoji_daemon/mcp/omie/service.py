@@ -150,10 +150,29 @@ class OmieService:
     def test_connection(self, profile_name: str) -> dict[str, Any]:
         """Executa uma listagem mínima para confirmar as duas credenciais Omie."""
         profile, defaults = self._profile(profile_name)
-        data = self._request(profile, defaults, "departments", "ListarDepartamentos", {"pagina": 1, "registros_por_pagina": 1})
+        self._check_departments(profile, defaults, fresh=False)
+        return {"profile": profile_name, "authenticated": True}
+
+    def check_profile_connection(self, profile: Mapping[str, Any], defaults: Mapping[str, Any],
+                                 *, credential_revision: str | None = None) -> None:
+        """Valida o par na API ou reutiliza a verificação da mesma revisão do cofre."""
+        if credential_revision is None:
+            self._check_departments(profile, defaults, fresh=True)
+            return
+        app_key = self.credentials.resolve(profile["credential_profile"], profile["credential_entry_path"], profile["app_key_field"])
+        cache = ResponseCache(self.root, app_key)
+        resource, method = "profile_authentication", "CheckCredentials"
+        parameters = {"revision": credential_revision}
+        if cache.get(resource, method, parameters) is None:
+            generation = cache.generation(resource)
+            self._check_departments(profile, defaults, fresh=True)
+            cache.put(resource, method, parameters, {"authenticated": True}, generation=generation)
+
+    def _check_departments(self, profile: Mapping[str, Any], defaults: Mapping[str, Any], *, fresh: bool) -> None:
+        data = self._request(profile, defaults, "departments", "ListarDepartamentos",
+                             {"pagina": 1, "registros_por_pagina": 1}, fresh=fresh)
         if not isinstance(data, Mapping):
             raise OmieError("invalid_response", "Omie não confirmou a resposta do perfil.")
-        return {"profile": profile_name, "authenticated": True}
 
     def invoke(self, profile_name: str, operation: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """Executa uma operação Omie registrada sem expor app_key ou app_secret."""
