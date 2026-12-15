@@ -12,9 +12,11 @@ import sys
 from typing import Callable
 
 from ..instance import identity
+from .aws import AwsError, AwsService
 from .configuration import McpConfiguration, McpConfigurationError, ProfileCatalogConflict, profile_catalog_revision
 from .credentials import CredentialError, KeePassCredentialResolver
 from .forward_email import ForwardEmailError, ForwardEmailService
+from .mysql import MySQLError, MySQLService
 from .notion import NotionError, NotionService
 from .omie import OmieError, OmieService
 from .reconciliation import McpReconciliationError
@@ -54,7 +56,8 @@ class ProfileCatalog:
     save: Callable
     service: type
     fields: tuple[CredentialField, ...]
-    extra: str = ""
+    settings: tuple[str, ...] = ()
+    connection_settings: tuple[str, ...] = ()
 
     def entry_prefix(self, root: Path) -> str:
         return f"{identity(root)}/MCP/{self.entry_title}:"
@@ -65,16 +68,32 @@ OMIE_FIELDS = (
     CredentialField("app_key", "app_key_field", "Chave do aplicativo (App Key)", "username", tuple(KEEPASS_FIELDS), tuple(KEEPASS_FIELDS)),
     CredentialField("app_secret", "app_secret_field", "Segredo do aplicativo (App Secret)", "password", tuple(KEEPASS_FIELDS), tuple(KEEPASS_FIELDS)),
 )
+MYSQL_FIELDS = (
+    CredentialField("db_username", "username_field", "Usuário MySQL", "username", tuple(KEEPASS_FIELDS), tuple(KEEPASS_FIELDS)),
+    CredentialField("db_password", "password_field", "Senha MySQL", "password", tuple(KEEPASS_FIELDS), tuple(KEEPASS_FIELDS)),
+)
+AWS_FIELDS = (
+    CredentialField("access_key_id", "access_key_id_field", "Access Key ID", "username", tuple(KEEPASS_FIELDS), tuple(KEEPASS_FIELDS)),
+    CredentialField("secret_access_key", "secret_access_key_field", "Secret Access Key", "password", tuple(KEEPASS_FIELDS), tuple(KEEPASS_FIELDS)),
+)
 CATALOGS = {
     "todoist": ProfileCatalog("Todoist", "Todoist", ":Token", McpConfiguration.todoist, McpConfiguration.validate_todoist,
                               McpConfiguration.save_todoist, TodoistService, TOKEN),
     "forward-email": ProfileCatalog("Forward Email", "ForwardEmail", ":Token", McpConfiguration.forward_email,
                                     McpConfiguration.validate_forward_email, McpConfiguration.save_forward_email,
-                                    ForwardEmailService, TOKEN, extra="domain"),
+                                    ForwardEmailService, TOKEN, settings=("domain",)),
     "omie": ProfileCatalog("Omie", "Omie", ":Credenciais", McpConfiguration.omie, McpConfiguration.validate_omie,
                            McpConfiguration.save_omie, OmieService, OMIE_FIELDS),
     "notion": ProfileCatalog("Notion", "Notion", ":Token", McpConfiguration.notion, McpConfiguration.validate_notion,
-                             McpConfiguration.save_notion, NotionService, TOKEN, extra="readable_roots"),
+                             McpConfiguration.save_notion, NotionService, TOKEN, settings=("readable_roots",)),
+    "mysql": ProfileCatalog("MySQL", "MySQL", ":Credentials", McpConfiguration.mysql, McpConfiguration.validate_mysql,
+                            McpConfiguration.save_mysql, MySQLService, MYSQL_FIELDS,
+                            settings=("host", "database", "socket", "readable_roots", "allow_client_commands"),
+                            connection_settings=("host", "database", "socket")),
+    "aws": ProfileCatalog("AWS", "AWS", ":Credentials", McpConfiguration.aws, McpConfiguration.validate_aws,
+                          McpConfiguration.save_aws, AwsService, AWS_FIELDS,
+                          settings=("cli_path", "region", "expected_account_id", "readable_roots", "writable_roots"),
+                          connection_settings=("cli_path", "region", "expected_account_id")),
 }
 
 
@@ -91,7 +110,7 @@ class InspectedCredentials:
         return self.values[field].strip()
 
 
-def _form_profile(catalog: ProfileCatalog, root: Path, name: str, form: dict, previous: dict | None) -> dict:
+def _form_profile(catalog: ProfileCatalog, root: Path, name: str, form: dict, previous: dict | None, *, editing: bool) -> dict:
     profile = {**(previous or {}), "enabled": bool(previous and previous["enabled"]),
                "description": form.get("description", "").strip(), "credential_profile": form.get("credential_profile", "")}
     entry = catalog.entry_prefix(root) + name + catalog.entry_suffix
@@ -105,10 +124,18 @@ def _form_profile(catalog: ProfileCatalog, root: Path, name: str, form: dict, pr
         if field not in credential.options:
             raise ProfileCatalogError("invalid_field", "Selecione um campo KeePass válido para cada credencial.")
         profile[credential.setting] = field
-    if catalog.extra == "domain":
-        profile["domain"] = form.get("domain", "").strip()
-    if catalog.extra == "readable_roots":
-        profile["readable_roots"] = [line.strip() for line in form.get("readable_roots", "").splitlines() if line.strip()]
+    if editing:
+        for setting in catalog.settings:
+            default = (previous or {}).get("cli_path", "aws") if setting == "cli_path" else ""
+            value = form.get(setting, default).strip()
+            if setting in {"readable_roots", "writable_roots"}:
+                profile[setting] = [line.strip() for line in value.splitlines() if line.strip()]
+            elif setting == "allow_client_commands":
+                profile[setting] = value == "1"
+            else:
+                profile[setting] = value
+        if "cli_path" in catalog.settings and profile["cli_path"] not in ("aws", (previous or {}).get("cli_path")):
+            raise ProfileCatalogError("invalid_cli_path", "Selecione o AWS CLI padrão ou mantenha o executável definido no setup.")
     return profile
 
 
@@ -131,11 +158,11 @@ def _status(config: McpConfiguration, catalog: ProfileCatalog, profiles: dict, r
     keys = (*REFERENCE_FIELDS, *(field.setting for field in catalog.fields))
     return {"revision": revision, "vaults": vaults, "entry_prefix": catalog.entry_prefix(config.root),
             "entry_suffix": catalog.entry_suffix, "suggested_name": "default" if "default" not in profiles else "",
-            "credential_fields": [asdict(field) for field in catalog.fields], "extra": catalog.extra,
+            "credential_fields": [asdict(field) for field in catalog.fields],
             "profiles": [{"name": name, "enabled": profile["enabled"], "description": profile["description"],
                           "vault_missing": profile["credential_profile"] not in vaults,
                           **{key: profile[key] for key in keys},
-                          **({catalog.extra: profile.get(catalog.extra, "")} if catalog.extra else {})}
+                          **{key: profile.get(key, "") for key in catalog.settings}}
                          for name, profile in sorted(profiles.items())]}
 
 
@@ -153,7 +180,7 @@ def _credential_candidates(catalog: ProfileCatalog, profile: dict, form: dict, u
         values[field] = candidate
     fields = [profile[credential.setting] for credential in catalog.fields]
     if len(set(fields)) != len(fields) and (values or not unchanged):
-        raise ProfileCatalogError("duplicate_fields", "Escolha campos KeePass diferentes para a chave e o segredo.")
+        raise ProfileCatalogError("duplicate_fields", "Escolha um campo KeePass diferente para cada credencial.")
     return values
 
 
@@ -191,14 +218,15 @@ def dispatch(config: McpConfiguration, catalog: ProfileCatalog, action: str, for
         return {"message": f"Perfil {catalog.label} inativado."}
 
     editing = action in {"create", "edit"}
-    profile = _form_profile(catalog, config.root, name, form, previous) if editing or action == "inspect" else previous
+    profile = _form_profile(catalog, config.root, name, form, previous, editing=editing) if editing or action == "inspect" else previous
     reference = _reference(catalog, profile)
     unchanged = previous is not None and _reference(catalog, previous) == reference
     candidates = _credential_candidates(catalog, profile, form, unchanged) if editing else {}
     if editing:
         profiles[name] = profile
         catalog.validate(config, document)
-    if action == "edit" and unchanged and not candidates:
+    connection_changed = bool(previous and any(profile.get(key, "") != previous.get(key, "") for key in catalog.connection_settings))
+    if action == "edit" and unchanged and not candidates and not (profile["enabled"] and connection_changed):
         catalog.save(config, document, expected_revision=revision)
         return {"message": f"Perfil {catalog.label} atualizado."}
 
@@ -258,7 +286,7 @@ def main() -> int:
     catalog = CATALOGS[key]
     try:
         result = {"ok": True, "data": dispatch(McpConfiguration(arguments.home), catalog, action, json.load(sys.stdin))}
-    except (ProfileCatalogError, CredentialError, TodoistError, ForwardEmailError, OmieError, NotionError) as error:
+    except (ProfileCatalogError, CredentialError, TodoistError, ForwardEmailError, OmieError, NotionError, MySQLError, AwsError) as error:
         result = {"ok": False, "error": {"code": error.code, "message": str(error)}}
     except ProfileCatalogConflict as error:
         result = {"ok": False, "error": {"code": "stale_revision", "message": str(error)}}

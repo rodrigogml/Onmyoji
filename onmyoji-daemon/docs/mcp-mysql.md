@@ -1,6 +1,10 @@
 # MySQL no MCP interno
 
-A integração MySQL executa o cliente nativo configurado, obtendo usuário e senha exclusivamente do vault MCP. Nenhuma credencial integra argumentos, respostas ou arquivos de configuração MySQL.
+A integração MySQL obtém usuário e senha do vault MCP e autentica pelo cliente nativo. O catálogo armazena a referência da entrada KeePass.
+
+Em **Configurações › MCP: Integrações › MySQL**, crie e edite perfis da instância. Configure o servidor, o banco padrão, o socket, a entrada KeePass e as pastas de scripts. O cliente e a porta são os definidos nos padrões do catálogo MySQL.
+
+O portal salva perfis novos como inativos. **Testar conexão** autentica e executa `SELECT 1` com o perfil atual. A ativação e alterações na conexão de um perfil ativo exigem que esse teste passe. A remoção do perfil preserva a entrada no KeePass.
 
 Cada perfil define contexto de uso, servidor, banco e socket opcionais, entrada KeePass e raízes autorizadas para scripts SQL. Com um perfil habilitado ele é implícito; com vários, `mysql.list_profiles` orienta a seleção.
 

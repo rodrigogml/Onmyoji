@@ -42,7 +42,14 @@ $dialog = static function (string $id, string $title, string $submit, string $pe
     </dialog>
 <?php };
 
-$editor = static function (?array $profile = null) use ($dialog, $fields, $escape, $section, $vaults, $mcpProfileState): void {
+$renderRoots = static function (string $field, string $label, array $roots, string $hint) use ($escape): void { ?>
+    <label class="form-field"><span><?= $escape($label) ?></span>
+        <textarea name="<?= $escape($field) ?>" rows="3" maxlength="4096"><?= $escape(implode("\n", $roots)) ?></textarea>
+        <small class="form-field-hint"><?= $escape($hint) ?></small>
+    </label>
+<?php };
+
+$editor = static function (?array $profile = null) use ($dialog, $fields, $renderRoots, $escape, $section, $vaults, $mcpProfileState): void {
     $name = $profile['name'] ?? null;
     $id = $section . ($name === null ? '-add' : '-editor-' . $name);
     $entryId = $id . '-entry';
@@ -55,12 +62,11 @@ $editor = static function (?array $profile = null) use ($dialog, $fields, $escap
     $vault = $profile['credential_profile'] ?? '';
     $vaultMissing = $vault !== '' && !in_array($vault, $vaults, true);
     $credentialFields = $mcpProfileState['credential_fields'];
-    $extra = $mcpProfileState['extra'];
     $fieldLabels = ['password' => 'Senha', 'username' => 'Usuário', 'url' => 'URL', 'notes' => 'Notas'];
     $dialog($id, $name === null ? 'Adicionar perfil' : 'Editar perfil · ' . $name,
         $name === null ? 'Salvar como inativo' : 'Salvar alterações', 'Salvando perfil…',
-        static function () use ($fields, $escape, $vaults, $name, $shownName, $profile, $id, $entryId, $prefix,
-            $suffix, $entry, $custom, $vault, $vaultMissing, $credentialFields, $fieldLabels, $extra): void {
+        static function () use ($fields, $renderRoots, $escape, $section, $vaults, $name, $shownName, $profile, $id,
+            $entryId, $prefix, $suffix, $entry, $custom, $vault, $vaultMissing, $credentialFields, $fieldLabels): void {
             $fields($name === null ? 'create' : 'edit'); ?>
             <div class="mcp-profile-editor-grid">
                 <label class="form-field"><span>Nome do perfil</span>
@@ -80,16 +86,64 @@ $editor = static function (?array $profile = null) use ($dialog, $fields, $escap
             <label class="form-field"><span>Quando usar este perfil</span>
                 <input type="text" name="description" maxlength="240" value="<?= $escape($profile['description'] ?? '') ?>" required>
             </label>
-            <?php if ($extra === 'domain') : ?>
+            <?php if ($section === 'mcp-forward-email') : ?>
                 <label class="form-field"><span>Domínio padrão (opcional)</span>
                     <input type="text" name="domain" maxlength="253" value="<?= $escape($profile['domain'] ?? '') ?>"
                            autocapitalize="none" spellcheck="false" placeholder="Ex. exemplo.com">
                 </label>
-            <?php elseif ($extra === 'readable_roots') : ?>
-                <label class="form-field"><span>Pastas autorizadas para upload</span>
-                    <textarea name="readable_roots" rows="3" maxlength="4096"><?= $escape(implode("\n", $profile['readable_roots'] ?? [])) ?></textarea>
-                    <small class="form-field-hint">Informe uma pasta por linha. Deixe vazio para desabilitar uploads locais.</small>
+            <?php elseif ($section === 'mcp-notion') :
+                $renderRoots('readable_roots', 'Pastas autorizadas para upload', $profile['readable_roots'] ?? [],
+                    'Informe uma pasta por linha. Deixe vazio para desabilitar uploads locais.');
+            elseif ($section === 'mcp-mysql') : ?>
+                <div class="mcp-profile-editor-grid">
+                    <label class="form-field"><span>Servidor MySQL</span>
+                        <input type="text" name="host" maxlength="253" value="<?= $escape($profile['host'] ?? '127.0.0.1') ?>"
+                               autocapitalize="none" spellcheck="false" required>
+                    </label>
+                    <label class="form-field"><span>Banco padrão (opcional)</span>
+                        <input type="text" name="database" maxlength="2048" value="<?= $escape($profile['database'] ?? '') ?>"
+                               autocapitalize="none" spellcheck="false">
+                    </label>
+                </div>
+                <label class="form-field"><span>Socket local (opcional)</span>
+                    <input type="text" name="socket" maxlength="2048" value="<?= $escape($profile['socket'] ?? '') ?>"
+                           autocapitalize="none" spellcheck="false">
+                    <small class="form-field-hint">Use localhost como servidor para conectar pelo socket.</small>
                 </label>
+                <?php $renderRoots('readable_roots', 'Pastas autorizadas para scripts SQL', $profile['readable_roots'] ?? [],
+                    'Informe uma pasta por linha. Deixe vazio para desabilitar a leitura de scripts locais.'); ?>
+                <label class="switch-field"><span>Permitir comandos livres do cliente MySQL</span>
+                    <input type="checkbox" name="allow_client_commands" value="1"<?= ($profile['allow_client_commands'] ?? false) ? ' checked' : '' ?>>
+                </label>
+            <?php elseif ($section === 'mcp-aws') :
+                $cliPath = $profile['cli_path'] ?? 'aws'; ?>
+                <div class="mcp-profile-editor-grid">
+                    <label class="form-field"><span>Região padrão (opcional)</span>
+                        <input type="text" name="region" maxlength="2048" value="<?= $escape($profile['region'] ?? '') ?>"
+                               autocapitalize="none" spellcheck="false" placeholder="Ex. sa-east-1">
+                        <small class="form-field-hint">Sem região padrão, o teste usa us-east-1 e as chamadas MCP precisam informar a região.</small>
+                    </label>
+                    <label class="form-field"><span>ID da conta esperada (opcional)</span>
+                        <input type="text" name="expected_account_id" inputmode="numeric" pattern="[0-9]{12}" maxlength="12"
+                               value="<?= $escape($profile['expected_account_id'] ?? '') ?>">
+                        <small class="form-field-hint">Use os 12 dígitos da conta. As alterações no IAM exigem esse ID.</small>
+                    </label>
+                </div>
+                <label class="form-field"><span>Executável AWS CLI</span>
+                    <select name="cli_path">
+                        <option value="aws"<?= $cliPath === 'aws' ? ' selected' : '' ?>>aws (do PATH da instância)</option>
+                        <?php if ($cliPath !== 'aws') : ?>
+                            <option value="<?= $escape($cliPath) ?>" selected><?= $escape($cliPath) ?></option>
+                        <?php endif; ?>
+                    </select>
+                    <small class="form-field-hint">Para usar um caminho personalizado, configure-o no setup pelo terminal.</small>
+                </label>
+                <?php
+                $renderRoots('readable_roots', 'Pastas autorizadas para leitura', $profile['readable_roots'] ?? [],
+                    'Informe uma pasta por linha. Deixe vazio para desabilitar a leitura de arquivos locais.');
+                $renderRoots('writable_roots', 'Pastas autorizadas para escrita', $profile['writable_roots'] ?? [],
+                    'Informe uma pasta por linha. Deixe vazio para desabilitar a gravação de arquivos locais.');
+                ?>
             <?php endif; ?>
             <label class="switch-field"><span>Personalizar entrada KeePass</span>
                 <input type="checkbox" name="customize_credential_entry_path" value="1" data-keepass-entry-customize

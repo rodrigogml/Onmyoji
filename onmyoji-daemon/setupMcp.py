@@ -1255,6 +1255,7 @@ def manage_aws_profile(config: McpConfiguration, name: str) -> None:
     while True:
         data = config.aws(); profile = data["profiles"].get(name)
         if not isinstance(profile, dict): return
+        revision = profile_catalog_revision(data)
         profile_screen("MCP · Perfil AWS", name, profile)
         item("1.", "Alterar perfil de vault"); item("2.", "Alterar entrada e credenciais"); item("3.", "Alterar descrição")
         item("4.", "Alterar região padrão", profile.get("region") or "não definida"); item("5.", "Alterar conta esperada", profile.get("expected_account_id") or "não definida")
@@ -1304,11 +1305,11 @@ def manage_aws_profile(config: McpConfiguration, name: str) -> None:
             confirmation = ask("Digite REMOVER para confirmar", required=True)
             if confirmation is None or confirmation.casefold() != "remover": result(False, "Perfil AWS não removido."); continue
             del data["profiles"][name]
-            try: config.save_aws(data); result(True, "Perfil AWS removido. A entrada KeePass foi preservada.")
+            try: config.save_aws(data, expected_revision=revision); result(True, "Perfil AWS removido. A entrada KeePass foi preservada.")
             except McpConfigurationError as error: result(False, f"Perfil AWS não removido: {error}"); continue
             return
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele."); continue
-        try: config.save_aws(data); result(True, "Perfil AWS atualizado.")
+        try: config.save_aws(data, expected_revision=revision); result(True, "Perfil AWS atualizado.")
         except McpConfigurationError as error: result(False, str(error))
 
 
@@ -1321,6 +1322,7 @@ def aws_menu(config: McpConfiguration) -> None:
         choice = prompt("Opção: ").strip().casefold()
         if choice in {"x", "\x1b"}: return
         if choice == "1":
+            revision = profile_catalog_revision(data)
             name = ask_new_profile_name("Nome do perfil AWS", data["profiles"]); vault = select("Escolha o perfil de vault", config.vault_profile_names())
             if not name or not vault or name in data["profiles"]: result(False, "Nome inválido, repetido ou retorno solicitado."); continue
             entry = ask("Entrada KeePass das credenciais", vault_entry_path(config.root, "MCP", "AWS", name, "Credentials"), True)
@@ -1333,7 +1335,7 @@ def aws_menu(config: McpConfiguration) -> None:
             cli = ask("Executável AWS CLI", "aws", True); readable = ask("Raízes de leitura separadas por ; (opcional)"); writable = ask("Raízes de escrita separadas por ; (opcional)")
             if None in (region, account, cli, readable, writable): continue
             data["profiles"][name] = {"enabled": True, "description": description, "credential_profile": vault, "credential_entry_path": credential[0], **credential[1], "cli_path": cli, "region": region, "expected_account_id": account, "readable_roots": [item.strip() for item in readable.split(";") if item.strip()], "writable_roots": [item.strip() for item in writable.split(";") if item.strip()]}
-            try: config.save_aws(data); result(True, "Perfil AWS atualizado.")
+            try: config.save_aws(data, expected_revision=revision); result(True, "Perfil AWS atualizado.")
             except McpConfigurationError as error: result(False, str(error))
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil AWS", names, manage_aws_profile)
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
@@ -1348,6 +1350,7 @@ def manage_mysql_profile(config: McpConfiguration, name: str) -> None:
     while True:
         data = config.mysql(); profile = data["profiles"].get(name)
         if not isinstance(profile, dict): return
+        revision = profile_catalog_revision(data)
         profile_screen("MCP · Perfil MySQL", name, profile)
         item("1.", "Alterar perfil de vault"); item("2.", "Alterar entrada e credenciais"); item("3.", "Alterar descrição"); item("4.", "Alterar servidor e banco")
         item("5.", "Alterar socket", profile.get("socket") or "não definido"); item("6.", "Alterar raízes de scripts", f"{len(profile['readable_roots'])} configurada(s)")
@@ -1390,11 +1393,11 @@ def manage_mysql_profile(config: McpConfiguration, name: str) -> None:
             confirmation = ask("Digite REMOVER para confirmar", required=True)
             if confirmation is None or confirmation.casefold() != "remover": result(False, "Perfil MySQL não removido."); continue
             del data["profiles"][name]
-            try: config.save_mysql(data); result(True, "Perfil MySQL removido. A entrada KeePass foi preservada.")
+            try: config.save_mysql(data, expected_revision=revision); result(True, "Perfil MySQL removido. A entrada KeePass foi preservada.")
             except McpConfigurationError as error: result(False, f"Perfil MySQL não removido: {error}"); continue
             return
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele."); continue
-        try: config.save_mysql(data); result(True, "Perfil MySQL atualizado.")
+        try: config.save_mysql(data, expected_revision=revision); result(True, "Perfil MySQL atualizado.")
         except McpConfigurationError as error: result(False, str(error))
 
 
@@ -1405,6 +1408,7 @@ def mysql_menu(config: McpConfiguration) -> None:
         choice = prompt("Opção: ").strip().casefold()
         if choice in {"x", "\x1b"}: return
         if choice == "1":
+            revision = profile_catalog_revision(data)
             name = ask_new_profile_name("Nome do perfil MySQL", data["profiles"]); vault = select("Escolha o perfil de vault", config.vault_profile_names())
             if not name or not vault or name in data["profiles"]: result(False, "Nome inválido, repetido ou retorno solicitado."); continue
             entry = ask("Entrada KeePass das credenciais", vault_entry_path(config.root, "MCP", "MySQL", name, "Credentials"), True)
@@ -1414,7 +1418,7 @@ def mysql_menu(config: McpConfiguration) -> None:
             description = ask("Descrição de quando utilizar este perfil", required=True); host = ask("Servidor MySQL", "127.0.0.1", True); database = ask("Banco padrão (opcional)"); socket = ask("Socket MySQL (opcional)"); roots = ask("Raízes de scripts SQL separadas por ; (opcional)")
             if None in (description, host, database, socket, roots): continue
             data["profiles"][name] = {"enabled": True, "description": description, "host": host, "database": database, "socket": socket, "allow_client_commands": False, "credential_profile": vault, "credential_entry_path": credential[0], **credential[1], "readable_roots": [item.strip() for item in roots.split(";") if item.strip()]}
-            try: config.save_mysql(data); result(True, "Perfil MySQL atualizado.")
+            try: config.save_mysql(data, expected_revision=revision); result(True, "Perfil MySQL atualizado.")
             except McpConfigurationError as error: result(False, str(error))
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil MySQL", names, manage_mysql_profile)
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")

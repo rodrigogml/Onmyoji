@@ -154,9 +154,10 @@ def test_aws_removal_is_case_insensitive(monkeypatch, capsys):
     module = setup_module(); config = mock_configuration()
     profile = {"cli_path": "aws", "region": "sa-east-1", "expected_account_id": "123456789012", "readable_roots": [], "writable_roots": []}
     config.aws.return_value = {"profiles": {"prod": profile}}
+    revision = module.profile_catalog_revision(config.aws.return_value)
     answers = iter(["12", "ReMoVeR"]); monkeypatch.setattr(module, "prompt", lambda _label: next(answers))
     module.manage_aws_profile(config, "prod")
-    config.save_aws.assert_called_once_with({"profiles": {}})
+    config.save_aws.assert_called_once_with({"profiles": {}}, expected_revision=revision)
     assert "Perfil AWS removido" in capsys.readouterr().out
 
 

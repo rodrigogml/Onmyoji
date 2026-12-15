@@ -101,6 +101,30 @@ def fixture_omie(request, timeout):
 
 urlopen = fixture_omie
 """)
+    with (mcp / "mysql/service.py").open("a", encoding="utf-8") as output:
+        output.write(f"""
+from types import SimpleNamespace
+
+def fixture_mysql(command, **options):
+    assert command[-3:] == ['--local-infile=0', '-e', 'SELECT 1']
+    assert '--database=exemplo' in command
+    assert '--user={FIRST_TOKEN}' in command
+    assert options['env']['MYSQL_PWD'] == {NEW_TOKEN!r}
+    return SimpleNamespace(returncode=int('--host=banco.test' not in command), stdout='', stderr='')
+
+subprocess = SimpleNamespace(run=fixture_mysql)
+""")
+    with (mcp / "aws/service.py").open("a", encoding="utf-8") as output:
+        output.write(f"""
+def fixture_aws_identity(self, config, arguments):
+    assert arguments == ['sts', 'get-caller-identity']
+    assert config['region'] == 'us-east-1'
+    assert self._credential(config, 'access') == {FIRST_TOKEN!r}
+    assert self._credential(config, 'secret') == {NEW_TOKEN!r}
+    return {{'Account': '123456789012'}}
+
+AwsService._run = fixture_aws_identity
+""")
     with (mcp / "configuration.py").open("a", encoding="utf-8") as output:
         output.write("""
 _real_save = McpConfiguration._save
@@ -390,6 +414,70 @@ def test_omie_updates_two_credentials_together_and_tests_against_the_api(profile
     assert config.omie()["profiles"]["empresa"]["enabled"] is True
 
 
+@pytest.mark.parametrize(
+    "integration, label, names, settings, rejected, error",
+    [
+        ("mysql", "MySQL", ("db_username", "db_password"), {"host": "banco.test", "database": "exemplo",
+         "socket": "/run/mysql/mysql.sock", "allow_client_commands": "1", "readable_roots": "/dados/sql"},
+         {"host": "outro.test"}, "mysql_error"),
+        ("aws", "AWS", ("access_key_id", "secret_access_key"), {"cli_path": "aws", "region": "",
+         "expected_account_id": "123456789012", "readable_roots": "/dados/entrada", "writable_roots": "/dados/saida"},
+         {"expected_account_id": "000000000000"}, "unexpected_account"),
+    ],
+)
+def test_connection_catalogs_authenticate_and_preserve_active_profiles(
+    profile_panel, tmp_path, integration, label, names, settings, rejected, error,
+):
+    from pykeepass import PyKeePass
+
+    base, browser, _, database = profile_panel
+    path = f"/?menu=settings&section=mcp-{integration}"
+    status, _, page = open_panel(browser, base, path)
+    assert status == 200 and f"Perfis {label}" in page
+    csrf = csrf_from(page)
+    config = McpConfiguration(tmp_path)
+    load_catalog = getattr(config, integration)
+    credentials = dict(zip(names, (FIRST_TOKEN, NEW_TOKEN)))
+    form = {"name": "pessoal", "description": "Perfil de teste", "credential_profile": "operacional", **settings}
+
+    def submit(action, current, **values):
+        status, _, raw = open_panel(browser, base, path, {
+            "action": f"mcp-{integration}:{action}", "csrf": csrf, "revision": current, **values,
+        }, headers=HEADERS)
+        assert all(value not in raw for value in credentials.values())
+        return status, json.loads(raw)
+
+    initial = revision(page)
+    if integration == "aws":
+        status, refused = submit("create", initial, **(form | {"cli_path": "cliente-personalizado"}), **credentials)
+        assert status == 422 and refused["errorCode"] == "invalid_cli_path"
+    status, saved = submit("create", initial, **form, **credentials)
+    assert status == 200
+    profile = load_catalog()["profiles"]["pessoal"]
+    assert profile["enabled"] is False
+    expected = {
+        key: value.splitlines() if key.endswith("_roots") else True if key == "allow_client_commands" else value
+        for key, value in settings.items()
+    }
+    assert {key: profile[key] for key in settings} == expected
+    assert profile["credential_entry_path"] == f"Instância de teste/MCP/{label}:pessoal:Credentials"
+    current = revision(saved["markup"])
+    assert submit("test", current, name="pessoal")[0] == 200
+    status, enabled = submit("enable", current, name="pessoal")
+    assert status == 200 and load_catalog()["profiles"]["pessoal"]["enabled"]
+    assert submit("disable", current, name="pessoal")[0] == 409
+    current = revision(enabled["markup"])
+    status, refused = submit("edit", current, **(form | rejected))
+    assert status == 422 and refused["errorCode"] == error
+    assert load_catalog()["profiles"]["pessoal"] == profile | {"enabled": True}
+    status, disabled = submit("disable", current, name="pessoal")
+    assert status == 200
+    assert submit("remove", revision(disabled["markup"]), name="pessoal", confirm="1")[0] == 200
+    assert not load_catalog()["profiles"]
+    stored = PyKeePass(database, password=PASSWORD).find_entries(title=f"{label}:pessoal:Credentials", first=True)
+    assert (stored.username, stored.password) == (FIRST_TOKEN, NEW_TOKEN)
+
+
 def test_integration_menu_opens_each_catalog_with_its_own_fields(profile_panel, tmp_path):
     base, _, cookies, _ = profile_panel
     config = McpConfiguration(tmp_path)
@@ -399,6 +487,10 @@ def test_integration_menu_opens_each_catalog_with_its_own_fields(profile_panel, 
         (config.forward_email, config.save_forward_email, {"credential_field": "password", "domain": "exemplo.test"}),
         (config.omie, config.save_omie, {"app_key_field": "username", "app_secret_field": "password"}),
         (config.notion, config.save_notion, {"credential_field": "password", "readable_roots": []}),
+        (config.mysql, config.save_mysql, {"host": "banco.test", "username_field": "username", "password_field": "password",
+         "allow_client_commands": False, "readable_roots": []}),
+        (config.aws, config.save_aws, {"cli_path": "aws", "access_key_id_field": "username", "secret_access_key_field": "password",
+         "readable_roots": [], "writable_roots": []}),
     ):
         document = load()
         document["profiles"]["exemplo"] = {**common, **settings}
@@ -410,6 +502,8 @@ def test_integration_menu_opens_each_catalog_with_its_own_fields(profile_panel, 
     for (const [section, fields] of [
         ['mcp-forward-email', ['domain', 'token']], ['mcp-omie', ['app_key_field', 'app_secret_field', 'app_key', 'app_secret']],
         ['mcp-notion', ['readable_roots', 'token']],
+        ['mcp-mysql', ['host', 'database', 'socket', 'username_field', 'password_field', 'db_username', 'db_password']],
+        ['mcp-aws', ['region', 'expected_account_id', 'cli_path', 'writable_roots', 'access_key_id', 'secret_access_key']],
     ]) {
         await evaluate(`{
             const item = document.querySelector('a[href="?section=${section}"]');

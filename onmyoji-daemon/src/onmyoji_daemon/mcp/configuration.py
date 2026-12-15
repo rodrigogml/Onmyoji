@@ -422,15 +422,17 @@ class McpConfiguration:
             with credential_update if credential_update is not None else nullcontext():
                 self._save(path, content)
 
-    def save_aws(self, data: dict[str, Any]) -> None:
-        self._validate_aws(data)
-        self._save(self.aws_path, self._render_aws(data))
-        McpReconciliation(self.root).mark_pending()
+    def save_aws(self, data: dict[str, Any], *, expected_revision: str | None = None,
+                 credential_update: ContextManager | None = None) -> None:
+        """Publica o catálogo AWS com verificação de revisão e atualização opcional do KeePass."""
+        self.validate_aws(data)
+        self._save_profile_catalog(self.aws_path, self.aws, self._render_aws(data), expected_revision, credential_update)
 
-    def save_mysql(self, data: dict[str, Any]) -> None:
-        self._validate_mysql(data)
-        self._save(self.mysql_path, self._render_mysql(data))
-        McpReconciliation(self.root).mark_pending()
+    def save_mysql(self, data: dict[str, Any], *, expected_revision: str | None = None,
+                   credential_update: ContextManager | None = None) -> None:
+        """Publica o catálogo MySQL com verificação de revisão e atualização opcional do KeePass."""
+        self.validate_mysql(data)
+        self._save_profile_catalog(self.mysql_path, self.mysql, self._render_mysql(data), expected_revision, credential_update)
 
     def save_ssh(self, data: dict[str, Any], *, expected_revision: str | None = None,
                  host_key: KnownHostsUpdate | None = None, credential_update: ContextManager | None = None) -> None:
@@ -845,7 +847,7 @@ class McpConfiguration:
             if not isinstance(roots, list) or not all(isinstance(value, str) and value.strip() for value in roots):
                 raise McpConfigurationError("Raízes de leitura do perfil Notion inválidas.")
 
-    def _validate_aws(self, data: dict[str, Any]) -> None:
+    def validate_aws(self, data: dict[str, Any]) -> None:
         if data.get("schema_version") != 1 or not isinstance(data.get("defaults"), dict) or not isinstance(data.get("profiles"), dict):
             raise McpConfigurationError("Estrutura de perfis AWS inválida.")
         defaults = data["defaults"]
@@ -870,7 +872,7 @@ class McpConfiguration:
                 if not isinstance(roots, list) or not all(isinstance(value, str) and value.strip() for value in roots):
                     raise McpConfigurationError("Raízes de arquivos do perfil AWS inválidas.")
 
-    def _validate_mysql(self, data: dict[str, Any]) -> None:
+    def validate_mysql(self, data: dict[str, Any]) -> None:
         if data.get("schema_version") != 1 or not isinstance(data.get("defaults"), dict) or not isinstance(data.get("profiles"), dict): raise McpConfigurationError("Estrutura de perfis MySQL inválida.")
         defaults = data["defaults"]
         if not isinstance(defaults.get("executable"), str) or not defaults["executable"] or not isinstance(defaults.get("port"), int) or not 1 <= defaults["port"] <= 65535 or not isinstance(defaults.get("connect_timeout"), int) or defaults["connect_timeout"] <= 0 or not isinstance(defaults.get("timeout_seconds"), int) or defaults["timeout_seconds"] <= 0: raise McpConfigurationError("Configuração operacional MySQL inválida.")

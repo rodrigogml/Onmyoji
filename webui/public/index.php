@@ -138,6 +138,8 @@ $sections = [
     'mcp-forward-email' => ['label' => 'Forward Email', 'group' => 'MCP: Integrações', 'icon' => 'forward-email', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-omie' => ['label' => 'Omie', 'group' => 'MCP: Integrações', 'icon' => 'omie', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-notion' => ['label' => 'Notion', 'group' => 'MCP: Integrações', 'icon' => 'notion', 'menu' => 'settings', 'profile_catalog' => true],
+    'mcp-mysql' => ['label' => 'MySQL', 'group' => 'MCP: Integrações', 'icon' => 'database', 'menu' => 'settings', 'profile_catalog' => true],
+    'mcp-aws' => ['label' => 'AWS', 'group' => 'MCP: Integrações', 'icon' => 'cloud', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'vintem', 'menu' => 'settings'],
     'mcp-nfse' => ['label' => 'NFS-e Nacional', 'group' => 'MCP: Integrações', 'icon' => 'file', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
@@ -797,6 +799,8 @@ switch ($section) {
     case 'mcp-forward-email':
     case 'mcp-omie':
     case 'mcp-notion':
+    case 'mcp-mysql':
+    case 'mcp-aws':
         $mcpProfileState = [];
         $mcpProfileError = null;
         try {

@@ -56,6 +56,14 @@ class AwsService:
         data = self.invoke(profile_name, "identity_get", {})["data"]
         return {"profile": profile_name, "authenticated": bool(data.get("Account")), "account": data.get("Account")}
 
+    def check_profile_connection(self, profile: Mapping[str, Any], defaults: Mapping[str, Any]) -> None:
+        """Consulta a identidade STS de um perfil candidato, mesmo inativo."""
+        config = {**profile, "region": profile.get("region", "").strip() or "us-east-1",
+                  "timeout": defaults["timeout_seconds"], "attempts": defaults["max_attempts"]}
+        data = self._dispatch_cli(config, "identity_get", {})
+        if not data.get("Account"):
+            raise AwsError("aws_cli_failed", "O AWS CLI não confirmou a identidade da conta.")
+
     def invoke(self, profile_name: str, operation: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         if operation not in OPERATIONS:
             raise AwsError("unsupported_operation", "Operação AWS não suportada.")

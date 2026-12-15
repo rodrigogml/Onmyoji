@@ -20,7 +20,7 @@ class MySQLError(ValueError):
 
 
 class MySQLService:
-    """Executa o cliente configurado sem colocar usuário ou senha em argv."""
+    """Resolve as credenciais no vault e passa a senha ao cliente pelo ambiente."""
 
     def __init__(self, onmyoji_root: Path, credentials: KeePassCredentialResolver | None = None):
         self.root = onmyoji_root.resolve(); self.path = self.root / "configs" / "mcp" / "mysql.toml"; self.credentials = credentials or KeePassCredentialResolver(self.root)
@@ -28,17 +28,28 @@ class MySQLService:
     def test_connection(self, profile_name: str) -> dict[str, Any]:
         self.invoke(profile_name, "ping", {}); return {"profile": profile_name, "authenticated": True}
 
+    def check_profile_connection(self, profile: Mapping[str, Any], defaults: Mapping[str, Any]) -> None:
+        """Autentica um perfil candidato e executa SELECT 1, mesmo com o perfil inativo."""
+        self._invoke_profile(profile, defaults, "ping", {})
+
     def invoke(self, profile_name: str, operation: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         if operation not in OPERATIONS: raise MySQLError("unsupported_operation", "Operação MySQL não suportada.")
         if operation in WRITE_OPERATIONS and arguments.get("confirm") is not True: raise MySQLError("confirmation_required", "Operações amplas ou de escrita exigem confirm=true.")
         profile, defaults = self._profile(profile_name)
+        return self._invoke_profile(profile, defaults, operation, arguments)
+
+    def _invoke_profile(self, profile: Mapping[str, Any], defaults: Mapping[str, Any], operation: str,
+                        arguments: Mapping[str, Any]) -> dict[str, Any]:
         try:
             username = self.credentials.resolve(profile["credential_profile"], profile["credential_entry_path"], profile["username_field"])
             password = self.credentials.resolve(profile["credential_profile"], profile["credential_entry_path"], profile["password_field"])
         except CredentialError as error: raise MySQLError("credential_" + error.code, "Não foi possível obter as credenciais MySQL.") from error
-        command = [defaults["executable"], "--batch", "--raw", "-h", profile["host"], "-u", username, "-P", str(defaults["port"]), f"--connect-timeout={defaults['connect_timeout']}"]
-        if profile.get("socket"): command += ["-S", profile["socket"]]
-        if profile.get("database"): command.append(profile["database"])
+        command = [defaults["executable"], "--batch", "--raw", f"--host={profile['host']}", f"--user={username}",
+                   f"--port={defaults['port']}", f"--connect-timeout={defaults['connect_timeout']}"]
+        if profile.get("socket"):
+            command.append(f"--socket={profile['socket']}")
+        if profile.get("database"):
+            command.append(f"--database={profile['database']}")
         input_data = None
         if operation in {"query", "execute"}:
             sql = arguments.get("sql")
@@ -51,7 +62,7 @@ class MySQLService:
             args = arguments.get("args", [])
             if not isinstance(args, list) or not all(isinstance(item, str) for item in args): raise MySQLError("invalid_request", "args deve ser uma lista de strings.")
             command += args
-        else: command += ["-e", "SELECT 1"]
+        else: command += ["--local-infile=0", "-e", "SELECT 1"]
         environment = os.environ.copy(); environment.pop("MYSQL_TEST_LOGIN_FILE", None); environment["MYSQL_PWD"] = password
         try:
             completed = subprocess.run(command, input=input_data, text=True, encoding="utf-8", errors="replace", capture_output=True, env=environment, check=False, timeout=defaults["timeout_seconds"])

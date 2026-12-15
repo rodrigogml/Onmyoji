@@ -4,6 +4,10 @@ A integração AWS publica identidade, S3 e IAM pelo servidor MCP local. O Acces
 
 ## Perfis e segurança
 
+Em **Configurações › MCP: Integrações › AWS**, crie e edite perfis da instância. O seletor de AWS CLI oferece `aws` do PATH e o caminho personalizado já definido no perfil pelo setup. Perfis novos ficam inativos até a ativação.
+
+**Testar conexão** consulta a identidade pelo AWS STS e confere a conta esperada quando informada. O teste usa `us-east-1` quando a região padrão está vazia. A ativação e alterações na conexão de um perfil ativo exigem que esse teste passe. A remoção do perfil preserva a entrada no KeePass.
+
 Cada perfil define descrição de uso, entrada KeePass, executável AWS CLI, região padrão opcional, conta esperada e raízes locais de leitura e escrita. Com um único perfil habilitado ele é implícito; com vários, `aws.list_profiles` informa nome e contexto.
 
 - `expected_account_id` impede operar na conta errada e é obrigatório em mutações IAM.
