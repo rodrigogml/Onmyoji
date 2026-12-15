@@ -195,6 +195,8 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <script src="<?= $escape($versionedAsset('keepass-entry-path.js')) ?>" defer></script>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('mcp-ssh.css')) ?>">
     <script src="<?= $escape($versionedAsset('mcp-ssh.js')) ?>" defer></script>
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('mcp-browser.css')) ?>">
+    <script src="<?= $escape($versionedAsset('mcp-browser.js')) ?>" type="module"></script>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('mcp-profile-catalog.css')) ?>">
     <script src="<?= $escape($versionedAsset('mcp-profile-catalog.js')) ?>" defer></script>
     <script src="<?= $escape($versionedAsset('mcp-memory.js')) ?>" defer></script>

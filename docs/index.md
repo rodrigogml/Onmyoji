@@ -9,6 +9,7 @@ Este índice reúne as referências da base e dos projetos do monorepo.
 | Daemon | [Administração da instância](daemon.md), [eventos e agendamentos](eventos-agendamentos.md) |
 | Tarefas | [Uso no painel, delegação e operação](../onmyoji-daemon/docs/tasks.md) |
 | E-mail | [MCP, protocolos e checagem automática](../onmyoji-daemon/docs/mcp-email.md) |
+| Navegador | [Acesso por projeto, KeePass, TOTP e controle pela WebUI](../onmyoji-daemon/docs/mcp-browser.md) |
 | Vintém | [MCP financeiro e cadastro de perfis no painel](../onmyoji-daemon/docs/mcp-vintem.md) |
 | NFS-e Nacional | [Perfis A1, consultas ao ADN e DANFSe](../onmyoji-daemon/docs/mcp-nfse.md) |
 | Excel | [MCP de leitura, edição, cálculo e validação](../onmyoji-daemon/docs/mcp-excel.md), [plano técnico](../onmyoji-daemon/docs/plans/mcp-excel.md) |

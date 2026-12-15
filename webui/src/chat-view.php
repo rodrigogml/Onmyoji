@@ -234,6 +234,8 @@ if ($chatLive ?? false) :
                 </p>
             </div>
             <div class="chat-header-actions">
+                <button class="chat-icon-button" type="button" data-chat-browser-open
+                        aria-label="Ver navegador" title="Ver navegador" aria-haspopup="dialog" hidden><?= $chatIcon('globe') ?></button>
                 <button class="chat-icon-button chat-context-open" type="button" data-chat-context-open
                         popovertarget="chat-context-details" aria-label="Contexto da conversa" title="Contexto da conversa" disabled>
                     <svg viewBox="0 0 24 24" fill="none" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" focusable="false">
@@ -265,6 +267,22 @@ if ($chatLive ?? false) :
             </div>
         </div>
         <div class="chat-composer-area">
+            <div class="browser-approval" data-chat-browser-approval hidden>
+                <p data-chat-browser-prompt role="status"></p>
+                <button class="primary-button secondary-button" type="button" data-chat-browser-deny>Recusar</button>
+                <button class="primary-button" type="button" data-chat-browser-allow>Autorizar login</button>
+            </div>
+            <dialog class="browser-dialog" data-chat-browser-dialog aria-labelledby="chat-browser-title">
+                <header class="panel-header"><h2 id="chat-browser-title">Navegador do agente</h2></header>
+                <div class="portal-dialog-body">
+                    <?php require __DIR__ . '/browser-viewport.php'; ?>
+                    <footer class="form-footer">
+                        <button class="primary-button secondary-button" type="button" data-browser-view-approve hidden>Autorizar login</button>
+                        <button class="primary-button secondary-button" type="button" data-browser-view-take>Assumir controle</button>
+                        <button class="primary-button" type="button" data-browser-view-close>Fechar</button>
+                    </footer>
+                </div>
+            </dialog>
             <div class="chat-composer-notices">
             <p class="chat-feedback chat-history-feedback" id="chat-history-feedback" data-chat-history-feedback role="status"></p>
             <button class="chat-icon-button chat-live-more chat-live-latest" type="button" data-chat-live-latest hidden>Ir para mensagens recentes</button>

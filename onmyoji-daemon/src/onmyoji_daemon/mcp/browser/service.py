@@ -1,0 +1,536 @@
+"""Autoriza sessões, operações do navegador e acesso interno ao KeePass."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from hashlib import sha256
+from importlib import metadata
+import os
+import json
+from pathlib import Path
+import re
+import secrets
+import threading
+import time
+
+from ..credentials.keepass import CredentialError
+from ..credentials.profile_lock import vault_catalog_revision
+from ..runtime import mcp_runtime_python
+from .configuration import BrowserConfiguration, BrowserError, PROJECT_ID, normalize, origin, portal_definition
+from .runtime import BrowserRuntime
+from .tools import validate_call
+
+
+TOOL_PATH = "/_onmyoji/browser-tool"
+SETTINGS_PATH = "/api/browser/settings"
+CONVERSATION_PATH = re.compile(r"/api/conversations/([A-Za-z0-9_-]{16,64})/browser")
+_CAPABILITY = re.compile(r"[A-Za-z0-9_-]{43}")
+_VIEWER = re.compile(r"[A-Za-z0-9_-]{16,64}")
+
+
+def chrome_executable() -> Path | None:
+    for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        folder = os.environ.get(name)
+        if folder:
+            path = Path(folder) / "Google" / "Chrome" / "Application" / "chrome.exe"
+            if path.is_file():
+                return path
+    return None
+
+
+def diagnostics() -> dict:
+    windows = os.name == "nt"
+    try:
+        available = (1, 59) <= tuple(map(int, metadata.version("playwright").split(".")[:2])) < (2, 0)
+    except (metadata.PackageNotFoundError, ValueError):
+        available = False
+    try:
+        mcp = metadata.version("mcp").split(".", 1)[0] == "2"
+    except metadata.PackageNotFoundError:
+        mcp = False
+    return {"windows": windows, "playwright": available, "chrome": windows and chrome_executable() is not None, "mcp": mcp}
+
+
+@dataclass(frozen=True)
+class BrowserGrant:
+    owner: str
+    project: str
+    conversation: str
+    generation: int
+    revision: int
+
+    @property
+    def lane(self) -> str:
+        return f"{self.conversation}:{self.generation}:{self.revision}"
+
+
+@dataclass
+class LoginRequest:
+    identifier: str
+    grant: BrowserGrant
+    execution: str
+    portal: str
+    label: str
+    expires: float
+    response: bool | None = None
+
+
+class BrowserService:
+    """Vincula a credencial de transporte MCP à autorização efetiva do Gateway."""
+
+    def __init__(self, gateway):
+        self.gateway = gateway
+        self.root = gateway.settings.root.resolve()
+        self.configuration = BrowserConfiguration(self.root)
+        self.runtime = BrowserRuntime(self.root, gateway.settings.project)
+        self.changed = threading.Condition()
+        self.tokens: dict[str, BrowserGrant] = {}
+        self.channels: dict[str, str] = {}
+        self.pending: dict[str, LoginRequest] = {}
+        self.logins: set[str] = set()
+        self.drafts: dict[tuple[str, str], dict] = {}
+        self.jobs: dict[str, dict] = {}
+        self.port = None
+
+    def close(self):
+        with self.changed:
+            self.port = None
+            self.tokens.clear()
+            self.channels.clear()
+            self.changed.notify_all()
+        self.runtime.close()
+
+    def revoke(self, *, project: str | None = None, conversation: str | None = None):
+        with self.changed:
+            for token, grant in tuple(self.tokens.items()):
+                if grant.project == project or grant.conversation == conversation:
+                    self.tokens.pop(token)
+                    self.channels.pop(grant.conversation, None)
+            self.changed.notify_all()
+        self.runtime.retire(self.runtime.revoke, project, conversation)
+
+    def _conversation(self, conversation: str):
+        gateway = self.gateway
+        with gateway.database_lock:
+            return gateway.database.execute(
+                """SELECT w.owner,w.project_id,w.archived,p.archived,c.generation,c.codex_thread_id
+                   FROM web_conversations w JOIN conversations c ON c.chat_id=w.gateway_id
+                   LEFT JOIN web_projects p ON p.id=w.project_id AND p.owner=w.owner
+                   WHERE w.gateway_id=?""", (conversation,),
+            ).fetchone()
+
+    def _effective(self, conversation: str, owner: str | None = None) -> tuple[BrowserGrant, dict, dict]:
+        row = self._conversation(conversation)
+        if row is None or (owner is not None and owner != row[0]):
+            raise BrowserError("not_found", 404)
+        configured = self.configuration.load()
+        access = configured["projects"].get(row[1])
+        if (not configured["enabled"] or not access or row[2] or row[3] != 0 or self.port is None
+                or self.gateway.stop_event.is_set()):
+            raise BrowserError("browser_disabled", 404)
+        return BrowserGrant(row[0], row[1], conversation, row[4], configured["revision"]), access, configured["portals"]
+
+    def thread_configuration(self, conversation: str, generation: int, project: str | None):
+        if not project:
+            return None, None
+        try:
+            grant, _, _ = self._effective(conversation)
+        except BrowserError:
+            return None, None
+        if grant.project != project or grant.generation != generation or not all(diagnostics().values()):
+            return None, None
+        with self.changed:
+            capability = self.channels.get(conversation)
+            if capability is None or self.tokens.get(capability) != grant:
+                if capability:
+                    self.tokens.pop(capability, None)
+                capability = secrets.token_urlsafe(32)
+                self.channels[conversation] = capability
+                self.tokens[capability] = grant
+            port = self.port
+        source = Path(__file__).resolve().parents[3]
+        entry = {
+            "command": str(mcp_runtime_python(self.root)),
+            "args": ["-B", "-m", "onmyoji_daemon.mcp.browser.tools"],
+            "env": {"PYTHONPATH": str(source), "ONMYOJI_BROWSER_CAPABILITY": capability,
+                    "ONMYOJI_BROWSER_PORT": str(port)},
+            "tool_timeout_sec": 220,
+        }
+        # Muda também após reiniciar o Gateway para substituir a conexão antiga.
+        return entry, sha256(capability.encode("ascii")).hexdigest()
+
+    def _active(self, capability: str):
+        if not isinstance(capability, str) or not _CAPABILITY.fullmatch(capability):
+            raise BrowserError("unauthorized", 401)
+        with self.changed:
+            grant = self.tokens.get(capability)
+        if grant is None:
+            raise BrowserError("unauthorized", 401)
+        current, access, portals = self._effective(grant.conversation, grant.owner)
+        if current != grant:
+            raise BrowserError("browser_revoked", 403)
+        row = self._conversation(grant.conversation)
+        gateway = self.gateway
+        with gateway.app_server_lock:
+            active = gateway.app_turns.get(row[5]) if row else None
+            if (active is None or active.conversation_id != grant.conversation or active.generation != grant.generation
+                    or active.origin != "web" or active.source_trust != "WEB_OPERATOR"
+                    or active.cancel_requested or active.suppressed or active.completed.is_set()
+                    or getattr(active, "web_planning", False) or not active.turn_id
+                    or active.process_epoch != getattr(gateway.app_server, "process_epoch", "legacy")):
+                raise BrowserError("browser_turn_inactive", 403)
+        return grant, access, portals, active.execution_id
+
+    def call(self, capability: str, name: str, arguments: dict):
+        validate_call(name, arguments)
+        grant, access, portals, execution = self._active(capability)
+
+        def check():
+            live, _, _, current_execution = self._active(capability)
+            if live != grant or current_execution != execution:
+                raise BrowserError("browser_turn_inactive", 403)
+
+        if name == "list_portals":
+            return {"public": access["public"], "portals": [
+                {"id": key, "label": portals[key]["label"]} for key in access["portals"]
+            ]}
+        if name == "open_url":
+            url = arguments["url"]
+            origin(url)
+            if not access["public"]:
+                raise BrowserError("navigation_denied", 403)
+            return self.runtime.submit(self.runtime.navigate, grant.lane, ("public", grant.project, grant.lane), None, url, check)
+        if name in ("open_portal", "login"):
+            identifier = arguments["portal"]
+            if identifier not in access["portals"]:
+                raise BrowserError("portal_denied", 403)
+            portal = portals[identifier]
+            binding = sha256(json.dumps([portal["origins"], portal["login"], portal["totp"]],
+                                        sort_keys=True).encode("utf-8")).hexdigest()[:20]
+            key = ("portal", grant.project, identifier, binding)
+            if name == "open_portal":
+                return self.runtime.submit(self.runtime.navigate, grant.lane, key, portal, portal["url"], check)
+            return self._login(grant, execution, identifier, portal, key, check)
+        return self.runtime.submit(self.runtime.tool, grant.lane, name, arguments, check)
+
+    def _login(self, grant, execution, identifier, portal, key, check):
+        with self.changed:
+            if grant.lane in self.logins:
+                raise BrowserError("login_pending", 409)
+            self.logins.add(grant.lane)
+        policy = portal["policy"]
+        result = None
+        try:
+            if self.runtime.submit(self.runtime.prepare_login, grant.lane, key, portal, check, timeout=29):
+                return {"status": "authenticated"}
+            result = "cancelled"
+            if policy == "approval":
+                decision = self._await_approval(grant, execution, identifier, portal, check)
+                if decision != "approved":
+                    result = decision
+                    return {"status": "intervention_required", "reason": decision}
+            outcome = self.runtime.submit(self.runtime.login, grant.lane, key, portal, check, timeout=49)
+            result = outcome.get("reason", outcome["status"])
+            return outcome
+        finally:
+            with self.changed:
+                self.logins.discard(grant.lane)
+            if result is not None:
+                self._audit(grant.owner, grant.project, identifier, policy, result)
+
+    def _await_approval(self, grant, execution, identifier, portal, check) -> str:
+        request = LoginRequest(secrets.token_urlsafe(18), grant, execution, identifier, portal["label"],
+                               time.monotonic() + 120)
+        with self.changed:
+            if grant.lane in self.pending:
+                raise BrowserError("login_pending", 409)
+            self.pending[grant.lane] = request
+        try:
+            while True:
+                check()
+                with self.changed:
+                    remaining = request.expires - time.monotonic()
+                    if remaining <= 0:
+                        return "approval_expired"
+                    if request.response is not None:
+                        return "approved" if request.response else "approval_denied"
+                    self.changed.wait(min(0.4, remaining))
+        finally:
+            with self.changed:
+                self.pending.pop(grant.lane, None)
+
+    def _audit(self, owner=None, project=None, portal=None, decision=None, result=None):
+        gateway = self.gateway
+        with gateway.database_lock, gateway.database:
+            gateway.database.execute("""CREATE TABLE IF NOT EXISTS browser_login_audit(
+                owner TEXT NOT NULL, project TEXT, portal TEXT NOT NULL, created REAL NOT NULL,
+                decision TEXT NOT NULL, result TEXT NOT NULL)""")
+            if portal is None:
+                return [dict(zip(("project", "portal", "created", "decision", "result"), row)) for row in
+                        gateway.database.execute("""SELECT project,portal,created,decision,result FROM browser_login_audit
+                            WHERE owner=? ORDER BY rowid DESC LIMIT 100""", (owner,))]
+            gateway.database.execute("INSERT INTO browser_login_audit VALUES(?,?,?,?,?,?)",
+                                     (owner, project, portal, time.time(), decision, result))
+
+    def user_state(self, owner: str, conversation: str) -> dict:
+        try:
+            grant, _, _ = self._effective(conversation, owner)
+        except BrowserError as error:
+            if error.code == "browser_disabled":
+                return {"enabled": False}
+            raise
+        with self.changed:
+            return {"enabled": all(diagnostics().values()), "approval": self._pending(grant)}
+
+    def _pending(self, grant: BrowserGrant):
+        pending = self.pending.get(grant.lane)
+        if pending and pending.response is None and pending.expires > time.monotonic():
+            return {"id": pending.identifier, "portal": pending.label,
+                    "expires_in": round(pending.expires - time.monotonic())}
+        return None
+
+    def user_action(self, owner: str, conversation: str, fields: dict):
+        grant, _, _ = self._effective(conversation, owner)
+        action = fields.get("action")
+        if action == "approve":
+            if fields.keys() != {"action", "id", "allow"} or type(fields["allow"]) is not bool:
+                raise BrowserError("invalid_request")
+            with self.changed:
+                pending = self.pending.get(grant.lane)
+                if (pending is None or pending.identifier != fields["id"] or pending.response is not None
+                        or pending.expires <= time.monotonic()):
+                    raise BrowserError("approval_expired", 409)
+                pending.response = fields["allow"]
+                self.changed.notify_all()
+            return {"status": "approved" if fields["allow"] else "approval_denied"}
+
+        def check():
+            if self._effective(conversation, owner)[0] != grant:
+                raise BrowserError("browser_revoked", 403)
+
+        validate_view(fields)
+        if not self.runtime.started():
+            return {"status": "browser_not_open"}
+        return self.runtime.submit(self.runtime.viewer, grant.lane, action, fields, check, timeout=6)
+
+    def settings(self, owner: str) -> dict:
+        from ..configuration import McpConfiguration
+
+        configured = self.configuration.load()
+        projects = self.gateway.store.projects.list(owner)
+        visible = {project["id"] for project in projects}
+        try:
+            keepass = bool(McpConfiguration(self.root).credentials()["profiles"])
+        except (OSError, RuntimeError, ValueError):
+            keepass = False
+        return {
+            "configuration": configured | {"projects": {key: value for key, value in configured["projects"].items()
+                                                          if key in visible}},
+            "projects": [{"id": item["id"], "name": item["name"], "archived": item["archived"]} for item in projects],
+            "diagnostics": diagnostics() | {"keepass": keepass}, "audit": self._audit(owner),
+        }
+
+    def project_access(self, project: dict, configured: dict):
+        grant = configured["projects"].get(project["id"])
+        if not configured["enabled"] or project["archived"] or not grant:
+            return project
+        return project | {"browser_access": {
+            "public": grant["public"], "portals": [configured["portals"][item]["label"] for item in grant["portals"]],
+        }}
+
+    def save(self, owner: str, configuration: dict, allow_vault: bool):
+        with self.changed:
+            current = self.configuration.load()
+            incoming = configuration.get("projects")
+            if not isinstance(incoming, dict):
+                raise BrowserError("invalid_configuration")
+            projects = {item["id"]: item for item in self.gateway.store.projects.list(owner)}
+            if any(not PROJECT_ID.fullmatch(key) or key not in projects or (
+                    projects[key]["archived"] and incoming[key] != current["projects"].get(key)
+            ) for key in incoming):
+                raise BrowserError("invalid_grant")
+            portals = configuration.get("portals")
+            if not isinstance(portals, dict):
+                raise BrowserError("invalid_configuration")
+            other = {key: value | {"portals": [item for item in value["portals"] if item in portals]}
+                     for key, value in current["projects"].items() if key not in projects}
+            configuration = configuration | {"projects": other | incoming}
+            checked = normalize(configuration)
+            previous = current["portals"]
+            changed = [portal for key, portal in checked["portals"].items() if portal != previous.get(key)]
+            additions = any(set(grant["portals"]) - set(current["projects"].get(key, {}).get("portals", ()))
+                            for key, grant in checked["projects"].items())
+            if (changed or additions) and not allow_vault:
+                raise BrowserError("vault_unlock_required", 403)
+            for portal in changed:
+                self._validate_vault(portal)
+            saved = self.configuration.save(checked, current)
+            self.tokens.clear()
+            self.channels.clear()
+            self.drafts.clear()
+            self.changed.notify_all()
+            self.runtime.retire(self.runtime.invalidate)
+        return {"revision": saved["revision"]}
+
+    def _validate_vault(self, portal):
+        from ..credentials.vault_browser import VaultBrowser
+
+        vault = VaultBrowser(self.root)
+        revision = vault_catalog_revision(self.root)
+        login = portal["login"]
+        try:
+            fields = vault.credential_fields(login["profile"], revision=revision, entry_id=login["entry"])
+            if not {"username", "password"} <= fields:
+                raise BrowserError("invalid_credential")
+            if any("totp" in step["fields"] for step in portal["steps"]):
+                otp = portal["totp"] or login
+                if otp != login:
+                    fields = vault.credential_fields(otp["profile"], revision=revision, entry_id=otp["entry"])
+                if "totp" not in fields:
+                    raise BrowserError("invalid_credential")
+        except CredentialError:
+            raise BrowserError("credential_unavailable", 409) from None
+
+    def admin(self, owner: str, fields: dict, *, vault_access: bool):
+        action = fields.get("action")
+        if action == "save" and fields.keys() == {"action", "configuration"} and isinstance(fields["configuration"], dict):
+            return self.save(owner, fields["configuration"], vault_access)
+        if action == "vault_catalog" and fields.keys() <= {"action", "profile"}:
+            if not vault_access:
+                raise BrowserError("vault_unlock_required", 403)
+            return self._vault_catalog(fields.get("profile"))
+        if action == "test" and fields.keys() == {"action", "portal"}:
+            return self._test(owner, fields["portal"])
+        if action == "test_status" and fields.keys() == {"action", "id"}:
+            with self.changed:
+                job = self.jobs.get(owner)
+                if job is None or job["id"] != fields["id"]:
+                    raise BrowserError("not_found", 404)
+                return dict(job)
+        if action in ("preview", "preview_view"):
+            return self._preview(owner, fields)
+        raise BrowserError("invalid_request")
+
+    def _vault_catalog(self, profile):
+        from ..credentials.vault_browser import VaultBrowser
+        from ..credentials.web import KeePassWebProfiles
+
+        if profile is None:
+            return KeePassWebProfiles(self.root).run("access_profiles", {})
+        from .configuration import PROFILE
+        if not isinstance(profile, str) or not PROFILE.fullmatch(profile):
+            raise BrowserError("invalid_credential")
+        try:
+            result = VaultBrowser(self.root).catalog(profile, revision=vault_catalog_revision(self.root))
+        except CredentialError:
+            raise BrowserError("credential_unavailable", 409) from None
+        return {"entries": result["entries"]}
+
+    def _preview(self, owner: str, fields: dict):
+        if not all(diagnostics().values()):
+            raise BrowserError("browser_unavailable", 503)
+        revision = self.configuration.load()["revision"]
+        identifier = fields.get("viewer")
+        if not isinstance(identifier, str) or not _VIEWER.fullmatch(identifier):
+            raise BrowserError("invalid_request")
+        key = (owner, identifier)
+        lane = f"setup:{owner}:{identifier}"
+
+        def check():
+            with self.changed:
+                if key not in self.drafts or self.drafts[key]["revision"] != revision:
+                    raise BrowserError("browser_revoked", 403)
+
+        if fields["action"] == "preview" and fields.keys() == {"action", "viewer", "portal"}:
+            portal = portal_definition(fields["portal"], draft=True)
+            with self.changed:
+                now = time.monotonic()
+                self.drafts = {key: entry for key, entry in self.drafts.items() if entry["expires"] > now}
+                if len(self.drafts) >= 24 and key not in self.drafts:
+                    raise BrowserError("browser_capacity", 503)
+                previous = self.drafts.get(key)
+                if previous and previous["portal"] != portal:
+                    raise BrowserError("preview_changed", 409)
+                self.drafts[key] = {"expires": now + 300, "revision": revision, "portal": portal}
+            if previous and self.runtime.started():
+                result = self.runtime.submit(self.runtime.viewer, lane, "take", {"viewer": identifier}, check, timeout=6)
+                if result["status"] != "browser_not_open":
+                    return result
+            self.runtime.submit(self.runtime.navigate, lane, ("preview", lane), portal, portal["url"], check, timeout=29)
+            return self.runtime.submit(self.runtime.viewer, lane, "take", {"viewer": identifier}, check, timeout=6)
+        if fields["action"] != "preview_view" or not isinstance(fields.get("operation"), dict):
+            raise BrowserError("invalid_request")
+        operation = fields["operation"] | {"viewer": identifier}
+        validate_view(operation, preview=True)
+        check()
+        with self.changed:
+            if key in self.drafts:
+                self.drafts[key]["expires"] = time.monotonic() + 300
+        result = self.runtime.submit(self.runtime.viewer, lane, operation["action"], operation, check, timeout=6)
+        return result
+
+    def _test(self, owner: str, identifier: str):
+        if not all(diagnostics().values()):
+            raise BrowserError("browser_unavailable", 503)
+        configured = self.configuration.load()
+        portal = configured["portals"].get(identifier) if isinstance(identifier, str) else None
+        if not portal:
+            raise BrowserError("not_found", 404)
+        with self.changed:
+            if self.jobs.get(owner, {}).get("status") == "running":
+                raise BrowserError("browser_busy", 409)
+            job = {"id": secrets.token_urlsafe(18), "status": "running"}
+            self.jobs[owner] = job
+
+        def check():
+            if self.configuration.load()["revision"] != configured["revision"] or self.gateway.stop_event.is_set():
+                raise BrowserError("browser_revoked", 403)
+
+        def run():
+            lane = f"test:{owner}:{job['id']}"
+            result = {"status": "intervention_required", "reason": "browser_unavailable"}
+            try:
+                result = self.runtime.submit(self.runtime.login, lane, ("test", lane), portal, check, timeout=58)
+            except Exception:
+                pass
+            finally:
+                if self.runtime.started():
+                    try:
+                        self.runtime.submit(self.runtime.release_lane, lane, timeout=8)
+                    except Exception:
+                        pass
+                with self.changed:
+                    job.update(result)
+                self._audit(owner, None, identifier, "test", result.get("reason", result["status"]))
+
+        threading.Thread(target=run, name="browser-login-test", daemon=True).start()
+        return dict(job)
+
+
+def validate_view(value: dict, *, preview: bool = False):
+    action = value.get("action")
+    viewer = value.get("viewer")
+    if not isinstance(viewer, str) or not _VIEWER.fullmatch(viewer):
+        raise BrowserError("invalid_request")
+    fields = value.keys() - {"action", "viewer"}
+    if action in ("close", "take", "release") and not fields:
+        return
+    if action == "frame" and (not fields or fields == {"after"} and type(value["after"]) is int and value["after"] >= 0):
+        return
+    if action == "pick" and preview and fields == {"x", "y"}:
+        if all(type(value[key]) in (int, float) and 0 <= value[key] <= 1 for key in ("x", "y")):
+            return
+    if action == "input":
+        kind = value.get("kind")
+        if kind == "click" and fields == {"kind", "x", "y"}:
+            if all(type(value[key]) in (int, float) and 0 <= value[key] <= 1 for key in ("x", "y")):
+                return
+        if kind == "wheel" and fields == {"kind", "dx", "dy"}:
+            if all(type(value[key]) is int and -1200 <= value[key] <= 1200 for key in ("dx", "dy")):
+                return
+        if kind == "text" and fields == {"kind", "text"} and isinstance(value["text"], str) and len(value["text"]) <= 1000:
+            return
+        if kind == "key" and fields == {"kind", "key"} and isinstance(value["key"], str):
+            if re.fullmatch(r"(?:[\x20-\x7e]|Enter|Tab|Shift\+Tab|Backspace|Delete|Escape|Arrow(?:Up|Down|Left|Right)|Home|End|PageUp|PageDown)", value["key"]):
+                return
+    raise BrowserError("invalid_request")

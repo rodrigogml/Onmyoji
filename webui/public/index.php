@@ -132,6 +132,7 @@ $sections = [
     'telegram' => ['label' => 'Telegram', 'group' => 'Canais de comunicação', 'icon' => 'telegram', 'menu' => 'settings'],
     'mcp-email' => ['label' => 'E-mail', 'group' => 'MCP: Ferramentas', 'icon' => 'mail', 'menu' => 'settings'],
     'mcp-ssh' => ['label' => 'SSH', 'group' => 'MCP: Ferramentas', 'icon' => 'terminal', 'menu' => 'settings'],
+    'mcp-browser' => ['label' => 'Navegador', 'group' => 'MCP: Ferramentas', 'icon' => 'globe', 'menu' => 'settings'],
     'mcp-memory' => ['label' => 'Memória', 'group' => 'MCP: Ferramentas', 'icon' => 'memory', 'menu' => 'settings'],
     'mcp-todoist' => ['label' => 'Todoist', 'group' => 'MCP: Integrações', 'icon' => 'todoist', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-forward-email' => ['label' => 'Forward Email', 'group' => 'MCP: Integrações', 'icon' => 'forward-email', 'menu' => 'settings', 'profile_catalog' => true],
@@ -685,7 +686,7 @@ $updateNotice = null;
 $updateGuide = null;
 $revision = '';
 $enabled = $isPublicationSettings || $isChannelMedia || $isMcpProfileSection
-    || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
+    || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-browser', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
     case 'notas':

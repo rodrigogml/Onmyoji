@@ -169,6 +169,109 @@ def install_model_catalog(gateway, monkeypatch):
     monkeypatch.setattr(gateway, "_app_client", lambda: SimpleNamespace(request=model_list))
 
 
+def test_browser_settings_and_project_access_cross_the_authenticated_panel(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    install_model_catalog(gateway, monkeypatch)
+    monkeypatch.setattr("onmyoji_daemon.mcp.browser.service.diagnostics",
+                        lambda: {"windows": True, "chrome": True, "playwright": True})
+    browser, _ = new_browser()
+    with closing(gateway.database), closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+        settings = "/api/browser/settings"
+        assert request(browser, url, settings)[0] == 401
+        csrf = csrf_from(sign_in(browser, url, server=process))
+        status, _, page = open_panel(browser, url, "/?section=mcp-browser")
+        assert status == 200 and "Acesso por projeto" in page and "Carregar cofres" in page
+        status, initial = request(browser, url, settings)
+        assert status == 200 and initial["configuration"]["enabled"] is False
+        body = {"action": "vault_catalog"}
+        assert request(browser, url, settings, body, csrf=csrf, headers={"X-Onmyoji-Browser-Vault": "real"}) == (
+            403, {"error": {"code": "vault_unlock_required"}},
+        )
+        status, created = request(browser, url, "/api/projects", {"name": "Pesquisa"}, csrf=csrf)
+        assert status == 201
+        project = created["project"]["id"]
+        status, created = request(browser, url, "/api/conversations",
+                                  {"project_id": project, "client_creation_id": str(uuid4())}, csrf=csrf)
+        assert status == 201
+        conversation = created["conversation"]["id"]
+        route = f"/api/conversations/{conversation}/browser"
+        assert request(browser, url, route) == (200, {"enabled": False})
+        body = {"action": "save", "configuration": {
+            "enabled": True, "revision": 0, "portals": {}, "projects": {project: {"public": True, "portals": []}},
+        }}
+        assert request(browser, url, settings, body)[0] == 403
+        assert request(browser, url, settings, body, csrf=csrf) == (200, {"revision": 1})
+        assert request(browser, url, route) == (200, {"enabled": True, "approval": None})
+        status, projects = request(browser, url, "/api/projects")
+        assert status == 200 and projects["projects"][0]["browser_access"] == {"public": True, "portals": []}
+        assert request(browser, url, route, {"action": "frame", "viewer": "fixture-viewer-id"}, csrf=csrf) == (
+            200, {"status": "browser_not_open"},
+        )
+        assert request(browser, url, settings, body, csrf=csrf) == (409, {"error": {"code": "revision_conflict"}})
+        assert open_panel(browser, url, "/_onmyoji/browser-tool")[0] == 404
+
+
+def test_browser_portal_editor_picks_a_field_from_the_live_preview(tmp_path, monkeypatch):
+    playwright = pytest.importorskip("playwright.sync_api")
+    from onmyoji_daemon.mcp.browser.runtime import BrowserRuntime
+    from onmyoji_daemon.mcp.browser.service import chrome_executable
+    from onmyoji_daemon.web_conversations.usage import WebCodexUsage
+
+    php, executable = shutil.which("php"), chrome_executable()
+    if not php or executable is None:
+        pytest.skip("PHP e Chrome do Windows são necessários.")
+    for name in ("TMP", "TEMP", "TMPDIR"):
+        monkeypatch.setenv(name, str(tmp_path))
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(WebCodexUsage, "_load", lambda *_args, **_kwargs: None)
+
+    async def portal(route, origins):
+        assert origins == {"https://portal.example.test"}
+        await route.fulfill(
+            status=200, content_type="text/html",
+            body='<form method="post"><input id="test-user" style="position:absolute;left:64px;top:88px;'
+                 'width:200px;height:28px" name="username"></form>',
+        )
+
+    monkeypatch.setattr(BrowserRuntime, "_route", staticmethod(portal))
+    browser, cookies = new_browser()
+    with closing(gateway.database), closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+        sign_in(browser, url, server=process)
+        with playwright.sync_playwright() as driver:
+            chrome = driver.chromium.launch_persistent_context(
+                str(tmp_path / "panel-profile"), executable_path=str(executable), headless=True,
+                viewport={"width": 1280, "height": 900},
+            )
+            try:
+                chrome.add_cookies([{"name": item.name, "value": item.value, "url": url} for item in cookies])
+                page = chrome.pages[0]
+                page.set_default_timeout(12000)
+                page.goto(url + "/?section=mcp-browser")
+                page.locator("[data-browser-add-portal]").click()
+                page.locator("input[name=label]").fill("Portal de teste")
+                page.locator("input[name=url]").fill("https://portal.example.test/")
+                page.locator("textarea[name=origins]").fill("https://portal.example.test")
+                page.locator(".browser-step .browser-target button").first.click()
+                preview = page.locator("[data-browser-view-image]")
+                preview.wait_for()
+                rect = preview.bounding_box()
+                preview.click(position={"x": 100 * rect["width"] / 1280, "y": 100 * rect["height"] / 800})
+                playwright.expect(page.locator("[data-browser-pick-help]")).to_contain_text("Campo registrado")
+                page.locator("[data-browser-view-close]").click()
+                playwright.expect(page.locator(".browser-step .browser-target input").first).to_have_value("#test-user")
+            finally:
+                chrome.close()
+
+
 def test_projects_and_workspace_revisions_cross_the_authenticated_tls_panel(tmp_path, monkeypatch):
     php = shutil.which("php")
     if not php:

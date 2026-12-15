@@ -76,7 +76,7 @@ CONVERSATION_ID = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATTERN = re.compile(
     rf"/api/conversations(?:/options|/{CONVERSATION_ID}"
     rf"(?:/messages(?:/{CONVERSATION_ID}(?:/(?:queue|resume|read))?)?"
-    rf"|/attachments(?:/{CONVERSATION_ID})?|/planning-questions/{CONVERSATION_ID}/answer|/fork/{CONVERSATION_ID})?)?"
+    rf"|/attachments(?:/{CONVERSATION_ID})?|/planning-questions/{CONVERSATION_ID}/answer|/fork/{CONVERSATION_ID}|/browser)?)?"
 )
 PROJECT_PATTERN = re.compile(rf"/api/projects(?:/workspace/(?:validate|browse)|/{CONVERSATION_ID})?")
 OAUTH_RESULT_PATTERN = re.compile(r"/oauth/result/[a-f0-9]{32}")
@@ -241,7 +241,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         self.close_connection = True
         path, _, query = self.path.partition("?")
         panel_path = path in {"/", "/index.php"}
-        gateway_path = (CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path)
+        gateway_path = (path == "/api/browser/settings" or CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path)
                         or PROJECT_PATTERN.fullmatch(path) or TASK_PATH.fullmatch(path))
         dictation = self.command == "POST" and path == "/api/tasks/dictation"
         panel_proof = self.server.secure and proof.is_proof_target("web-ui", self.path)

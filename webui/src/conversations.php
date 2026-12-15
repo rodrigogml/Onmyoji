@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64})?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser)?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 const WEB_TASKS_PATH = '~\A/api/tasks(?:/(?:settings|preview|dictation|tags|folders(?:/[a-f0-9]{32}|/inbox)?|[a-f0-9]{32}(?:/(?:run|postpone|complete|reopen|resolve))?))?\z~D';
@@ -160,7 +160,10 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $upload = ($files || $dictation) && $method === 'POST';
     $collection = $path === '/api/conversations' || $path === '/api/projects' || str_ends_with($path, '/messages') || $files;
     $project = preg_match('~\A/api/projects/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
+    $browserSettings = $path === '/api/browser/settings';
+    $browser = $browserSettings || str_ends_with($path, '/browser');
     $methods = match (true) {
+        $browser => ['GET', 'POST'],
         $path === '/api/tasks' => ['GET', 'POST'],
         $path === '/api/tasks/settings' => ['GET', 'PATCH'],
         $tasks && preg_match('~/(preview|dictation|tags|folders|run|postpone|complete|reopen|resolve)\z~D', $path) === 1 => ['POST'],
@@ -179,6 +182,11 @@ function handleWebConversations(string $root, string $path, string $method, bool
     }
     $owner = $_SESSION['webAuth']['account'] ?? null;
     $csrf = $_SESSION['csrf'] ?? '';
+    $browserVault = false;
+    if ($browserSettings && $method === 'POST') {
+        require_once __DIR__ . '/keepass-unlock.php';
+        $browserVault = (keepassUnlockState($root, 'settings')['mode'] ?? null) === 'real';
+    }
     session_write_close();
     if (!is_string($owner) || preg_match('/\A[a-f0-9]{64}\z/', $owner) !== 1) {
         webConversationsError(401, 'unauthorized');
@@ -276,6 +284,8 @@ function handleWebConversations(string $root, string $path, string $method, bool
         'method' => $method,
         'header' => "Accept: application/json\r\nAuthorization: Bearer $token\r\nX-Onmyoji-Principal: $owner\r\nConnection: close\r\n",
         'timeout' => match (true) {
+            $browserSettings => 36.0,
+            $browser => 8.0,
             $codexSettings, $usage && $method === 'POST' => 85.0,
             $file && $method === 'GET', $fork, $resume => 60.0,
             $goal, $path === '/api/conversations/options' && str_starts_with($query, 'extensions=1') => 12.0,
@@ -284,6 +294,9 @@ function handleWebConversations(string $root, string $path, string $method, bool
         'ignore_errors' => true,
         'follow_location' => 0,
     ];
+    if ($browserVault) {
+        $options['header'] .= "X-Onmyoji-Browser-Vault: real\r\n";
+    }
     if ($content !== null) {
         $options['header'] .= "Content-Type: application/json\r\n";
         $options['content'] = $content;
@@ -331,7 +344,8 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $reply = stream_get_contents($stream, WEB_CONVERSATIONS_MAX_REPLY + 1);
     fclose($stream);
     if (!is_string($reply) || strlen($reply) > WEB_CONVERSATIONS_MAX_REPLY
-        || !in_array($status, [200, 201, 202, 400, 404, 409, 413, 415, 416, 429, 503], true)
+        || (!in_array($status, [200, 201, 202, 400, 404, 409, 413, 415, 416, 429, 503], true)
+            && !($browser && in_array($status, [401, 403, 405], true)))
         || !is_array(json_decode($reply, true, 32))) {
         webConversationsError(503, 'service_unavailable');
     }

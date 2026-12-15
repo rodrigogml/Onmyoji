@@ -38,7 +38,7 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php elseif ($section === 'notas') : ?>
     <?php require __DIR__ . '/view-notes.php'; ?>
 <?php else : ?>
-<?php if ($isChannelMedia || $isMcpProfileSection || in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'mcp-email', 'mcp-ssh', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'git', 'daemon', 'agendamentos'], true)) : ?>
+<?php if ($isChannelMedia || $isMcpProfileSection || in_array($section, ['visao-geral', 'skin', 'codex', 'apps', 'cloudflare', 'hosts', 'keepass', 'keepass-access', 'mcp-email', 'mcp-ssh', 'mcp-browser', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'git', 'daemon', 'agendamentos'], true)) : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
 <?php else : ?>
 <div class="workspace-header">
@@ -110,6 +110,8 @@ if ($message !== null && $message['kind'] !== 'pending') {
         <?php require __DIR__ . '/mcp-email-view.php'; ?>
     <?php elseif ($section === 'mcp-ssh') : ?>
         <?php require __DIR__ . '/mcp-ssh-view.php'; ?>
+    <?php elseif ($section === 'mcp-browser') : ?>
+        <?php require __DIR__ . '/mcp-browser-view.php'; ?>
     <?php elseif ($section === 'mcp-memory') : ?>
         <?php require __DIR__ . '/mcp-memory-view.php'; ?>
     <?php elseif ($isMcpProfileSection) : ?>

@@ -489,10 +489,23 @@ class _Handler(BaseHTTPRequestHandler):
         gateway = self.server.gateway
         store = gateway.store
         resource = PROJECT_PATH.fullmatch(path)
+        browser = getattr(gateway, "browser", None)
         if self.command == "GET":
+            browser_config = None
+            if browser and browser.configuration.path.is_file():
+                from ..mcp.browser.configuration import BrowserError
+
+                try:
+                    browser_config = browser.configuration.load()
+                except BrowserError:
+                    pass
             if resource:
-                return 200, {"project": store.projects.get(owner, resource[1])}
-            return 200, {"projects": store.projects.list(owner), "default_workspace": str(gateway.settings.project)}
+                project = store.projects.get(owner, resource[1])
+                return 200, {"project": browser.project_access(project, browser_config) if browser_config else project}
+            projects = store.projects.list(owner)
+            if browser_config:
+                projects = [browser.project_access(item, browser_config) for item in projects]
+            return 200, {"projects": projects, "default_workspace": str(gateway.settings.project)}
         fields = self._json()
         if path == PROJECT_BROWSER_PATH:
             if "workspace" not in fields or fields.keys() - {"workspace", "after"}:
@@ -509,6 +522,8 @@ class _Handler(BaseHTTPRequestHandler):
             if fields.keys() != {"revision"}:
                 raise ValueError
             store.projects.delete(owner, resource[1], revision=fields["revision"])
+            if browser:
+                browser.revoke(project=resource[1])
             return 200, {"deleted": True}
         revision = fields.pop("revision", None) if resource else None
         allowed = {"name", "description", "workspace", "instructions", "icon", *PROJECT_OPTIONS}
@@ -538,9 +553,30 @@ class _Handler(BaseHTTPRequestHandler):
                     return 200, {"project": project}
                 return 201, {"project": store.projects.create(owner, **fields)}
 
-        return self.server.options.resolve_for(save)
+        result = self.server.options.resolve_for(save)
+        if browser and resource and fields.get("archived") is True:
+            browser.revoke(project=resource[1])
+        return result
 
     def _dispatch(self, owner, path, query):
+        from ..mcp.browser.service import CONVERSATION_PATH as BROWSER_SESSION_PATH, SETTINGS_PATH as BROWSER_SETTINGS_PATH
+
+        browser_session = BROWSER_SESSION_PATH.fullmatch(path)
+        if path == BROWSER_SETTINGS_PATH or browser_session:
+            browser = self.server.gateway.browser
+            if query:
+                raise ValueError
+            if self.command not in ("GET", "POST"):
+                return 405, {"error": {"code": "method_not_allowed"}}
+            if path == BROWSER_SETTINGS_PATH:
+                if self.command == "GET":
+                    return 200, browser.settings(owner)
+                return 200, browser.admin(owner, self._json(),
+                                          vault_access=self.headers.get_all("X-Onmyoji-Browser-Vault") == ["real"])
+            conversation = "web:" + browser_session[1]
+            if self.command == "GET":
+                return 200, browser.user_state(owner, conversation)
+            return 200, browser.user_action(owner, conversation, self._json())
         if path in (PROJECTS_PATH, PROJECT_WORKSPACE_PATH, PROJECT_BROWSER_PATH) or PROJECT_PATH.fullmatch(path):
             return self._projects(owner, path, query)
         if path == CODEX_LOGIN_PATH:
@@ -687,6 +723,8 @@ class _Handler(BaseHTTPRequestHandler):
                     raise ValueError
                 store.web_delete(owner, resource[1], revision=revision)
                 self.server.lifecycle.wake.set()
+                if getattr(gateway, "browser", None):
+                    gateway.browser.revoke(conversation="web:" + resource[1])
                 return 200, {"deleted": True}
             if (not fields or fields.keys() - {"title", "pinned", "model", "reasoning_effort", "service_tier",
                                                 "show_activity", "reasoning_summary", "show_execution", "archived", "instructions"}
@@ -701,6 +739,8 @@ class _Handler(BaseHTTPRequestHandler):
             )
             if "archived" in fields:
                 self.server.lifecycle.wake.set()
+                if fields["archived"] and getattr(gateway, "browser", None):
+                    gateway.browser.revoke(conversation="web:" + resource[1])
             return 200, {"conversation": conversation}
         queued = QUEUE_ACTION_PATH.fullmatch(path)
         if queued:
@@ -771,6 +811,14 @@ class _Handler(BaseHTTPRequestHandler):
                 return 200, store.web.history(owner, conversation, after=after, before=before, limit=limit,
                                               export_activity=True)
             history = store.web_history(owner, conversation, after=after, before=before, limit=limit)
+            browser = getattr(gateway, "browser", None)
+            if browser and browser.configuration.path.is_file():
+                from ..mcp.browser.configuration import BrowserError
+
+                try:
+                    history["browser"] = browser.user_state(owner, "web:" + conversation)
+                except BrowserError:
+                    history["browser"] = {"enabled": False}
             return 200, {**history, "planning_available": gateway.web_planning_available(),
                          "planning_questions": gateway.web_planning_questions(owner, conversation)}
         if query:
@@ -814,6 +862,12 @@ class _Handler(BaseHTTPRequestHandler):
         return 202, {"message": receipt}
 
     def _handle(self):
+        from ..mcp.browser.configuration import BrowserError
+        from ..mcp.browser.service import TOOL_PATH
+
+        if self.path == TOOL_PATH:
+            self._handle_browser_tool()
+            return
         authorizations = self.headers.get_all("Authorization", [])
         principals = self.headers.get_all("X-Onmyoji-Principal", [])
         if (len(authorizations) != 1 or not hmac.compare_digest(authorizations[0].encode("latin-1"),
@@ -868,6 +922,8 @@ class _Handler(BaseHTTPRequestHandler):
             if isinstance(result, _AttachmentDownload):
                 self._send_download(result)
                 return
+        except BrowserError as error:
+            status, result = error.status, {"error": {"code": error.code}}
         except CodexCliConfigurationError as error:
             if error.code in {"revision_conflict", "discovery_required", "configuration_busy", "update_plan_expired"}:
                 status = 409
@@ -901,6 +957,30 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception:
             status, result = 503, {"error": {"code": "service_unavailable"}}
         self._reply(status, result)
+
+    def _handle_browser_tool(self):
+        from ..mcp.browser.configuration import BrowserError
+
+        if self.command != "POST" or not self.server.conversations_enabled:
+            self._error(404, "not_found")
+            return
+        authorization = self.headers.get_all("Authorization", [])
+        if len(authorization) != 1 or not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", authorization[0]):
+            self._error(401, "unauthorized")
+            return
+        try:
+            fields = self._json()
+            if fields.keys() != {"tool", "arguments"}:
+                raise ValueError
+            result = self.server.gateway.browser.call(authorization[0][7:], fields["tool"], fields["arguments"])
+        except BrowserError as error:
+            self._error(error.status, error.code)
+        except (ValueError, OverflowError, RecursionError):
+            self._error(400, "invalid_request")
+        except Exception:
+            self._error(503, "browser_unavailable")
+        else:
+            self._reply(200, result)
 
     do_GET = _handle
     do_POST = _handle
@@ -1002,6 +1082,9 @@ class WebConversationsServer:
 
     def start(self):
         host, port = self.server.server_address
+        browser = getattr(self.server.gateway, "browser", None)
+        if browser is not None and self.server.conversations_enabled:
+            browser.port = port
         self.thread.start()
         if self.server.tasks is not None:
             self.server.tasks.thread.start()
@@ -1044,6 +1127,9 @@ class WebConversationsServer:
                 if self.server.titles is not None:
                     self.server.titles.close()
                 self.server.lifecycle.close()
+                browser = getattr(self.server.gateway, "browser", None)
+                if browser is not None:
+                    browser.close()
 
 
 def start_web_conversations(gateway):

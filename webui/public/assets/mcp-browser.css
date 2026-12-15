@@ -1,0 +1,23 @@
+[data-browser-settings] { display: contents; }
+#browser-portals, #browser-audit { grid-column: 1 / -1; }
+#browser-runtime > p, #browser-projects > p, #browser-portals > p, #browser-audit > p, .browser-audit {
+    margin-inline: clamp(.95rem, 1.65vw, 1.65rem);
+}
+.browser-check { display: flex; gap: .6rem; align-items: center; margin-block: .4rem; }
+.browser-fieldset { border: 1px solid var(--border); padding: .8rem; margin: .9rem 0; min-width: 0; }
+.browser-fieldset legend { padding-inline: .35rem; font-weight: 600; }
+.browser-step { display: grid; gap: .6rem; padding-block: .75rem; border-bottom: 1px solid var(--border); }
+.browser-step-header { display: flex; justify-content: space-between; align-items: center; }
+.browser-target { display: grid; gap: .45rem; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.browser-target > button { justify-self: start; align-self: end; }
+.browser-audit { margin-block: .5rem 0; padding-inline-start: 1.2rem; }
+.browser-approval { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .5rem 0; }
+.browser-approval p { margin: 0 auto 0 0; }
+.browser-dialog { width: min(960px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); }
+.browser-dialog .portal-dialog-body { padding-inline: clamp(.75rem, 2vw, 1.4rem); }
+.browser-viewport img { display: block; width: 100%; height: auto; max-height: 66dvh; max-width: min(100%, 105.6dvh); margin-inline: auto; }
+.browser-viewport img[hidden], .browser-approval[hidden] { display: none; }
+.browser-viewport p { margin-block: .35rem; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+    .browser-target { grid-template-columns: 1fr; }
+}

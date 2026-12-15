@@ -556,6 +556,9 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         self._initialize_login()
         self.related_work = RelatedWorkMonitor(self.store, lambda: self.capabilities, lambda: self.app_server, self._generation, self._enqueue_related_result, enabled=settings.post_turn_results, timeout_seconds=settings.turn_timeout, diagnostic=self._diagnostic)
         self._init_notifications()
+        from .mcp.browser.service import BrowserService
+
+        self.browser = BrowserService(self)
 
     def _initialize_persistence(self, settings: Settings) -> None:
         """Migra sob posse exclusiva; nenhum cliente externo foi aberto ainda."""
@@ -1315,11 +1318,16 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         from .agent_notification.monitor import WEB_NOTIFICATION_THREAD
 
         workspace = self._web_run_workspace(project)
+        browser = getattr(self, "browser", None)
+        browser_config, browser_revision = browser.thread_configuration(conversation, generation, project["id"]) \
+            if browser is not None and project and "id" in project else (None, None)
         context_hash = ""
         if contextual:
             settings = [str(workspace), self.settings.approval, self.settings.sandbox]
             if goal_options is not None:
                 settings.extend((model, goal_options.get("reasoning_effort"), goal_options.get("service_tier"), execution_id))
+            if browser_revision:
+                settings.append(browser_revision)
             context_hash = hashlib.sha256(json.dumps(settings).encode("utf-8")).hexdigest()
         tool_revision = ":web-input-v6"
         contract = f"{bundle.baseline_hash}{':' + context_hash if context_hash else ''}{tool_revision}"
@@ -1349,6 +1357,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             "config": {"features": {"goals": goal_options is not None}, "thread_unload_delay_secs": 1},
         }
         tasks = getattr(getattr(getattr(self, "_web_conversations", None), "server", None), "tasks", None)
+        if browser_config is not None:
+            params["config"]["mcp_servers"] = {"onmyoji_browser": browser_config}
         if tasks is not None:
             params["developerInstructions"] += tasks.instructions(conversation)
         if project is not None:

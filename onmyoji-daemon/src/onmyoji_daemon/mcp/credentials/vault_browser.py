@@ -482,6 +482,16 @@ class VaultBrowser:
                 "autoType": {"enabled": auto_type_enabled, "sequence": entry.autotype_sequence or ""},
             }
 
+    def credential_fields(self, profile_name: str, *, revision: str, entry_id: str) -> frozenset[str]:
+        """Identifica os campos utilizáveis de uma entrada sem devolver valores."""
+        selected = _read_id(entry_id)
+        with self._index(profile_name, revision) as (index, profile):
+            entry = self._require_entry(index, profile, selected).entry
+            return frozenset(name for name, available in (
+                ("username", bool(entry.username)), ("password", bool(entry.password)),
+                ("totp", _entry_totp(entry)[1] is not None),
+            ) if available)
+
     def reveal(self, profile_name: str, *, revision: str, entry_id: str, field: str, key: str | None = None) -> dict:
         """Lê apenas um campo ou o código TOTP vigente de um UUID permitido.
 

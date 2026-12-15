@@ -115,6 +115,14 @@ export function initializeProjectsPage(root) {
             part('description').hidden = !project.description;
             part('workspace-label').textContent = project.workspace || 'Pasta padrão da instância';
             part('model-label').textContent = project.model || 'Modelo herdado';
+            if (project.browser_access) {
+                part('browser').hidden = false;
+                part('browser-link').href = `?section=mcp-browser&project=${encodeURIComponent(project.id)}`;
+                part('browser-access').textContent = [
+                    project.browser_access.public ? 'Sites públicos' : '',
+                    ...project.browser_access.portals,
+                ].filter(Boolean).join(' · ');
+            }
             part('count').textContent = `${count} ${count === 1 ? 'conversa' : 'conversas'}`;
             const browse = action('browse', 'Abrir conversas');
             browse.href = `?section=conversas&project=${encodeURIComponent(project.id)}`;

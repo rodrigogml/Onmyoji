@@ -5,6 +5,7 @@ import { bindChatGoals } from './chat-goals.js';
 import { bindPlanningQuestions } from './chat-planning.js';
 import { bindChatSkills } from './chat-skills.js';
 import { bindChatProjects } from './chat-projects.js';
+import { bindChatBrowser } from './browser-viewer.js';
 import { bindThreadSwipe } from './chat-swipe.js';
 import { bindChatNavigation } from './chat-navigation.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
@@ -101,6 +102,7 @@ export function initializeChat(chat) {
     let searchTimer;
     let renameTarget;
     let active;
+    const browser = bindChatBrowser(chat, request);
     let planningAvailable = false;
     const drafts = new Map();
     let newDraft = draftFor('');
@@ -522,6 +524,7 @@ export function initializeChat(chat) {
     }
 
     function syncControls() {
+        browser.sync(active);
         const draft = composerThread();
         const isArchived = active?.record.archived === true;
         projects.sync(draft, Boolean(active), Boolean(draft.sending || attachments.recorder.active(draft)));
@@ -1095,6 +1098,8 @@ export function initializeChat(chat) {
     }
 
     function applyComposerSnapshot(thread, page) {
+        thread.browser = page.browser;
+        if (thread === active) browser.sync(thread);
         if (typeof page.planning_available === 'boolean') planningAvailable = page.planning_available;
         if (Object.hasOwn(page, 'planning_questions')) thread.planningQuestions = page.planning_questions;
         if (Object.hasOwn(page, 'queued_message')) {
