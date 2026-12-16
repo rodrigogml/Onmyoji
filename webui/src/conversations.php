@@ -142,6 +142,24 @@ function handleWebTasksPanelRoute(string $root, string $method, bool $secure): n
     handleWebConversations($root, $resource, $override ?? $method, $secure, $query);
 }
 
+/** Usa a rota do painel aceita por lançadores HTTPS que ainda não conhecem as rotas do navegador. */
+function handleWebBrowserPanelRoute(string $root, string $method, bool $secure): never
+{
+    header('Content-Type: application/json; charset=UTF-8');
+    $conversation = $_GET['conversation'] ?? null;
+    $resource = match ($_GET['browser-api'] ?? null) {
+        'settings' => '/api/browser/settings',
+        'conversation' => is_string($conversation) && preg_match('/\A[A-Za-z0-9_-]{16,64}\z/D', $conversation) === 1
+            ? "/api/conversations/$conversation/browser" : null,
+        default => null,
+    };
+    if ($resource === null) {
+        webConversationsError(400, 'invalid_request');
+    }
+
+    handleWebConversations($root, $resource, $method, $secure, '');
+}
+
 function handleWebConversations(string $root, string $path, string $method, bool $secure, ?string $queryOverride = null): never
 {
     header('Content-Type: application/json; charset=UTF-8');

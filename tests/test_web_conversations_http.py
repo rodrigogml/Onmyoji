@@ -189,13 +189,17 @@ def test_browser_settings_and_project_access_cross_the_authenticated_panel(tmp_p
     monkeypatch.setattr(gateway.browser.runtime, "check_rendering", browser_check)
     browser, _ = new_browser()
     with closing(gateway.database), closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
-        settings = "/api/browser/settings"
+        settings = "/?browser-api=settings"
         assert request(browser, url, settings)[0] == 401
         csrf = csrf_from(sign_in(browser, url, server=process))
         status, _, page = open_panel(browser, url, "/?section=mcp-browser")
         assert status == 200 and "Acesso por projeto" in page and "Carregar cofres" in page
         status, initial = request(browser, url, settings)
         assert status == 200 and initial["configuration"]["enabled"] is False
+        assert request(browser, url, "/api/browser/settings") == (200, initial)
+        invalid = (400, {"error": {"code": "invalid_request"}})
+        assert request(browser, url, "/?browser-api=/api/projects") == invalid
+        assert request(browser, url, "/?browser-api=conversation&conversation=../settings") == invalid
         body = {"action": "vault_catalog"}
         assert request(browser, url, settings, body, csrf=csrf, headers={"X-Onmyoji-Browser-Vault": "real"}) == (
             403, {"error": {"code": "vault_unlock_required"}},
@@ -207,8 +211,9 @@ def test_browser_settings_and_project_access_cross_the_authenticated_panel(tmp_p
                                   {"project_id": project, "client_creation_id": str(uuid4())}, csrf=csrf)
         assert status == 201
         conversation = created["conversation"]["id"]
-        route = f"/api/conversations/{conversation}/browser"
+        route = f"/?browser-api=conversation&conversation={conversation}"
         assert request(browser, url, route) == (200, {"enabled": False})
+        assert request(browser, url, f"/api/conversations/{conversation}/browser") == (200, {"enabled": False})
         body = {"action": "save", "configuration": {
             "enabled": True, "revision": 0, "portals": {}, "projects": {project: {"public": True, "portals": []}},
         }}
@@ -234,7 +239,7 @@ def test_browser_settings_and_project_access_cross_the_authenticated_panel(tmp_p
         assert open_panel(browser, url, "/_onmyoji/browser-tool")[0] == 404
 
 
-def test_browser_portal_editor_picks_a_field_from_the_live_preview(tmp_path, monkeypatch):
+def test_browser_panel_prepares_and_previews_through_older_proxy(tmp_path, monkeypatch):
     playwright = pytest.importorskip("playwright.sync_api")
     from onmyoji_daemon.mcp.browser.dependencies import BrowserDependencies, chrome_executable
     from onmyoji_daemon.mcp.browser.runtime import BrowserRuntime
@@ -271,20 +276,38 @@ def test_browser_portal_editor_picks_a_field_from_the_live_preview(tmp_path, mon
         )
 
     monkeypatch.setattr(BrowserRuntime, "_route", staticmethod(portal))
-    browser, cookies = new_browser()
-    with closing(gateway.database), closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+    forward = start._ProxyHandler._forward
+
+    def older_proxy(handler):
+        path = handler.path.partition("?")[0]
+        if path == "/api/browser/settings" or re.fullmatch(r"/api/conversations/[^/]+/browser", path):
+            handler.send_error(404)
+            return
+        forward(handler)
+
+    monkeypatch.setattr(start._ProxyHandler, "do_GET", older_proxy)
+    monkeypatch.setattr(start._ProxyHandler, "do_POST", older_proxy)
+    certificate, key = tls_certificate(tmp_path)
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(certificate, key)
+    client_context = ssl.create_default_context(cafile=str(certificate))
+    browser, cookies = new_browser(urllib.request.HTTPSHandler(context=client_context))
+    with closing(gateway.database), closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch, tls_context=server_context) as (url, process):
         csrf = csrf_from(sign_in(browser, url, server=process))
+        assert open_panel(browser, url, "/api/browser/settings")[0] == 404
         assert request(browser, url, "/api/projects", {"name": "Projeto de teste"}, csrf=csrf)[0] == 201
         with playwright.sync_playwright() as driver:
             chrome = driver.chromium.launch_persistent_context(
                 str(tmp_path / "panel-profile"), executable_path=str(executable), headless=True,
-                viewport={"width": 1280, "height": 900},
+                viewport={"width": 390, "height": 844}, ignore_https_errors=True,
             )
             try:
                 chrome.add_cookies([{"name": item.name, "value": item.value, "url": url} for item in cookies])
                 page = chrome.pages[0]
                 page.set_default_timeout(12000)
                 page.goto(url + "/?section=mcp-browser")
+                page.locator("[data-settings-close]").click()
+                playwright.expect(page.locator("[data-browser-prepare]")).to_be_visible()
                 playwright.expect(page.locator("[data-browser-toggle]")).to_be_hidden()
                 page.locator("[data-browser-prepare]").click()
                 playwright.expect(page.locator("[data-browser-job-status]")).to_contain_text("testado com sucesso")
@@ -295,6 +318,7 @@ def test_browser_portal_editor_picks_a_field_from_the_live_preview(tmp_path, mon
                 page.locator("[data-browser-save-grant]").click()
                 playwright.expect(page.locator("[data-browser-project-status]")).to_have_text("Acesso salvo.")
                 playwright.expect(page.locator("[data-browser-open-project]")).to_be_visible()
+                page.set_viewport_size({"width": 1280, "height": 900})
                 page.locator("[data-browser-add-portal]").click()
                 page.locator("input[name=label]").fill("Portal de teste")
                 page.locator("input[name=url]").fill("https://portal.example.test/")

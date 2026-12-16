@@ -199,7 +199,7 @@ export function bindChatBrowser(chat, request) {
     let decided;
 
     function path(current) {
-        return `/api/conversations/${encodeURIComponent(current.id)}/browser`;
+        return `/?browser-api=conversation&conversation=${encodeURIComponent(current.id)}`;
     }
 
     function sync(current) {

@@ -1,6 +1,6 @@
 import { bindBrowserViewer, browserMessage, newBrowserViewerId } from './browser-viewer.js';
 
-const endpoint = '/api/browser/settings';
+const endpoint = '/?browser-api=settings';
 const fieldNames = { username: 'Usuário', password: 'Senha', totp: 'Código TOTP', submit: 'Botão de avanço ou envio' };
 const blankTarget = () => ({ selector: '', frame: [] });
 const newStep = () => ({ origin: '', destination: '', fields: {}, submit: blankTarget() });

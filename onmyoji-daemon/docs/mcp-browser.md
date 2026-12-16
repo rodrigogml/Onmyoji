@@ -28,6 +28,8 @@ Os envios de formulários nativos com credenciais exigem HTTPS e POST. Cada etap
 
 O Gateway injeta o servidor `onmyoji_browser` por stdio quando admite uma conversa de projeto autorizado. Cada chamada precisa corresponder ao turno ativo dessa conversa. A lista de portais e operações recebe apenas referências. O backend resolve o KeePass e preenche os campos diretamente, com capturas e inspeção suspensas durante a operação.
 
+A configuração e a prévia do navegador usam a rota do próprio painel WebUI. Assim, uma atualização do painel funciona com o lançador HTTPS já em execução, desde que o Gateway em execução ofereça o MCP Navegador.
+
 A navegação pública usa um perfil temporário. Cada portal usa um perfil persistente ligado ao projeto, à origem e às referências KeePass. O proxy local valida os destinos de rede e aplica a política do contexto inclusive às conexões abertas após um redirecionamento. Apenas origens cadastradas podem alcançar serviços da rede privada.
 
 > [!IMPORTANT]

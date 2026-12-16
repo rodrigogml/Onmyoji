@@ -22,7 +22,8 @@ $miniAppLaunch = [];
 preg_match('~\A/apps/(' . WEB_MINI_APP_SLUG . ')/?\z~D', $path, $miniAppLaunch);
 $opensMiniApp = webMiniAppSlug($miniAppLaunch[1] ?? null);
 $taskPanelRoute = $path === '/' && array_key_exists('tasks-api', $_GET);
-$conversationApi = $taskPanelRoute || preg_match(WEB_CONVERSATIONS_PATH, $path) === 1 || preg_match(WEB_TASKS_PATH, $path) === 1;
+$browserPanelRoute = $path === '/' && array_key_exists('browser-api', $_GET);
+$conversationApi = $taskPanelRoute || $browserPanelRoute || preg_match(WEB_CONVERSATIONS_PATH, $path) === 1 || preg_match(WEB_TASKS_PATH, $path) === 1;
 $skillsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'skills' && array_key_exists('api', $_GET);
 $notesApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'notas' && array_key_exists('api', $_GET);
 $daemonApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'daemon' && ($_GET['api'] ?? null) === 'daemon';
@@ -64,6 +65,9 @@ if ($opensMiniApp) {
     webMiniAppLaunch($root, $miniAppLaunch[1], $method);
 }
 if ($conversationApi) {
+    if ($browserPanelRoute) {
+        handleWebBrowserPanelRoute($root, $method, $secure);
+    }
     if ($taskPanelRoute) {
         handleWebTasksPanelRoute($root, $method, $secure);
     }
