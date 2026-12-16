@@ -292,12 +292,16 @@ class NotificationIngress:
         params = {"cwd": str(self.settings.project), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox, "developerInstructions": instructions}
         model, _effort = self._execution_preferences(conversation)
         tools = self._notification_tools()
+        restricted = event.get("monitor_account") and event.get("turn_access") != FULL_TURN
+        browser = getattr(self, "browser", None)
+        browser_config, _ = browser.thread_configuration(conversation, self._generation(conversation)) \
+            if browser is not None and not restricted else (None, None)
         if event.get("monitor_account"):
             from ..state_layout import codex_home
             from ..web_conversations.outbound import web_outbound_tools
 
             params["config"] = {"thread_unload_delay_secs": 1}
-            if event.get("turn_access") != FULL_TURN:
+            if restricted:
                 servers = {}
                 for path in (codex_home(self.settings.root) / "config.toml", self.settings.project / ".codex" / "config.toml"):
                     if path.is_file():
@@ -307,10 +311,15 @@ class NotificationIngress:
             model = event["execution"]["model"]
             if event["response_channel"]["type"] == "web_new" and event["thread_policy"] == "new":
                 tools += web_outbound_tools()
+        if browser_config is not None:
+            params.setdefault("config", {}).update(mcp_servers={"onmyoji_browser": browser_config},
+                                                  thread_unload_delay_secs=1)
         if model:
             params["model"] = model
         if previous and event["thread_policy"] == "reuse":
             try:
+                if browser_config is not None:
+                    self._unload_web_thread(client, previous)
                 client.request("thread/resume", {"threadId": previous, **params})
                 return previous
             except CodexProtocolError as error:

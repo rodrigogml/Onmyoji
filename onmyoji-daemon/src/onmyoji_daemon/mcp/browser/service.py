@@ -15,7 +15,7 @@ import time
 from ..credentials.keepass import CredentialError
 from ..credentials.profile_lock import vault_catalog_revision
 from ..runtime import mcp_runtime_python
-from .configuration import BrowserConfiguration, BrowserError, PROJECT_ID, normalize, origin, portal_definition
+from .configuration import BrowserConfiguration, BrowserError, normalize, origin, portal_definition
 from .dependencies import BrowserDependencies
 from .runtime import BrowserRuntime
 from .tools import validate_call
@@ -33,9 +33,9 @@ def diagnostics(root: Path) -> dict:
 
 
 @dataclass(frozen=True)
-class BrowserGrant:
-    owner: str
-    project: str
+class BrowserContext:
+    owner: str | None
+    project: str | None
     conversation: str
     generation: int
     revision: int
@@ -48,7 +48,7 @@ class BrowserGrant:
 @dataclass
 class LoginRequest:
     identifier: str
-    grant: BrowserGrant
+    grant: BrowserContext
     execution: str
     portal: str
     label: str
@@ -65,7 +65,7 @@ class BrowserService:
         self.configuration = BrowserConfiguration(self.root)
         self.runtime = BrowserRuntime(self.root, gateway.settings.project)
         self.changed = threading.Condition()
-        self.tokens: dict[str, BrowserGrant] = {}
+        self.tokens: dict[str, BrowserContext] = {}
         self.channels: dict[str, str] = {}
         self.pending: dict[str, LoginRequest] = {}
         self.logins: set[str] = set()
@@ -85,7 +85,7 @@ class BrowserService:
     def revoke(self, *, project: str | None = None, conversation: str | None = None):
         with self.changed:
             for token, grant in tuple(self.tokens.items()):
-                if grant.project == project or grant.conversation == conversation:
+                if (project is not None and grant.project == project) or grant.conversation == conversation:
                     self.tokens.pop(token)
                     self.channels.pop(grant.conversation, None)
             self.changed.notify_all()
@@ -96,32 +96,33 @@ class BrowserService:
         with gateway.database_lock:
             return gateway.database.execute(
                 """SELECT w.owner,w.project_id,w.archived,p.archived,c.generation,c.codex_thread_id
-                   FROM web_conversations w JOIN conversations c ON c.chat_id=w.gateway_id
+                   FROM conversations c LEFT JOIN web_conversations w ON c.chat_id=w.gateway_id
                    LEFT JOIN web_projects p ON p.id=w.project_id AND p.owner=w.owner
-                   WHERE w.gateway_id=?""", (conversation,),
+                   WHERE c.chat_id=?""", (conversation,),
             ).fetchone()
 
-    def _effective(self, conversation: str, owner: str | None = None) -> tuple[BrowserGrant, dict, dict]:
+    def _effective(self, conversation: str, owner: str | None = None) -> tuple[BrowserContext, dict]:
         row = self._conversation(conversation)
-        if row is None or (owner is not None and owner != row[0]):
+        if (row is None or (owner is not None and owner != row[0])
+                or (conversation.startswith("web:") and row[0] is None)):
             raise BrowserError("not_found", 404)
         configured = self.configuration.load()
-        access = configured["projects"].get(row[1])
-        if (not configured["enabled"] or not access or row[2] or row[3] != 0 or self.port is None
+        if (not configured["enabled"] or row[2] or row[3] or self.port is None
                 or self.gateway.stop_event.is_set()):
             raise BrowserError("browser_disabled", 404)
-        return BrowserGrant(row[0], row[1], conversation, row[4], configured["revision"]), access, configured["portals"]
+        return BrowserContext(row[0], row[1], conversation, row[4], configured["revision"]), configured["portals"]
 
-    def thread_configuration(self, conversation: str, generation: int, project: str | None):
-        if not project:
-            return None, None
+    def thread_configuration(self, conversation: str, generation: int):
         try:
-            grant, _, _ = self._effective(conversation)
+            grant, _ = self._effective(conversation)
         except BrowserError:
             return None, None
-        if grant.project != project or grant.generation != generation or not diagnostics(self.root)["ready"]:
+        if grant.generation != generation or not diagnostics(self.root)["ready"]:
             return None, None
         with self.changed:
+            port = self.port
+            if port is None:
+                return None, None
             capability = self.channels.get(conversation)
             if capability is None or self.tokens.get(capability) != grant:
                 if capability:
@@ -129,7 +130,6 @@ class BrowserService:
                 capability = secrets.token_urlsafe(32)
                 self.channels[conversation] = capability
                 self.tokens[capability] = grant
-            port = self.port
         source = Path(__file__).resolve().parents[3]
         packages = self.runtime.dependencies.python_path()
         python_path = os.pathsep.join(filter(None, (str(source), packages)))
@@ -150,54 +150,61 @@ class BrowserService:
             grant = self.tokens.get(capability)
         if grant is None:
             raise BrowserError("unauthorized", 401)
-        current, access, portals = self._effective(grant.conversation, grant.owner)
+        current, portals = self._effective(grant.conversation, grant.owner)
         if current != grant:
             raise BrowserError("browser_revoked", 403)
         row = self._conversation(grant.conversation)
         gateway = self.gateway
         with gateway.app_server_lock:
-            active = gateway.app_turns.get(row[5]) if row else None
-            if (active is None or active.conversation_id != grant.conversation or active.generation != grant.generation
-                    or active.origin != "web" or active.source_trust != "WEB_OPERATOR"
+            if grant.owner is not None:
+                active = gateway.app_turns.get(row[5]) if row else None
+            else:
+                turns = [turn for turn in gateway.app_turns.values() if turn.conversation_id == grant.conversation]
+                active = turns[0] if len(turns) == 1 else None
+            authorized = active is not None and (
+                (active.origin == "web" and active.source_trust == "WEB_OPERATOR")
+                or (active.origin == "telegram" and active.source_trust in {"OWNER", "AUTHORIZED_USER"})
+                or (active.origin == "event" and active.browser_event_allowed)
+            )
+            if (not authorized or active.conversation_id != grant.conversation or active.generation != grant.generation
                     or active.cancel_requested or active.suppressed or active.completed.is_set()
                     or getattr(active, "web_planning", False) or not active.turn_id
                     or active.process_epoch != getattr(gateway.app_server, "process_epoch", "legacy")):
                 raise BrowserError("browser_turn_inactive", 403)
-        return grant, access, portals, active.execution_id
+        return grant, portals, active
 
     def call(self, capability: str, name: str, arguments: dict):
         validate_call(name, arguments)
-        grant, access, portals, execution = self._active(capability)
+        grant, portals, active = self._active(capability)
 
         def check():
-            live, _, _, current_execution = self._active(capability)
-            if live != grant or current_execution != execution:
+            live, _, current = self._active(capability)
+            if live != grant or current.execution_id != active.execution_id:
                 raise BrowserError("browser_turn_inactive", 403)
 
         if name == "list_portals":
-            return {"public": access["public"], "portals": [
-                {"id": key, "label": portals[key]["label"]} for key in access["portals"]
+            return {"public": True, "portals": [
+                {"id": key, "label": portal["label"]} for key, portal in portals.items()
             ]}
         if name == "open_url":
             url = arguments["url"]
             origin(url)
-            if not access["public"]:
-                raise BrowserError("navigation_denied", 403)
             return self.runtime.submit(self.runtime.navigate, grant.lane, ("public", grant.project, grant.lane), None, url, check)
         if name in ("open_portal", "login"):
             identifier = arguments["portal"]
-            if identifier not in access["portals"]:
-                raise BrowserError("portal_denied", 403)
-            portal = portals[identifier]
+            portal = portals.get(identifier)
+            if portal is None:
+                raise BrowserError("not_found", 404)
             binding = sha256(json.dumps([portal["origins"], portal["login"], portal["totp"]],
                                         sort_keys=True).encode("utf-8")).hexdigest()[:20]
-            key = ("portal", grant.project, identifier, binding)
+            scope = grant.project or sha256(grant.conversation.encode("utf-8")).hexdigest()
+            key = ("portal", scope, identifier, binding)
             if name == "open_portal":
                 return self.runtime.submit(self.runtime.navigate, grant.lane, key, portal, portal["url"], check)
-            return self._login(grant, execution, identifier, portal, key, check)
+            return self._login(grant, active, identifier, portal, key, check)
         return self.runtime.submit(self.runtime.tool, grant.lane, name, arguments, check)
 
-    def _login(self, grant, execution, identifier, portal, key, check):
+    def _login(self, grant, active, identifier, portal, key, check):
         with self.changed:
             if grant.lane in self.logins:
                 raise BrowserError("login_pending", 409)
@@ -209,7 +216,8 @@ class BrowserService:
                 return {"status": "authenticated"}
             result = "cancelled"
             if policy == "approval":
-                decision = self._await_approval(grant, execution, identifier, portal, check)
+                decision = (self._await_approval(grant, active.execution_id, identifier, portal, check)
+                            if grant.owner is not None else self._telegram_approval(active, portal, check))
                 if decision != "approved":
                     result = decision
                     return {"status": "intervention_required", "reason": decision}
@@ -220,7 +228,31 @@ class BrowserService:
             with self.changed:
                 self.logins.discard(grant.lane)
             if result is not None:
-                self._audit(grant.owner, grant.project, identifier, policy, result)
+                self._audit(grant.owner or "", grant.project, identifier, policy, result)
+
+    def _telegram_approval(self, active, portal, check) -> str:
+        """Reutiliza a confirmação vinculada ao turno de uma conversa privada."""
+        check()
+        if (active.origin != "telegram" or active.source_trust != "OWNER"
+                or self.gateway._conversation_kind(active.conversation_id) != "private"):
+            return "approval_unavailable"
+        try:
+            result = self.gateway._app_server_request("item/tool/call", {
+                "namespace": "telegram_gateway", "tool": "ask_menu",
+                "threadId": active.thread_id, "turnId": active.turn_id,
+                "arguments": {
+                    "question": f"Autorizar a autenticação em {portal['label']}?",
+                    "options": [{"id": "allow", "label": "Autorizar login"}, {"id": "deny", "label": "Recusar"}],
+                    "timeout_seconds": 120,
+                },
+            })
+        except RuntimeError:
+            return "approval_unavailable"
+        check()
+        selection = json.loads(result["contentItems"][0]["text"]).get("selected")
+        if selection is None:
+            return "approval_unavailable"
+        return "approved" if selection.get("id") == "allow" else "approval_denied"
 
     def _await_approval(self, grant, execution, identifier, portal, check) -> str:
         request = LoginRequest(secrets.token_urlsafe(18), grant, execution, identifier, portal["label"],
@@ -250,15 +282,16 @@ class BrowserService:
                 owner TEXT NOT NULL, project TEXT, portal TEXT NOT NULL, created REAL NOT NULL,
                 decision TEXT NOT NULL, result TEXT NOT NULL)""")
             if portal is None:
-                return [dict(zip(("project", "portal", "created", "decision", "result"), row)) for row in
-                        gateway.database.execute("""SELECT project,portal,created,decision,result FROM browser_login_audit
-                            WHERE owner=? ORDER BY rowid DESC LIMIT 100""", (owner,))]
+                return [dict(zip(("project_name", "portal", "created", "decision", "result"), row)) for row in
+                        gateway.database.execute("""SELECT p.name,a.portal,a.created,a.decision,a.result FROM browser_login_audit a
+                            LEFT JOIN web_projects p ON p.id=a.project AND p.owner=a.owner
+                            WHERE a.owner IN (?, '') ORDER BY a.rowid DESC LIMIT 100""", (owner,))]
             gateway.database.execute("INSERT INTO browser_login_audit VALUES(?,?,?,?,?,?)",
                                      (owner, project, portal, time.time(), decision, result))
 
     def user_state(self, owner: str, conversation: str) -> dict:
         try:
-            grant, _, _ = self._effective(conversation, owner)
+            grant, _ = self._effective(conversation, owner)
         except BrowserError as error:
             if error.code == "browser_disabled":
                 return {"enabled": False}
@@ -266,7 +299,7 @@ class BrowserService:
         with self.changed:
             return {"enabled": diagnostics(self.root)["ready"], "approval": self._pending(grant)}
 
-    def _pending(self, grant: BrowserGrant):
+    def _pending(self, grant: BrowserContext):
         pending = self.pending.get(grant.lane)
         if pending and pending.response is None and pending.expires > time.monotonic():
             return {"id": pending.identifier, "portal": pending.label,
@@ -274,7 +307,7 @@ class BrowserService:
         return None
 
     def user_action(self, owner: str, conversation: str, fields: dict):
-        grant, _, _ = self._effective(conversation, owner)
+        grant, _ = self._effective(conversation, owner)
         action = fields.get("action")
         if action == "approve":
             if fields.keys() != {"action", "id", "allow"} or type(fields["allow"]) is not bool:
@@ -301,8 +334,6 @@ class BrowserService:
         from ..configuration import McpConfiguration
 
         configured = self.configuration.load()
-        projects = self.gateway.store.projects.list(owner)
-        visible = {project["id"] for project in projects}
         try:
             keepass = bool(McpConfiguration(self.root).credentials()["profiles"])
         except (OSError, RuntimeError, ValueError):
@@ -310,53 +341,27 @@ class BrowserService:
         with self.changed:
             preparation = dict(self.preparation) if self.preparation else None
         return {
-            "configuration": configured | {"projects": {key: value for key, value in configured["projects"].items()
-                                                          if key in visible}},
-            "projects": [{"id": item["id"], "name": item["name"], "archived": item["archived"]} for item in projects],
-            "diagnostics": diagnostics(self.root) | {"keepass": keepass, "conversations": self.port is not None},
+            "configuration": configured,
+            "diagnostics": diagnostics(self.root) | {"keepass": keepass, "app_server": self.port is not None},
             "preparation": preparation, "audit": self._audit(owner),
         }
 
-    def project_access(self, project: dict, configured: dict):
-        grant = configured["projects"].get(project["id"])
-        if not configured["enabled"] or project["archived"] or not grant:
-            return project
-        return project | {"browser_access": {
-            "public": grant["public"], "portals": [configured["portals"][item]["label"] for item in grant["portals"]],
-        }}
-
-    def save(self, owner: str, configuration: dict, allow_vault: bool):
+    def save(self, configuration: dict, allow_vault: bool):
         with self.changed:
             current = self.configuration.load()
-            incoming = configuration.get("projects")
-            if not isinstance(incoming, dict):
-                raise BrowserError("invalid_configuration")
-            projects = {item["id"]: item for item in self.gateway.store.projects.list(owner)}
-            if any(not PROJECT_ID.fullmatch(key) or key not in projects or (
-                    projects[key]["archived"] and incoming[key] != current["projects"].get(key)
-            ) for key in incoming):
-                raise BrowserError("invalid_grant")
-            portals = configuration.get("portals")
-            if not isinstance(portals, dict):
-                raise BrowserError("invalid_configuration")
-            other = {key: value | {"portals": [item for item in value["portals"] if item in portals]}
-                     for key, value in current["projects"].items() if key not in projects}
-            configuration = configuration | {"projects": other | incoming}
             checked = normalize(configuration)
             if checked["revision"] != current["revision"]:
                 raise BrowserError("revision_conflict", 409)
             if checked["enabled"] and not current["enabled"]:
                 if self.port is None:
-                    raise BrowserError("browser_conversations_required", 409)
+                    raise BrowserError("browser_app_server_required", 409)
                 if not diagnostics(self.root)["ready"]:
                     raise BrowserError("browser_preparation_required", 409)
                 if self.preparation and self.preparation["status"] == "running":
                     raise BrowserError("browser_preparation_running", 409)
             previous = current["portals"]
             changed = [portal for key, portal in checked["portals"].items() if portal != previous.get(key)]
-            additions = any(set(grant["portals"]) - set(current["projects"].get(key, {}).get("portals", ()))
-                            for key, grant in checked["projects"].items())
-            if (changed or additions) and not allow_vault:
+            if changed and not allow_vault:
                 raise BrowserError("vault_unlock_required", 403)
             for portal in changed:
                 self._validate_vault(portal)
@@ -392,7 +397,7 @@ class BrowserService:
         if action in ("prepare", "check_browser") and fields.keys() == {"action"}:
             return self._prepare(action)
         if action == "save" and fields.keys() == {"action", "configuration"} and isinstance(fields["configuration"], dict):
-            return self.save(owner, fields["configuration"], vault_access)
+            return self.save(fields["configuration"], vault_access)
         if action == "vault_catalog" and fields.keys() <= {"action", "profile"}:
             if not vault_access:
                 raise BrowserError("vault_unlock_required", 403)

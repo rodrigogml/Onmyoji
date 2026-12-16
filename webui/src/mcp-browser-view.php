@@ -15,7 +15,7 @@ $browserBusy = static function (string $label, string $attribute, string $style 
             <div class="detail-row"><dt>Navegador</dt><dd data-browser-engine></dd></div>
             <div class="detail-row"><dt>Playwright</dt><dd data-browser-playwright></dd></div>
             <div class="detail-row"><dt>SDK MCP</dt><dd data-browser-mcp></dd></div>
-            <div class="detail-row"><dt>Conversas Web</dt><dd data-browser-conversations></dd></div>
+            <div class="detail-row"><dt>App Server do Codex</dt><dd data-browser-app-server></dd></div>
             <div class="detail-row"><dt>Navegador do agente</dt><dd data-browser-state></dd></div>
         </dl>
         <p class="form-fields" data-browser-next hidden></p>
@@ -28,24 +28,6 @@ $browserBusy = static function (string $label, string $attribute, string $style 
             <?php $browserBusy('Testar navegador', 'data-browser-check hidden'); ?>
             <?php $browserBusy('Preparar navegador', 'data-browser-prepare hidden', ''); ?>
             <?php $browserBusy('Ativar navegador', 'data-browser-toggle hidden', ''); ?>
-        </footer>
-    <?php }); ?>
-    <?php $renderContentPanel('browser-projects', 'projects', 'Acesso por projeto', static function () use ($browserBusy): void { ?>
-        <div class="form-fields" data-browser-project-fields hidden>
-            <label class="form-field"><span>Projeto</span><select data-browser-project></select></label>
-            <label class="switch-field"><span>Permitir navegação em sites públicos</span><input type="checkbox" data-browser-public></label>
-            <fieldset class="browser-fieldset" data-browser-grants-fieldset hidden>
-                <legend>Portais autorizados</legend>
-                <div data-browser-grants></div>
-            </fieldset>
-            <p class="form-field-hint" data-browser-grants-empty hidden>Para usar um site com login, adicione um portal no catálogo abaixo.</p>
-        </div>
-        <p class="form-fields" data-browser-project-empty hidden>Crie um projeto para conceder acesso ao navegador.</p>
-        <p class="form-fields" data-browser-project-status role="status" hidden></p>
-        <footer class="form-footer browser-actions" data-browser-project-actions hidden>
-            <a class="primary-button secondary-button" href="?section=projetos" data-browser-create-project hidden>Abrir Projetos</a>
-            <a class="primary-button secondary-button" data-browser-open-project hidden>Abrir conversas</a>
-            <?php $browserBusy('Salvar acesso', 'data-browser-save-grant', ''); ?>
         </footer>
     <?php }); ?>
     <?php $renderContentPanel('browser-portals', 'key', 'Portais com login', static function () use ($icon, $renderDataTable): void { ?>
@@ -73,7 +55,7 @@ $browserBusy = static function (string $label, string $attribute, string $style 
     <?php }, classes: 'catalog-panel'); ?>
     <?php $renderContentPanel('browser-audit', 'activity', 'Autenticações recentes', static function () use ($renderDataTable): void { ?>
         <p class="form-fields" data-browser-audit-empty>Nenhuma autenticação registrada.</p>
-        <?php $renderDataTable(['Portal', 'Projeto', 'Data', 'Resultado'], static function (): void {},
+        <?php $renderDataTable(['Portal', 'Origem', 'Data', 'Resultado'], static function (): void {},
             headingId: 'browser-audit-title', classes: 'catalog-table', frameClasses: 'catalog-table-frame',
             data: ['browser-audit-table' => null]); ?>
     <?php }, classes: 'catalog-panel'); ?>
@@ -87,7 +69,6 @@ $browserBusy = static function (string $label, string $attribute, string $style 
                     <label class="form-field"><span>Autenticação do agente</span><select name="policy">
                         <option value="approval">Com aprovação</option><option value="automatic">Automática</option>
                     </select></label>
-                    <label class="form-field"><span>Autorizar ao salvar</span><select name="project"></select></label>
                     <details class="browser-options">
                         <summary>Identificador e origens autorizadas</summary>
                         <label class="form-field"><span>Identificador</span>

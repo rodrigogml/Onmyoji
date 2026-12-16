@@ -25,8 +25,8 @@ from onmyoji_daemon.mcp.browser.dependencies import chrome_executable
 from onmyoji_daemon.mcp.browser.service import BrowserService
 from onmyoji_daemon.mcp.configuration import McpConfiguration
 from onmyoji_daemon.mcp.credentials.keepass import KeePassCredentialResolver
-from onmyoji_daemon.telegram import Gateway, Settings
-from onmyoji_daemon.web_conversations.service import WebConversationsServer
+from onmyoji_daemon.telegram import AppServerTurn, Gateway, Settings
+from onmyoji_daemon.web_conversations.service import WebConversationsServer, start_web_conversations
 
 
 PORTAL = "https://portal.example.test"
@@ -95,11 +95,10 @@ def gateway(tmp_path, monkeypatch):
         gateway.database.close()
 
 
-def active_project(gateway):
-    created = gateway.store.projects.create(OWNER, "Projeto autorizado")
-    identifier = gateway.store.web_create(OWNER, project_id=created["id"])["id"]
+def active_conversation(gateway, project_id=None):
+    identifier = gateway.store.web_create(OWNER, project_id=project_id)["id"]
     conversation = "web:" + identifier
-    thread = "thread-fixture"
+    thread = "thread-" + identifier
     with gateway.database_lock, gateway.database:
         gateway.database.execute("UPDATE conversations SET codex_thread_id=? WHERE chat_id=?", (thread, conversation))
     active = SimpleNamespace(conversation_id=conversation, generation=0, origin="web", source_trust="WEB_OPERATOR",
@@ -107,7 +106,7 @@ def active_project(gateway):
                              turn_id="turn-fixture", process_epoch="epoch-fixture", execution_id="execution-fixture")
     gateway.app_server = SimpleNamespace(process_epoch=active.process_epoch)
     gateway.app_turns[thread] = active
-    return created["id"], conversation, active
+    return conversation, active
 
 
 def test_portal_configuration_normalizes_origins_and_rejects_untrusted_submit(tmp_path):
@@ -115,7 +114,7 @@ def test_portal_configuration_normalizes_origins_and_rejects_untrusted_submit(tm
     definition = portal(entry)
     definition["origins"] = ["https://PORTAL.example.test:443", PORTAL]
     assert portal_definition(definition)["origins"] == [PORTAL]
-    assert BrowserConfiguration(tmp_path).load() == {"revision": 0, "enabled": False, "projects": {}, "portals": {}}
+    assert BrowserConfiguration(tmp_path).load() == {"revision": 0, "enabled": False, "portals": {}}
     definition["steps"][0]["destination"] = "https://foreign.example.test"
     with pytest.raises(BrowserError, match="invalid_step"):
         portal_definition(definition)
@@ -124,24 +123,35 @@ def test_portal_configuration_normalizes_origins_and_rejects_untrusted_submit(tm
             origin(url)
 
 
-def test_grant_is_project_and_turn_scoped_and_revocation_invalidates_transport(gateway, vault_entry):
+def test_global_activation_and_revocation_apply_to_all_projects_and_standalone_chats(gateway, vault_entry, monkeypatch):
     service: BrowserService = gateway.browser
-    project, conversation, active = active_project(gateway)
-    other = gateway.store.projects.create(OWNER, "Mesmo workspace")["id"]
-    other_conversation = "web:" + gateway.store.web_create(OWNER, project_id=other)["id"]
-    definition = {"revision": 0, "enabled": True, "projects": {project: {"public": True, "portals": ["finance"]}},
-                  "portals": {"finance": portal(vault_entry)}}
+    project = gateway.store.projects.create(OWNER, "Primeiro projeto")["id"]
+    other = gateway.store.projects.create(OWNER, "Segundo projeto")["id"]
+    conversation, active = active_conversation(gateway, project)
+    other_conversation, _ = active_conversation(gateway, other)
+    independent, _ = active_conversation(gateway)
+    definition = {"revision": 0, "enabled": True, "portals": {"finance": portal(vault_entry)}}
     with pytest.raises(BrowserError, match="vault_unlock_required"):
-        service.save(OWNER, definition, False)
-    assert service.save(OWNER, definition, True) == {"revision": 1}
-    entry, stamp = service.thread_configuration(conversation, 0, project)
-    token = entry["env"]["ONMYOJI_BROWSER_CAPABILITY"]
-    assert stamp and token not in stamp
-    assert service.thread_configuration(other_conversation, 0, other) == (None, None)
-    assert service.call(token, "list_portals", {}) == {
-        "public": True, "portals": [{"id": "finance", "label": "Portal de teste"}],
-    }
-    with pytest.raises(BrowserError, match="portal_denied"):
+        service.save(definition, False)
+    assert service.save(definition, True) == {"revision": 1}
+    tokens = []
+    navigations = []
+    monkeypatch.setattr(service.runtime, "submit", lambda *args: navigations.append(args))
+    for chat in (conversation, other_conversation, independent):
+        entry, stamp = service.thread_configuration(chat, 0)
+        token = entry["env"]["ONMYOJI_BROWSER_CAPABILITY"]
+        assert stamp and token not in stamp
+        tokens.append(token)
+        assert service.user_state(OWNER, chat)["enabled"]
+        assert service.call(token, "list_portals", {}) == {
+            "public": True, "portals": [{"id": "finance", "label": "Portal de teste"}],
+        }
+        service.call(token, "open_url", {"url": "https://example.test"})
+        service.call(token, "open_portal", {"portal": "finance"})
+    assert len(set(tokens)) == 3
+    assert len({args[2] for args in navigations}) == 6
+    token = tokens[0]
+    with pytest.raises(BrowserError, match="not_found"):
         service.call(token, "login", {"portal": "another"})
     with pytest.raises(BrowserError, match="not_found"):
         service.user_state("b" * 64, conversation)
@@ -149,18 +159,61 @@ def test_grant_is_project_and_turn_scoped_and_revocation_invalidates_transport(g
     with pytest.raises(BrowserError, match="browser_turn_inactive"):
         service.call(token, "inspect", {})
     active.web_planning = False
-    assert service.save(OWNER, definition | {"revision": 1, "projects": {}}, False) == {"revision": 2}
-    with pytest.raises(BrowserError, match="unauthorized"):
-        service.call(token, "list_portals", {})
-    assert service.user_state(OWNER, conversation) == {"enabled": False}
+    assert service.save(definition | {"revision": 1, "enabled": False}, False) == {"revision": 2}
+    for token in tokens:
+        with pytest.raises(BrowserError, match="unauthorized"):
+            service.call(token, "list_portals", {})
+    assert service.user_state(OWNER, independent) == {"enabled": False}
+
+
+def test_legacy_browser_configuration_preserves_activation_and_portals(tmp_path):
+    configuration = BrowserConfiguration(tmp_path)
+    configuration.path.parent.mkdir(parents=True)
+    current = {"revision": 5, "enabled": True, "portals": {"finance": portal(uuid4())}}
+    legacy = current | {"projects": {"a" * 32: {"public": False, "portals": ["finance"]}}}
+    configuration.path.write_text(json.dumps(legacy), encoding="utf-8")
+    assert configuration.load() == current
+    with pytest.raises(BrowserError, match="invalid_configuration"):
+        configuration.save(legacy, current)
+    assert configuration.save(current, current) == current | {"revision": 6}
+    assert json.loads(configuration.path.read_text(encoding="utf-8")) == current | {"revision": 6}
+
+
+def test_gateway_loads_global_mcp_for_web_and_telegram_threads(gateway, monkeypatch):
+    calls = []
+
+    def request(method, params):
+        calls.append((method, params))
+        return {"thread": {"id": "web-thread" if params.get("serviceName") == "onmyoji_web" else "telegram-thread"},
+                "cwd": str(gateway.settings.project)}
+
+    client = SimpleNamespace(request=request, process_epoch="epoch-fixture")
+    monkeypatch.setattr(gateway, "_unload_web_thread", lambda _client, thread: calls.append(("unload", thread)))
+    conversation, _ = active_conversation(gateway)
+    chat = 123
+    context = {"source_trust": "AUTHORIZED_USER"}
+    configuration = {"revision": 0, "enabled": True, "portals": {}}
+    gateway.browser.save(configuration, False)
+    assert gateway._app_web_thread(conversation, client, 0, "") == "web-thread"
+    web_tool = calls[-1][1]["config"]["mcp_servers"]["onmyoji_browser"]
+    assert gateway._app_thread(chat, client, context) == "telegram-thread"
+    telegram_tool = calls[-1][1]["config"]["mcp_servers"]["onmyoji_browser"]
+    assert web_tool["env"]["ONMYOJI_BROWSER_CAPABILITY"] != telegram_tool["env"]["ONMYOJI_BROWSER_CAPABILITY"]
+
+    gateway.browser.save(configuration | {"revision": 1, "enabled": False}, False)
+    assert gateway._app_web_thread(conversation, client, 0, "") == "web-thread"
+    assert calls[-2] == ("unload", "web-thread")
+    assert "mcp_servers" not in calls[-1][1]["config"]
+    assert gateway._app_thread(chat, client, context) == "telegram-thread"
+    assert calls[-2] == ("unload", "telegram-thread")
+    assert "config" not in calls[-1][1]
 
 
 def test_operator_approval_is_bound_to_one_attempt_and_does_not_return_credentials(gateway, vault_entry, monkeypatch):
     service = gateway.browser
-    project, conversation, _ = active_project(gateway)
-    service.save(OWNER, {"revision": 0, "enabled": True, "portals": {"finance": portal(vault_entry)},
-                         "projects": {project: {"public": False, "portals": ["finance"]}}}, True)
-    entry, _ = service.thread_configuration(conversation, 0, project)
+    conversation, _ = active_conversation(gateway)
+    service.save({"revision": 0, "enabled": True, "portals": {"finance": portal(vault_entry)}}, True)
+    entry, _ = service.thread_configuration(conversation, 0)
     token = entry["env"]["ONMYOJI_BROWSER_CAPABILITY"]
     calls = []
 
@@ -199,6 +252,30 @@ def test_operator_approval_is_bound_to_one_attempt_and_does_not_return_credentia
     assert "fixture-password" not in json.dumps(audit)
 
 
+def test_global_transport_works_without_web_and_keeps_restricted_events_out(gateway):
+    from onmyoji_daemon.mcp.browser.tools import _call
+
+    browser = gateway.browser
+    browser.save({"revision": 0, "enabled": True, "portals": {}}, False)
+    gateway._generation("123")
+    gateway.app_server = SimpleNamespace(process_epoch="epoch-fixture")
+    active = AppServerTurn(123, "telegram-thread", threading.Event(), conversation_id="123",
+                           turn_id="turn-fixture", source_trust="AUTHORIZED_USER", process_epoch="epoch-fixture")
+    gateway.app_turns[active.thread_id] = active
+    with closing(start_web_conversations(gateway)) as endpoint:
+        assert not endpoint.server.conversations_enabled
+        entry, _ = browser.thread_configuration("123", 0)
+        env = entry["env"]
+        port, token = int(env["ONMYOJI_BROWSER_PORT"]), env["ONMYOJI_BROWSER_CAPABILITY"]
+        assert _call(port, token, "list_portals", {}) == {"public": True, "portals": []}
+
+        active.origin = "event"
+        with pytest.raises(BrowserError, match="browser_turn_inactive"):
+            _call(port, token, "list_portals", {})
+        active.browser_event_allowed = True
+        assert _call(port, token, "list_portals", {}) == {"public": True, "portals": []}
+
+
 def test_public_proxy_requires_auth_and_rejects_loopback():
     async def probe():
         proxy = BrowserProxy(None)
@@ -231,9 +308,8 @@ def test_stdio_delegates_to_gateway_without_trusting_a_project_argument(gateway,
     from mcp.client.stdio import StdioServerParameters, stdio_client
 
     monkeypatch.setattr("onmyoji_daemon.mcp.browser.service.mcp_runtime_python", lambda _root: Path(sys.executable))
-    project, conversation, active = active_project(gateway)
-    gateway.browser.save(OWNER, {"revision": 0, "enabled": True, "portals": {},
-                                 "projects": {project: {"public": True, "portals": []}}}, False)
+    conversation, active = active_conversation(gateway)
+    gateway.browser.save({"revision": 0, "enabled": True, "portals": {}}, False)
 
     async def exchange(parameters):
         async with stdio_client(parameters) as (incoming, outgoing):
@@ -244,7 +320,7 @@ def test_stdio_delegates_to_gateway_without_trusting_a_project_argument(gateway,
                 allowed = await session.call_tool("list_portals", {})
                 assert allowed.structured_content == {"public": True, "portals": []}
                 assert not allowed.is_error
-                invalid = await session.call_tool("list_portals", {"project": project})
+                invalid = await session.call_tool("list_portals", {"project": "a" * 32})
                 assert invalid.structured_content == {"error": {"code": "invalid_request"}}
                 active.cancel_requested = True
                 stopped = await session.call_tool("list_portals", {})
@@ -252,7 +328,7 @@ def test_stdio_delegates_to_gateway_without_trusting_a_project_argument(gateway,
 
     with closing(WebConversationsServer(gateway)) as server:
         server.start()
-        entry, _ = gateway.browser.thread_configuration(conversation, 0, project)
+        entry, _ = gateway.browser.thread_configuration(conversation, 0)
         parameters = StdioServerParameters(command=entry["command"], args=entry["args"], env=entry["env"])
         asyncio.run(exchange(parameters))
 

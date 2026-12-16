@@ -13,9 +13,8 @@ from ...config_publication import write_instance_text
 
 
 PORTAL_ID = re.compile(r"[a-z][a-z0-9_-]{0,63}")
-PROJECT_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
 PROFILE = re.compile(r"[A-Za-z0-9_-]{1,1024}")
-EMPTY = {"revision": 0, "enabled": False, "projects": {}, "portals": {}}
+EMPTY = {"revision": 0, "enabled": False, "portals": {}}
 
 
 class BrowserError(RuntimeError):
@@ -153,25 +152,14 @@ def normalize(value: object) -> dict:
             or type(value["revision"]) is not int or value["revision"] < 0 or type(value["enabled"]) is not bool):
         raise BrowserError("invalid_configuration")
     portals = value["portals"]
-    projects = value["projects"]
-    if not isinstance(portals, dict) or len(portals) > 100 or not isinstance(projects, dict) or len(projects) > 1000:
+    if not isinstance(portals, dict) or len(portals) > 100:
         raise BrowserError("invalid_configuration")
     configured = {}
     for key, portal in portals.items():
         if not isinstance(key, str) or not PORTAL_ID.fullmatch(key):
             raise BrowserError("invalid_portal")
         configured[key] = portal_definition(portal)
-    grants = {}
-    for key, grant in projects.items():
-        if (not isinstance(key, str) or not PROJECT_ID.fullmatch(key) or not isinstance(grant, dict)
-                or grant.keys() != {"public", "portals"} or type(grant["public"]) is not bool
-                or not isinstance(grant["portals"], list) or len(grant["portals"]) > len(configured)
-                or any(not isinstance(item, str) or item not in configured for item in grant["portals"])):
-            raise BrowserError("invalid_grant")
-        granted = list(dict.fromkeys(grant["portals"]))
-        if grant["public"] or granted:
-            grants[key] = {"public": grant["public"], "portals": granted}
-    return {"revision": value["revision"], "enabled": value["enabled"], "projects": grants, "portals": configured}
+    return {"revision": value["revision"], "enabled": value["enabled"], "portals": configured}
 
 
 class BrowserConfiguration:
@@ -187,7 +175,10 @@ class BrowserConfiguration:
                 content = stream.read(512 * 1024 + 1)
             if len(content) > 512 * 1024:
                 raise BrowserError("invalid_configuration")
-            return normalize(json.loads(content))
+            data = json.loads(content)
+            if isinstance(data, dict):
+                data.pop("projects", None)
+            return normalize(data)
         except FileNotFoundError:
             return normalize(EMPTY)
         except (OSError, ValueError, RecursionError):

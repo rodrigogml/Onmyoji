@@ -12,7 +12,7 @@ from .configuration import BrowserError, PORTAL_ID
 
 
 DEFINITIONS = {
-    "list_portals": ("Lista os portais autorizados para o projeto e a disponibilidade de navegação pública.", {}),
+    "list_portals": ("Lista os portais cadastrados na instância e a disponibilidade de navegação pública.", {}),
     "open_url": ("Abre uma página pública na sessão da conversa.", {"url": 4096}),
     "open_portal": ("Abre um portal cadastrado e seleciona o perfil persistente correspondente.", {"portal": 64}),
     "inspect": ("Lê o texto visível e obtém referências aos controles da aba atual.", {}),

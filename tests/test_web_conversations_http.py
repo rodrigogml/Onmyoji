@@ -169,7 +169,7 @@ def install_model_catalog(gateway, monkeypatch):
     monkeypatch.setattr(gateway, "_app_client", lambda: SimpleNamespace(request=model_list))
 
 
-def test_browser_settings_and_project_access_cross_the_authenticated_panel(tmp_path, monkeypatch):
+def test_global_browser_settings_apply_to_chats_with_and_without_projects(tmp_path, monkeypatch):
     php = shutil.which("php")
     if not php:
         pytest.skip("PHP CLI não disponível.")
@@ -193,9 +193,10 @@ def test_browser_settings_and_project_access_cross_the_authenticated_panel(tmp_p
         assert request(browser, url, settings)[0] == 401
         csrf = csrf_from(sign_in(browser, url, server=process))
         status, _, page = open_panel(browser, url, "/?section=mcp-browser")
-        assert status == 200 and "Acesso por projeto" in page and "Carregar cofres" in page
+        assert status == 200 and "Acesso por projeto" not in page and "Carregar cofres" in page
         status, initial = request(browser, url, settings)
-        assert status == 200 and initial["configuration"]["enabled"] is False
+        assert status == 200 and initial["configuration"] == {"revision": 0, "enabled": False, "portals": {}}
+        assert "projects" not in initial
         assert request(browser, url, "/api/browser/settings") == (200, initial)
         invalid = (400, {"error": {"code": "invalid_request"}})
         assert request(browser, url, "/?browser-api=/api/projects") == invalid
@@ -212,10 +213,15 @@ def test_browser_settings_and_project_access_cross_the_authenticated_panel(tmp_p
         assert status == 201
         conversation = created["conversation"]["id"]
         route = f"/?browser-api=conversation&conversation={conversation}"
+        status, created = request(browser, url, "/api/conversations", {}, csrf=csrf)
+        assert status == 201
+        independent = created["conversation"]["id"]
+        independent_route = f"/?browser-api=conversation&conversation={independent}"
         assert request(browser, url, route) == (200, {"enabled": False})
+        assert request(browser, url, independent_route) == (200, {"enabled": False})
         assert request(browser, url, f"/api/conversations/{conversation}/browser") == (200, {"enabled": False})
         body = {"action": "save", "configuration": {
-            "enabled": True, "revision": 0, "portals": {}, "projects": {project: {"public": True, "portals": []}},
+            "enabled": True, "revision": 0, "portals": {},
         }}
         assert request(browser, url, settings, body)[0] == 403
         assert request(browser, url, settings, body, csrf=csrf) == (
@@ -230,9 +236,12 @@ def test_browser_settings_and_project_access_cross_the_authenticated_panel(tmp_p
         assert state["preparation"]["status"] == "done"
         assert request(browser, url, settings, body, csrf=csrf) == (200, {"revision": 1})
         assert request(browser, url, route) == (200, {"enabled": True, "approval": None})
+        assert request(browser, url, independent_route) == (200, {"enabled": True, "approval": None})
+        status, history = request(browser, url, f"/api/conversations/{independent}/messages")
+        assert status == 200 and history["browser"] == {"enabled": True, "approval": None}
         status, projects = request(browser, url, "/api/projects")
-        assert status == 200 and projects["projects"][0]["browser_access"] == {"public": True, "portals": []}
-        assert request(browser, url, route, {"action": "frame", "viewer": "fixture-viewer-id"}, csrf=csrf) == (
+        assert status == 200 and "browser_access" not in projects["projects"][0]
+        assert request(browser, url, independent_route, {"action": "frame", "viewer": "fixture-viewer-id"}, csrf=csrf) == (
             200, {"status": "browser_not_open"},
         )
         assert request(browser, url, settings, body, csrf=csrf) == (409, {"error": {"code": "revision_conflict"}})
@@ -295,7 +304,9 @@ def test_browser_panel_prepares_and_previews_through_older_proxy(tmp_path, monke
     with closing(gateway.database), closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch, tls_context=server_context) as (url, process):
         csrf = csrf_from(sign_in(browser, url, server=process))
         assert open_panel(browser, url, "/api/browser/settings")[0] == 404
-        assert request(browser, url, "/api/projects", {"name": "Projeto de teste"}, csrf=csrf)[0] == 201
+        status, created = request(browser, url, "/api/conversations", {"title": "Conversa independente"}, csrf=csrf)
+        assert status == 201
+        independent = created["conversation"]["id"]
         with playwright.sync_playwright() as driver:
             chrome = driver.chromium.launch_persistent_context(
                 str(tmp_path / "panel-profile"), executable_path=str(executable), headless=True,
@@ -314,10 +325,8 @@ def test_browser_panel_prepares_and_previews_through_older_proxy(tmp_path, monke
                 playwright.expect(page.locator("[data-browser-prepare]")).to_be_hidden()
                 page.locator("[data-browser-toggle]").click()
                 playwright.expect(page.locator("[data-browser-state]")).to_have_text("Ativo")
-                page.locator("[data-browser-public]").check()
-                page.locator("[data-browser-save-grant]").click()
-                playwright.expect(page.locator("[data-browser-project-status]")).to_have_text("Acesso salvo.")
-                playwright.expect(page.locator("[data-browser-open-project]")).to_be_visible()
+                playwright.expect(page.locator("[data-browser-next]")).to_contain_text("com ou sem projeto")
+                playwright.expect(page.get_by_text("Acesso por projeto")).to_have_count(0)
                 page.set_viewport_size({"width": 1280, "height": 900})
                 page.locator("[data-browser-add-portal]").click()
                 page.locator("input[name=label]").fill("Portal de teste")
@@ -330,6 +339,12 @@ def test_browser_panel_prepares_and_previews_through_older_proxy(tmp_path, monke
                 playwright.expect(page.locator("[data-browser-pick-help]")).to_contain_text("Campo registrado")
                 page.locator("[data-browser-view-close]").click()
                 playwright.expect(page.locator(".browser-step .browser-target input").first).to_have_value("#test-user")
+                page.goto(url + "/?section=conversas")
+                page.locator(f'[data-chat-thread="{independent}"]').click()
+                page.locator("[data-chat-browser-open]").click()
+                playwright.expect(page.locator("[data-chat-browser-dialog] [data-browser-view-status]")).to_have_text(
+                    "O agente ainda não abriu uma aba.",
+                )
             finally:
                 chrome.close()
 

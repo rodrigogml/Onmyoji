@@ -44,9 +44,6 @@ $renderContentPanel(
                     <small class="catalog-row-detail" data-projects-description hidden></small>
                     <small class="catalog-row-detail" data-projects-workspace-label></small>
                     <small class="catalog-row-detail" data-projects-model-label></small>
-                    <small class="catalog-row-detail" data-projects-browser hidden><a data-projects-browser-link>Navegador</a>
-                        <span data-projects-browser-access></span>
-                    </small>
                 </th>
                 <td data-projects-count></td>
                 <td>

@@ -1,13 +1,12 @@
 [data-browser-settings] { display: contents; }
 #browser-portals, #browser-audit { grid-column: 1 / -1; }
 [data-browser-settings] [hidden] { display: none; }
-#browser-runtime > p.form-fields, #browser-projects > p.form-fields, #browser-portals > p.form-fields,
+#browser-runtime > p.form-fields, #browser-portals > p.form-fields,
 #browser-audit > p.form-fields { padding-block: .45rem; margin-block: 0; }
 .browser-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .browser-editor .portal-dialog-body { overflow: auto; }
 .browser-editor .browser-actions { margin-block: .65rem; }
 .browser-editor .browser-fieldset > .form-fields { padding: 0; margin-block: .65rem 0; }
-.browser-check { display: flex; gap: .6rem; align-items: center; margin-block: .4rem; }
 .browser-fieldset { border: 1px solid var(--border); padding: .8rem; margin: .9rem 0; min-width: 0; }
 .browser-fieldset legend { padding-inline: .35rem; font-weight: 600; }
 .browser-step { display: grid; gap: .55rem; padding-block: .8rem; border-block-end: 1px solid var(--border); margin-block-end: .65rem; }

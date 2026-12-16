@@ -1048,6 +1048,7 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
             origin="web" if web else "event" if notification else "telegram",
             channel_type="web" if web else "email" if email else "telegram",
             workspace=workspace, web_context=web_context, web_planning=planning,
+            browser_event_allowed=bool(notification and not restricted_event),
         )
         active.execution_preferences = preferences
         if web or not notification:

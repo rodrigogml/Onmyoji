@@ -286,6 +286,7 @@ class AppServerTurn:
     workspace: Path | None = None
     web_context: dict = field(default_factory=dict)
     web_planning: bool = False
+    browser_event_allowed: bool = False
     web_plan: str = ""
     staging_goal: str | None = None
 
@@ -1335,15 +1336,15 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                         instructions: str | None = None, execution_id: str | None = None,
                         resume_thread: str | None = None) -> str:
         """Retoma o vínculo Web ou cria outro se o App Server confirmar que foi removido."""
-        contextual = project is not None or instructions is not None
         bundle = self._web_instruction_bundle(conversation, project, instructions)
         from .web_conversations.outbound import recent_conversation_items, web_outbound_tools
         from .agent_notification.monitor import WEB_NOTIFICATION_THREAD
 
         workspace = self._web_run_workspace(project)
         browser = getattr(self, "browser", None)
-        browser_config, browser_revision = browser.thread_configuration(conversation, generation, project["id"]) \
-            if browser is not None and project and "id" in project else (None, None)
+        browser_config, browser_revision = browser.thread_configuration(conversation, generation) \
+            if browser is not None else (None, None)
+        contextual = project is not None or instructions is not None or browser_config is not None
         context_hash = ""
         if contextual:
             settings = [str(workspace), self.settings.approval, self.settings.sandbox]
@@ -1455,12 +1456,18 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if notification and (notification.get("monitor_account") or notification["response_channel"]["type"] == "email"):
             return self._notification_thread(str(chat_id), client, notification)
         state = self._channel_state(chat_id)
+        context = TelegramTurnContext.from_value(turn_context)
         bundle = compose_telegram(self.instructions, identity=self.identity, identity_source=self.identity_source,
                                   settings=self.settings, capabilities=self.capabilities, reply_mode=str(state["reply_mode"]),
-                                  context=TelegramTurnContext.from_value(turn_context), event=notification)
-        tool_contract = f"{bundle.baseline_hash}:telegram-tools-v4:{self.settings.busy_input_policy}:{int(self.capabilities.supports('steering'))}:{int(self.capabilities.supports('subagents'))}"
-        self._execution_local.thread_contract = tool_contract
+                                  context=context, event=notification)
         generation = self._generation(chat_id)
+        browser = getattr(self, "browser", None)
+        browser_config, browser_revision = browser.thread_configuration(str(chat_id), generation) \
+            if browser is not None and context.source_trust in {"OWNER", "AUTHORIZED_USER"} else (None, None)
+        tool_contract = f"{bundle.baseline_hash}:telegram-tools-v4:{self.settings.busy_input_policy}:{int(self.capabilities.supports('steering'))}:{int(self.capabilities.supports('subagents'))}"
+        if browser_revision:
+            tool_contract += f":browser={browser_revision}"
+        self._execution_local.thread_contract = tool_contract
         with self.database_lock:
             row = self.database.execute("SELECT codex_thread_id, instruction_baseline_hash FROM conversations WHERE chat_id=? AND generation=?", (str(chat_id), generation)).fetchone()
         thread_id = str(row[0]) if row and row[0] else ""
@@ -1468,10 +1475,14 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             thread_id = ""
         revised = bool(thread_id and str(row[1] or "") != tool_contract)
         params = {"cwd": str(self.settings.project), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox, "developerInstructions": bundle.text}
+        if browser_config is not None:
+            params["config"] = {"mcp_servers": {"onmyoji_browser": browser_config}, "thread_unload_delay_secs": 1}
         model, _effort = self._execution_preferences(chat_id)
         if model: params["model"] = model
         if thread_id:
             try:
+                if revised and (browser_revision or ":browser=" in (row[1] or "")):
+                    self._unload_web_thread(client, thread_id)
                 resume = {"threadId": thread_id, **params}
                 if notification:
                     resume["dynamicTools"] = self._notification_tools()

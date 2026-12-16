@@ -4,7 +4,6 @@ const endpoint = '/?browser-api=settings';
 const fieldNames = { username: 'Usuário', password: 'Senha', totp: 'Código TOTP', submit: 'Botão de avanço ou envio' };
 const blankTarget = () => ({ selector: '', frame: [] });
 const newStep = () => ({ origin: '', destination: '', fields: {}, submit: blankTarget() });
-const emptyGrant = () => ({ public: false, portals: [] });
 const preparationPhases = {
     starting: 'Preparando o ambiente…',
     packages: 'Instalando Playwright e o SDK MCP…',
@@ -29,7 +28,6 @@ function initialize(root) {
     const find = (name) => root.querySelector(`[data-browser-${name}]`);
     const form = find('portal-form');
     const field = (name) => form.elements.namedItem(name);
-    const projectList = find('project');
     const editor = find('editor');
     const previewDialog = find('preview-dialog');
     const pickTarget = find('pick-target');
@@ -37,15 +35,12 @@ function initialize(root) {
     const settingsStatus = find('settings-status');
     const portalStatus = find('portal-status');
     const editorStatus = find('editor-status');
-    const projectStatus = find('project-status');
     const deleteDialog = find('delete-dialog');
-    const grantDrafts = new Map();
     let configuration;
     let diagnostics;
     let job;
     let polling;
     let activateAfterCheck = false;
-    let projects = [];
     let profiles = [];
     let portalId;
     let deleting;
@@ -98,7 +93,8 @@ function initialize(root) {
             const row = node('tr');
             const label = node('th', configuration.portals[item.portal]?.label || item.portal);
             label.scope = 'row';
-            row.append(label, node('td', projects.find((project) => project.id === item.project)?.name || 'Teste de configuração'),
+            const source = item.decision === 'test' ? 'Teste de configuração' : item.project_name || 'Conversa independente';
+            row.append(label, node('td', source),
                 node('td', new Date(item.created * 1000).toLocaleString('pt-BR')), node('td', browserMessage(item.result)));
             return row;
         }));
@@ -106,14 +102,14 @@ function initialize(root) {
 
     function renderRuntime() {
         find('diagnostics').hidden = false;
-        find('daemon').hidden = diagnostics.conversations;
-        find('codex').hidden = diagnostics.conversations;
+        find('daemon').hidden = diagnostics.app_server;
+        find('codex').hidden = diagnostics.app_server;
         find('windows').textContent = diagnostics.windows ? 'Windows' : 'Requer Windows';
         find('engine').textContent = diagnostics.browser === 'chromium' ? 'Chromium da instância'
             : diagnostics.chrome ? 'Chrome disponível' : 'A preparar';
         find('playwright').textContent = diagnostics.playwright ? 'Disponível' : 'A instalar';
         find('mcp').textContent = diagnostics.mcp ? 'Disponível' : 'A instalar';
-        find('conversations').textContent = diagnostics.conversations ? 'Disponíveis' : 'Indisponíveis';
+        find('app-server').textContent = diagnostics.app_server ? 'Disponível' : 'Indisponível';
         find('state').textContent = configuration.enabled ? (diagnostics.ready ? 'Ativo' : 'Ativo · requer preparação') : 'Inativo';
         const pending = job?.status === 'running';
         const prepare = find('prepare');
@@ -130,22 +126,18 @@ function initialize(root) {
         busy(toggle, (pending && activateAfterCheck) || saving);
         prepare.disabled ||= Boolean(pending);
         check.disabled ||= Boolean(pending);
-        toggle.disabled ||= Boolean(pending || (!configuration.enabled && !diagnostics.conversations));
+        toggle.disabled ||= Boolean(pending || (!configuration.enabled && !diagnostics.app_server));
         find('add-portal').disabled = !diagnostics.ready;
         find('preview').disabled = !diagnostics.ready;
         const hint = !diagnostics.windows ? 'Este componente está disponível em instâncias Windows.'
             : !diagnostics.ready ? 'Use Preparar navegador para instalar os componentes que faltam e verificar a abertura.'
-            : !diagnostics.conversations ? 'Use o diagnóstico do Codex CLI e o painel Daemon para verificar as Conversas Web.'
-            : !configuration.enabled ? 'Ative o navegador e conceda acesso aos projetos que vão usá-lo.'
-            : '';
+            : !diagnostics.app_server ? 'Use o diagnóstico do Codex CLI e o painel Daemon para verificar o App Server.'
+            : configuration.enabled ? 'Disponível para as conversas do agente, com ou sem projeto.'
+            : 'Ative o navegador para disponibilizá-lo nas conversas do agente.';
         feedback(find('next'), hint);
         feedback(find('job-status'), pending ? preparationPhases[job.phase]
             : job?.status === 'done' ? 'Navegador testado com sucesso.'
             : job?.status === 'failed' ? browserMessage(job.error) : '');
-    }
-
-    function projectOptions() {
-        return projects.filter((project) => !project.archived).map((project) => [project.id, project.name]);
     }
 
     async function load({ refreshCatalog = true } = {}) {
@@ -155,17 +147,7 @@ function initialize(root) {
             configuration = data.configuration;
             diagnostics = data.diagnostics;
             job = data.preparation;
-            projects = data.projects;
-            if (refreshCatalog) {
-                const available = projectOptions();
-                const requested = new URLSearchParams(location.search).get('project');
-                const selected = [projectList.value, requested, available[0]?.[0]].find(
-                    (item) => available.some(([id]) => id === item),
-                );
-                options(projectList, available, selected, 'Selecione um projeto');
-                renderGrants();
-                renderPortals();
-            }
+            if (refreshCatalog) renderPortals();
             renderAudit(data.audit);
             if (settingsStatus.textContent === 'Consultando o Gateway…' || settingsStatus.dataset.network) feedback(settingsStatus);
             delete settingsStatus.dataset.network;
@@ -218,64 +200,7 @@ function initialize(root) {
         }
     }
 
-    function portalOptions() {
-        return Object.entries(configuration.portals).map(([id, portal]) => [id, portal.label]);
-    }
-
-    function renderGrants() {
-        const key = projectList.value;
-        const hasProjects = projectOptions().length > 0;
-        const grant = grantDrafts.get(key) || configuration.projects[key] || emptyGrant();
-        find('project-fields').hidden = !hasProjects;
-        find('project-empty').hidden = hasProjects;
-        find('project-actions').hidden = false;
-        find('create-project').hidden = hasProjects;
-        find('save-grant').hidden = !hasProjects;
-        find('public').checked = grant.public;
-        find('public').disabled = !key;
-        const items = portalOptions().map(([id, label]) => {
-            const wrapper = node('label', ` ${label}`);
-            wrapper.className = 'browser-check';
-            const input = node('input');
-            input.type = 'checkbox';
-            input.value = id;
-            input.disabled = !key;
-            input.checked = grant.portals.includes(id);
-            wrapper.prepend(input);
-            return wrapper;
-        });
-        find('grants-fieldset').hidden = !items.length;
-        find('grants-empty').hidden = Boolean(items.length);
-        find('grants').replaceChildren(...items);
-        renderGrantActions();
-    }
-
-    function changeGrant() {
-        if (projectList.value) {
-            const candidate = {
-                public: find('public').checked,
-                portals: Array.from(find('grants').querySelectorAll('input:checked'), (value) => value.value),
-            };
-            const current = configuration.projects[projectList.value] || emptyGrant();
-            if (candidate.public === current.public && candidate.portals.length === current.portals.length
-                && candidate.portals.every((portal) => current.portals.includes(portal))) grantDrafts.delete(projectList.value);
-            else grantDrafts.set(projectList.value, candidate);
-            feedback(projectStatus);
-            renderGrantActions();
-        }
-    }
-
-    function renderGrantActions() {
-        const key = projectList.value;
-        const link = find('open-project');
-        const saved = configuration.projects[key];
-        link.hidden = !key || !saved || !configuration.enabled || !diagnostics.conversations || !diagnostics.ready;
-        if (!link.hidden) link.href = `?section=conversas&project=${encodeURIComponent(key)}`;
-        busy(find('save-grant'), false);
-        find('save-grant').disabled = saving || !grantDrafts.has(key);
-    }
-
-    async function persist(candidate, target, message, button, onSaved) {
+    async function persist(candidate, target, message, button) {
         if (saving || !configuration) return false;
         saving = true;
         if (button) busy(button, true);
@@ -283,7 +208,6 @@ function initialize(root) {
         try {
             const result = await request({ action: 'save', configuration: candidate });
             configuration = { ...candidate, revision: result.revision };
-            onSaved?.();
             await load();
             feedback(target, message);
             return true;
@@ -294,7 +218,6 @@ function initialize(root) {
             saving = false;
             if (button) busy(button, false);
             renderRuntime();
-            renderGrantActions();
         }
     }
 
@@ -338,7 +261,6 @@ function initialize(root) {
         field('url').value = portal?.url || '';
         field('origins').value = portal?.origins.join('\n') || '';
         field('policy').value = portal?.policy || 'approval';
-        options(field('project'), projectOptions(), '', 'Escolher depois');
         steps = portal?.steps ? structuredClone(portal.steps) : [newStep()];
         success = portal?.success ? structuredClone(portal.success) : { origin: '', target: blankTarget() };
         credentials('login', portal?.login);
@@ -531,16 +453,6 @@ function initialize(root) {
         const enabled = !configuration.enabled;
         void persist({ ...configuration, enabled }, settingsStatus, enabled ? 'Navegador ativado.' : 'Navegador desativado.', find('toggle'));
     });
-    projectList.addEventListener('change', () => { feedback(projectStatus); renderGrants(); });
-    find('public').addEventListener('change', changeGrant);
-    find('grants').addEventListener('change', changeGrant);
-    find('save-grant').addEventListener('click', () => {
-        const key = projectList.value;
-        if (!grantDrafts.has(key)) return;
-        const projects = { ...configuration.projects, [key]: grantDrafts.get(key) };
-        void persist({ ...configuration, projects }, projectStatus, 'Acesso salvo.', find('save-grant'),
-            () => grantDrafts.delete(key));
-    });
     find('add-portal').addEventListener('click', () => selectPortal(''));
     find('editor-close').addEventListener('click', () => editor.close());
     find('add-step').addEventListener('click', () => { steps.push(newStep()); renderSteps(); });
@@ -601,38 +513,26 @@ function initialize(root) {
                 fields: Object.fromEntries(Object.entries(step.fields).filter(([, target]) => target.selector.trim())),
             })),
         };
-        const project = field('project').value;
-        const projects = { ...configuration.projects };
-        if (project) {
-            const access = projects[project] || emptyGrant();
-            projects[project] = { ...access, portals: Array.from(new Set([...access.portals, id])) };
-        }
-        if (await persist({ ...configuration, projects, portals: { ...configuration.portals, [id]: definition } },
-            editorStatus, 'Portal salvo.', find('save-portal'), () => {
-                const draft = grantDrafts.get(project);
-                if (draft && !draft.portals.includes(id)) draft.portals.push(id);
-            })) {
+        if (await persist({ ...configuration, portals: { ...configuration.portals, [id]: definition } },
+            editorStatus, 'Portal salvo.', find('save-portal'))) {
             editor.close();
-            feedback(portalStatus, project ? 'Portal salvo e autorizado no projeto.' : 'Portal salvo.');
+            feedback(portalStatus, 'Portal salvo.');
         }
     });
 
     function confirmDelete(id) {
         deleting = id;
         feedback(find('delete-status'));
-        find('delete-message').textContent = `Excluir o portal “${configuration.portals[id].label}” e revogar seus acessos nos projetos?`;
+        find('delete-message').textContent = `Excluir o portal “${configuration.portals[id].label}”?`;
         deleteDialog.showModal();
     }
 
     find('delete-portal').addEventListener('click', async () => {
         if (!deleting) return;
         const id = deleting;
-        const candidate = structuredClone(configuration);
-        delete candidate.portals[id];
-        for (const item of Object.values(candidate.projects)) item.portals = item.portals.filter((portal) => portal !== id);
-        if (await persist(candidate, find('delete-status'), 'Portal excluído.', find('delete-portal'), () => {
-            for (const draft of grantDrafts.values()) draft.portals = draft.portals.filter((portal) => portal !== id);
-        })) {
+        const portals = { ...configuration.portals };
+        delete portals[id];
+        if (await persist({ ...configuration, portals }, find('delete-status'), 'Portal excluído.', find('delete-portal'))) {
             deleteDialog.close();
             feedback(portalStatus, 'Portal excluído.');
         }

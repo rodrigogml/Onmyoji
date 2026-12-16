@@ -491,21 +491,9 @@ class _Handler(BaseHTTPRequestHandler):
         resource = PROJECT_PATH.fullmatch(path)
         browser = getattr(gateway, "browser", None)
         if self.command == "GET":
-            browser_config = None
-            if browser and browser.configuration.path.is_file():
-                from ..mcp.browser.configuration import BrowserError
-
-                try:
-                    browser_config = browser.configuration.load()
-                except BrowserError:
-                    pass
             if resource:
-                project = store.projects.get(owner, resource[1])
-                return 200, {"project": browser.project_access(project, browser_config) if browser_config else project}
-            projects = store.projects.list(owner)
-            if browser_config:
-                projects = [browser.project_access(item, browser_config) for item in projects]
-            return 200, {"projects": projects, "default_workspace": str(gateway.settings.project)}
+                return 200, {"project": store.projects.get(owner, resource[1])}
+            return 200, {"projects": store.projects.list(owner), "default_workspace": str(gateway.settings.project)}
         fields = self._json()
         if path == PROJECT_BROWSER_PATH:
             if "workspace" not in fields or fields.keys() - {"workspace", "after"}:
@@ -962,7 +950,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _handle_browser_tool(self):
         from ..mcp.browser.configuration import BrowserError
 
-        if self.command != "POST" or not self.server.conversations_enabled:
+        if self.command != "POST" or not self.server.gateway.settings.app_server_enabled:
             self._error(404, "not_found")
             return
         authorization = self.headers.get_all("Authorization", [])
@@ -1084,7 +1072,7 @@ class WebConversationsServer:
     def start(self):
         host, port = self.server.server_address
         browser = getattr(self.server.gateway, "browser", None)
-        if browser is not None and self.server.conversations_enabled:
+        if browser is not None and self.server.gateway.settings.app_server_enabled:
             browser.port = port
         self.thread.start()
         if self.server.tasks is not None:
@@ -1157,7 +1145,15 @@ def start_web_conversations(gateway):
         admin_panel = admin.is_file() and admin.resolve() == admin
         maintenance = not conversations and (gateway.store.web.attachments.maintenance_pending()
                                              or (app_server and gateway.store.web.thread_operations_pending()))
-        if conversations or admin_panel:
+        browser_enabled = False
+        if app_server and not (conversations or admin_panel) and (browser := getattr(gateway, "browser", None)):
+            from ..mcp.browser.configuration import BrowserError
+
+            try:
+                browser_enabled = browser.configuration.load()["enabled"]
+            except BrowserError:
+                gateway._diagnostic("browser.unavailable", reason="invalid_configuration")
+        if conversations or admin_panel or browser_enabled:
             server = WebConversationsServer(gateway, conversations_enabled=conversations, maintenance_pending=maintenance)
             server.start()
             return server
