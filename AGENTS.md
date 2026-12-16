@@ -6,13 +6,15 @@ Esta é a base comum e versionada do Onmyōji. Ela fornece o daemon, os scripts 
 
 Os arquivos da base — `onmyoji-daemon/`, `setupOnmyoji.py`, `docs/` e os recursos na raiz — pertencem ao projeto `Onmyoji`. Melhorias reutilizáveis da base devem ser desenvolvidas neste repositório e publicadas no seu remoto (`origin`). As fontes de skills específicas da instância ficam em `shikigami-skills/` e podem ser versionadas pelo repositório próprio do Shikigami.
 
-`configs/`, `skills/`, `sessions/`, `state/`, `log/`, `tmp/` e diretórios equivalentes são locais e não versionados. Nunca coloque segredos, tokens, credenciais, bancos de conversas, logs ou staging em fontes versionáveis.
+`configs/` guarda configurações da instância e material privado escolhido pelo operador. `state/` guarda estado operacional persistente, incluindo bancos e seus arquivos auxiliares, registros, locks, índices e pacotes instalados. `tmp/` é reservado a dados descartáveis. Nunca versione segredos nem estado operacional.
 
 O workspace do agente é externo ao `CODEX_HOME`. Arquivos de trabalho, saídas, anexos temporários e dados de atividade devem permanecer no workspace configurado, nunca em `configs/` nem em `shikigami-skills/`.
 
 ## Artefatos temporários
 
-`tmp/` é o único local temporário do repositório. Todo arquivo transitório, saída de compilação, cache ou banco de teste criado durante desenvolvimento, testes ou execução local deve ficar dentro dele; nunca crie diretórios temporários na raiz, em `configs/`, em `shikigami-skills/` ou em qualquer outra pasta do repositório. Testes devem usar `tmp_path` ou `TemporaryDirectory` já configurados para `tmp/`; não devem escolher o diretório temporário padrão do sistema nem criar caminhos próprios. Execute a suíte com `python -B -m pytest` para que o interpretador não grave bytecode fora de `tmp/`. Estado operacional persistente pertence a `configs/` ou ao workspace do Shikigami, conforme sua finalidade. `tmp/` é ignorado pelo Git e pode ser removido integralmente.
+`tmp/` é o único local temporário do repositório. Todo arquivo transitório, saída de compilação, cache ou banco de teste criado durante desenvolvimento, testes ou execução local deve ficar dentro dele; nunca crie diretórios temporários na raiz, em `configs/`, em `shikigami-skills/` ou em qualquer outra pasta do repositório. Testes devem usar `tmp_path` ou `TemporaryDirectory` já configurados para `tmp/`; não devem escolher o diretório temporário padrão do sistema nem criar caminhos próprios. Execute a suíte com `python -B -m pytest` para que o interpretador não grave bytecode fora de `tmp/`. `tmp/` é ignorado pelo Git e pode ser removido integralmente.
+
+Antes de adicionar ou mudar um gravador, consulte [Armazenamento da instância](docs/state-layout.md) e use o caminho canônico em `onmyoji_daemon.state_layout`. Se já houver dados em outro local, altere os leitores e gravadores, migre com o serviço parado e cubra a preservação de dados, a ausência de novas gravações em `configs/` e as colisões com testes. A exclusão pelo Git é uma proteção adicional.
 
 ## GitHub
 

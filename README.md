@@ -104,12 +104,12 @@ Onmyōji/
 Cada Shikigami é uma instância derivada da base, com repositório e `CODEX_HOME` próprios. As fontes de suas skills ficam em `shikigami-skills/`; já informações dependentes da máquina, credenciais, logs e artefatos de trabalho permanecem fora das fontes versionadas.
 
 ```text
-Shikigami-<Nome>/       # Repositório e CODEX_HOME da instância
+Shikigami-<Nome>/       # Repositório da instância, identificado por ONMYOJI_ROOT
 ├── AGENTS.md           # Regras específicas do Shikigami
 ├── README.md           # Documentação da instância
 ├── instructions.md     # Objetivos, tom e limites
 ├── shikigami-skills/   # Fontes das skills próprias
-├── configs/            # Estado e segredos locais (ignorado pelo Git)
+├── configs/            # Configuração e credenciais privadas
 │   └── shikigami/skills.toml # Habilitação local das skills próprias
 └── config.toml         # Defaults locais do Codex (ignorado pelo Git)
 Shikigami-<Nome>-Work/  # Workspace externo e não versionado
@@ -120,7 +120,8 @@ Shikigami-<Nome>-Work/  # Workspace externo e não versionado
 | --- | --- |
 | `AGENTS.md`, `README.md` e `instructions.md` | Definem, respectivamente, regras, documentação e instruções próprias da instância; são versionados pelo repositório particular do Shikigami. |
 | `shikigami-skills/` | Mantém as fontes de skills criadas especificamente para a instância. |
-| `configs/` | Guarda referências locais, perfis efetivos, estado operacional e segredos; nunca deve ser enviado ao Git. |
+| `configs/` | Guarda preferências, perfis e credenciais privadas da instância. |
+| `state/` | Guarda bancos operacionais, pacotes instalados e o `CODEX_HOME` nativo em `state/sessions/codex/`. |
 | `configs/shikigami/skills.toml` | Registra localmente quais skills próprias estão habilitadas para projeção no workspace. |
 | `Shikigami-<Nome>-Work/.agents/skills/` | Contém cópias reparáveis das skills habilitadas; não é fonte de verdade nem deve ser versionado. |
 
@@ -133,7 +134,7 @@ Uma instância utiliza duas áreas distintas: a pasta do repositório, onde o On
 
 | Local | Finalidade |
 | --- | --- |
-| `Shikigami-<Nome>/` | É a pasta do repositório da instância e seu `CODEX_HOME`. Ela reúne a base recebida do Onmyōji, os arquivos versionáveis da instância e as superfícies locais necessárias para operar o agente. Não deve ser usada como área de produção de arquivos do trabalho cotidiano. |
+| `Shikigami-<Nome>/` | É a raiz da instância (`ONMYOJI_ROOT`). Ela reúne a base recebida do Onmyōji, os arquivos versionáveis da instância e as superfícies locais necessárias para operar o agente. Não deve ser usada como área de produção de arquivos do trabalho cotidiano. |
 | `Shikigami-<Nome>-Work/` | É o workspace externo do agente. Nele, o Shikigami pode criar, editar e organizar os arquivos dos projetos em que trabalha, quando essa capacidade estiver habilitada por suas configurações. Essa pasta não pertence ao repositório nem ao `CODEX_HOME`. |
 
 Em resumo, a pasta do repositório define **quem é e como funciona** o Shikigami; a pasta `-Work` é o local onde ele pode **executar o trabalho**. A configuração da instância determina se o agente pode usar esse workspace e sob quais limites.
@@ -201,7 +202,7 @@ Depois de preparar a instância, o instalador apresenta a escolha do assistente.
 
 O navegador exige PHP CLI 8.1 ou superior com sessões, `proc_open` e hash de senhas. Se o instalador não encontrar uma versão compatível, ele oferece a instalação quando houver um método disponível. A confirmação usa `[s/N]`. Pressionar Enter recusa a oferta e volta à escolha do assistente. Se a instalação falhar, você pode continuar pelo console.
 
-No Windows, o instalador baixa o ZIP oficial do PHP, verifica o SHA-256 e guarda a cópia em `configs/web-runtime/php/` sem alterar o `PATH`. Se o Microsoft Visual C++ Redistributable estiver ausente, o instalador informa esse pré-requisito. No Linux, usa os pacotes da distribuição e pede privilégios administrativos quando necessários.
+No Windows, o instalador baixa o ZIP oficial do PHP, verifica o SHA-256 e guarda a cópia em `state/web-runtime/php/` sem alterar o `PATH`. Se o Microsoft Visual C++ Redistributable estiver ausente, o instalador informa esse pré-requisito. No Linux, usa os pacotes da distribuição e pede privilégios administrativos quando necessários.
 
 O assistente web inicia um servidor temporário em `127.0.0.1`. Abra a URL exibida no terminal e entre com o usuário `onmyoji` e a senha temporária informada. Antes de avançar, crie o usuário e a senha do administrador do painel.
 

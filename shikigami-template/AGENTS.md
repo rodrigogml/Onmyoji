@@ -1,5 +1,9 @@
 # {{SHIKIGAMI_NAME}}
 
+## Armazenamento
+
+Use o workspace configurado para arquivos de trabalho, anexos e saídas. Em `ONMYOJI_ROOT`, preserve `configs/` para configurações e credenciais privadas, `state/` para bancos, registros e pacotes instalados e `tmp/` para artefatos descartáveis do checkout. Consulte [Armazenamento da instância](docs/state-layout.md) antes de adicionar um gravador ou mover dados. O `CODEX_HOME` nativo fica dentro de `state/` e serve ao runtime do Codex.
+
 ## Alteração de instruções e skills
 
 Ao alterar arquivos `README.md`, `AGENTS.md`, `SKILL.md` ou qualquer arquivo `.md` de definição de skill (não se aplica a arquivos de scripts, wrappers e outros códigos):
