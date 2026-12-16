@@ -157,7 +157,7 @@ def wait_idle(gateway):
         assert gateway.workers_changed.wait_for(lambda: not gateway.workers, timeout=3)
 
 
-def test_delegated_task_uses_project_workspace_and_one_conversation(web_gateway, tmp_path):
+def test_delegated_task_uses_project_workspace_and_one_conversation(web_gateway, tmp_path, monkeypatch):
     gateway, app = web_gateway
     owner = "a" * 64
     project_workspace = tmp_path / "project"
@@ -189,6 +189,11 @@ def test_delegated_task_uses_project_workspace_and_one_conversation(web_gateway,
         start = next(fields for method, fields in app.calls if method == "thread/start")
         token = start["developerInstructions"].split("run_token: ", 1)[1].splitlines()[0]
         assert token not in turn["input"][0]["text"]
+        monkeypatch.setattr("onmyoji_daemon.agent_notification.monitor.web_recipient", lambda _root: {"id": owner})
+        preview = gateway.handle("telegram.instructions.preview", {"channel": "web", "conversation": history["attempts"][0]["conversation"]})
+        assert preview["redacted"] is True
+        assert token not in json.dumps(preview)
+        assert preview["text"] == start["developerInstructions"].replace(f"run_token: {token}", "run_token: [oculto]")
         assert tasks.rpc("tasks.complete", {"run_token": token, "summary": "Conferi os valores."}) == {"state": "completed"}
         assert tasks.repository.get(owner, item["id"])["closed_at"]
         assert app.turns == 1
@@ -196,7 +201,7 @@ def test_delegated_task_uses_project_workspace_and_one_conversation(web_gateway,
         service.close()
 
 
-def test_project_workspace_is_applied_to_thread_turn_and_sandbox(web_gateway, tmp_path):
+def test_project_workspace_is_applied_to_thread_turn_and_sandbox(web_gateway, tmp_path, monkeypatch):
     gateway, app = web_gateway
     owner = "a" * 64
     original, updated = tmp_path / "original", tmp_path / "updated"
@@ -204,6 +209,7 @@ def test_project_workspace_is_applied_to_thread_turn_and_sandbox(web_gateway, tm
     updated.mkdir()
     project = gateway.store.projects.create(owner, "Projeto", workspace=str(original), instructions="Use a pasta indicada.")
     conversation = gateway.store.web_create(owner, project_id=project["id"])["id"]
+    gateway.store.web_update_preferences(owner, conversation, revision=1, instructions="Confira as datas.")
     gateway_id = "web:" + conversation
     initial_request = app.request
     unloads = []
@@ -229,6 +235,10 @@ def test_project_workspace_is_applied_to_thread_turn_and_sandbox(web_gateway, tm
     assert str(original) not in turns[1]["sandboxPolicy"]["writableRoots"]
     assert "[PROJETO" in starts[1]["developerInstructions"]
     assert "Use a pasta indicada." in starts[1]["developerInstructions"]
+    monkeypatch.setattr("onmyoji_daemon.agent_notification.monitor.web_recipient", lambda _root: {"id": owner})
+    preview = gateway.handle("telegram.instructions.preview", {"channel": "web", "conversation": conversation})
+    assert "Confira as datas." in preview["text"]
+    assert all(params["developerInstructions"] == preview["text"] for params in starts)
     assert turns[0]["threadId"] == turns[1]["threadId"] and unloads == [turns[0]["threadId"]]
     history = gateway.store.web_history(owner, conversation)["messages"]
     assert [record["text"] for record in history] == ["Primeiro pedido", "Resposta 1", "Próximo pedido", "Resposta 2"]

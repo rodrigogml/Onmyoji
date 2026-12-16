@@ -295,6 +295,8 @@ import { initializeDaemon } from './daemon-controls.js';
 
     function currentDestination() {
         const section = currentSection();
+        const instructionFile = document.querySelector('[data-developer-instructions]')?.dataset.file;
+        if (section === 'developer-instructions' && instructionFile) return `${section}:${instructionFile}`;
         const notes = document.querySelector('#portal-view [data-notes-location]')?.dataset.notesLocation;
         if (section === 'notas' && notes) return `${section}:${notes}`;
         const schedules = document.getElementById('portal-view')?.dataset.schedulesLocation;
@@ -317,6 +319,7 @@ import { initializeDaemon } from './daemon-controls.js';
                 : `${section}:${url.searchParams.get('schedules_page') || '1'}:${url.searchParams.get('schedule') || ''}`;
         }
         const identifier = section === 'keepass' ? url.searchParams.get('profile')
+            : section === 'developer-instructions' ? url.searchParams.get('file')
             : section === 'skills' ? url.searchParams.get('skill')
             : section === 'notas' ? (url.searchParams.get('notas_view') === 'lixeira' ? 'lixeira'
                 : /^[0-9a-f]{32}$/.test(url.searchParams.get('nota') ?? '') ? url.searchParams.get('nota') : null)
@@ -333,6 +336,28 @@ import { initializeDaemon } from './daemon-controls.js';
     let notesEditor;
     let notesHistoryIndex;
     let notesLocation;
+    let instructionsView;
+    let instructionsEditor;
+    let instructionsLocation;
+    let instructionsHistoryIndex;
+
+    async function initializeInstructions(view) {
+        if (instructionsView === view) return;
+        instructionsEditor?.destroy();
+        instructionsEditor = undefined;
+        instructionsView = view;
+        const workspace = view?.querySelector('[data-developer-instructions]');
+        if (!workspace) return;
+        instructionsLocation = location.href;
+        instructionsHistoryIndex = window.navigation?.currentEntry?.index;
+        try {
+            const { mountDeveloperInstructions } = await import(workspace.dataset.module);
+            if (instructionsView !== view || !workspace.isConnected) return;
+            instructionsEditor = mountDeveloperInstructions(workspace, document.querySelector('script[type="importmap"]')?.nonce || '');
+        } catch {
+            if (workspace.isConnected) workspace.querySelector('[data-instructions-status]').textContent = 'Não foi possível carregar Developer Instructions. Recarregue a página.';
+        }
+    }
 
     async function initializeNotes(view) {
         if (notesView === view) return;
@@ -488,15 +513,20 @@ import { initializeDaemon } from './daemon-controls.js';
     async function navigate(url, push) {
         const view = document.getElementById('portal-view');
         const previousDestination = currentDestination();
-        const editor = skillsEditor ?? notesEditor;
+        const editor = skillsEditor ?? notesEditor ?? instructionsEditor;
         const destination = urlDestination(url);
         if (push && notesEditor && destination === previousDestination) return;
-        if (destination !== previousDestination && editor?.isDirty() && !await editor.confirmLeave()) {
+        if ((destination !== previousDestination || editor === instructionsEditor) && editor?.isDirty() && !await editor.confirmLeave()) {
             if (!push && skillsEditor === editor) restoreSkillsLocation(editor);
             if (!push && notesEditor === editor) {
                 const index = window.navigation?.currentEntry?.index;
                 if (index >= 0 && notesHistoryIndex >= 0 && index !== notesHistoryIndex) history.go(notesHistoryIndex - index);
                 else history.pushState(history.state, '', notesLocation);
+            }
+            if (!push && instructionsEditor === editor) {
+                const index = window.navigation?.currentEntry?.index;
+                if (index >= 0 && instructionsHistoryIndex >= 0 && index !== instructionsHistoryIndex) history.go(instructionsHistoryIndex - index);
+                else history.pushState(history.state, '', instructionsLocation);
             }
             return;
         }
@@ -590,6 +620,7 @@ import { initializeDaemon } from './daemon-controls.js';
             localizeScheduleTimes(next);
             void initializeSkills(next);
             void initializeNotes(next);
+            void initializeInstructions(next);
             const historyHeading = next.querySelector('#schedule-history-title');
             if (historyHeading) {
                 historyHeading.focus({ preventScroll: true });
@@ -1009,11 +1040,11 @@ import { initializeDaemon } from './daemon-controls.js';
     });
     document.addEventListener('submit', (event) => {
         const form = event.target;
-        const editor = skillsEditor ?? notesEditor;
+        const editor = skillsEditor ?? notesEditor ?? instructionsEditor;
         if (form.matches('.admin-logout') && editor?.isDirty()) {
             event.preventDefault();
             void editor.confirmLeave().then((accepted) => {
-                if (accepted && (skillsEditor ?? notesEditor) === editor && form.isConnected) form.submit();
+                if (accepted && (skillsEditor ?? notesEditor ?? instructionsEditor) === editor && form.isConnected) form.submit();
             });
             return;
         }
@@ -1154,6 +1185,7 @@ import { initializeDaemon } from './daemon-controls.js';
     localizeScheduleTimes(initialView);
     void initializeSkills(initialView);
     void initializeNotes(initialView);
+    void initializeInstructions(initialView);
     const afterPaint = () => requestAnimationFrame(() => requestAnimationFrame(() =>
         checkForUpdates(currentSection() === 'git' ? 'screen' : 'header')));
     if (document.readyState === 'complete') afterPaint();

@@ -2,7 +2,7 @@ import { showPortalNotification } from './portal-notifications.js';
 import { bindPanelResize } from './panel-resize.js';
 import { button, dialog, element, leafName, normalizeLink } from './skills-editor-dom.js';
 import { showFileDiffDialog } from './file-diff.js';
-import { applyMarkdownAction, blockStyleMenu, withEditorIcon } from './skills-editor-tools.js';
+import { applyMarkdownAction, askMarkdownLink, blockStyleMenu, withEditorIcon } from './skills-editor-tools.js';
 import { attachFileEditor, fileBlockStyle, findInFile, formatActions, formatFileSelection, linkAt, scrollToMarkdownHeading, switchFileEditorMode } from './skills-markdown.js';
 import { mountReview } from './skills-review.js';
 import { mountFileTree } from './skills-tree.js';
@@ -349,11 +349,7 @@ export function mountSkills(root, { onLocationChange = () => {} } = {}) {
     }
 
     async function editLink(file, kind, selection, label, url = '') {
-        const value = await dialog(root, {
-            title: kind === 'image' ? 'Imagem Markdown' : 'Link Markdown',
-            controls: [{ name: 'label', label: kind === 'image' ? 'Texto alternativo' : 'Texto do link', value: label },
-                { name: 'url', label: 'Endereço ou caminho relativo', value: url }], confirm: 'Inserir',
-        });
+        const value = await askMarkdownLink(root, kind, label, url);
         if (!value || !editor || editing !== file) return;
         formatFileSelection(editor, kind, value, selection);
     }

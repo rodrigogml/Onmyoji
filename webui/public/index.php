@@ -28,6 +28,7 @@ $skillsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'skills' && array_
 $notesApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'notas' && array_key_exists('api', $_GET);
 $daemonApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'daemon' && ($_GET['api'] ?? null) === 'daemon';
 $memoryApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-memory' && ($_GET['api'] ?? null) === 'memory';
+$instructionsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'developer-instructions' && array_key_exists('api', $_GET);
 $signaturePrepare = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-email' && ($_GET['signature_prepare'] ?? null) === '1';
 $emailMonitorEditor = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-email' && array_key_exists('monitor_editor', $_GET);
 if (!$conversationApi && !$opensMiniApp && !in_array($path, ['/', '/index.php'], true)) {
@@ -42,14 +43,14 @@ if (!$conversationApi && !$memoryApi && !in_array($method, ['GET', 'HEAD', 'POST
     exit;
 }
 
-if (!$conversationApi && !$skillsApi && !$notesApi && !$memoryApi && !$opensMiniApp && isset($_GET['asset'])) {
+if (!$conversationApi && !$skillsApi && !$notesApi && !$memoryApi && !$instructionsApi && !$opensMiniApp && isset($_GET['asset'])) {
     require_once __DIR__ . '/../src/skin.php';
     skinPublicAsset($root, skinLoad($root), $_GET['asset'], $method);
 }
 
 require __DIR__ . '/../src/auth.php';
 requireWebAdministrator(
-    $root, $secure, $method, $conversationApi || $skillsApi || $notesApi || $daemonApi || $memoryApi || $signaturePrepare || $emailMonitorEditor,
+    $root, $secure, $method, $conversationApi || $skillsApi || $notesApi || $daemonApi || $memoryApi || $instructionsApi || $signaturePrepare || $emailMonitorEditor,
     $opensMiniApp ? '/apps/' . $miniAppLaunch[1] : null,
 );
 
@@ -75,6 +76,10 @@ if ($conversationApi) {
 }
 require __DIR__ . '/../src/skills.php';
 require __DIR__ . '/../src/portal.php';
+if ($instructionsApi) {
+    require __DIR__ . '/../src/developer-instructions.php';
+    handleDeveloperInstructions($root, $method, $secure, $_GET['api']);
+}
 if ($memoryApi) {
     require __DIR__ . '/../src/mcp-memory.php';
     handleMcpMemoryApi($root, $method);
@@ -129,6 +134,7 @@ $sections = [
     'audio' => ['label' => 'Áudio', 'group' => 'Geral', 'icon' => 'microphone', 'menu' => 'settings'],
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Geral', 'icon' => 'safe', 'menu' => 'settings'],
     'codex' => ['label' => 'Codex CLI', 'group' => 'Geral', 'icon' => 'agent', 'menu' => 'settings'],
+    'developer-instructions' => ['label' => 'Developer Instructions', 'group' => 'Geral', 'icon' => 'file', 'menu' => 'settings'],
     'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Geral', 'icon' => 'cloudflare', 'menu' => 'settings'],
     'hosts' => ['label' => 'Hosts da aplicação', 'group' => 'Geral', 'icon' => 'globe', 'menu' => 'settings'],
     'skills' => ['label' => 'Skills', 'group' => 'Geral', 'icon' => 'skills', 'menu' => 'settings'],
@@ -692,9 +698,15 @@ $updateNotice = null;
 $updateGuide = null;
 $revision = '';
 $enabled = $isPublicationSettings || $isChannelMedia || $isMcpProfileSection
-    || in_array($section, ['visao-geral', 'skin', 'codex', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-browser', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
+    || in_array($section, ['visao-geral', 'skin', 'codex', 'developer-instructions', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-browser', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
+    case 'developer-instructions':
+        $instructionSource = $_GET['file'] ?? '';
+        if (!is_string($instructionSource) || !preg_match('/\A[a-z-]{1,32}\z/', $instructionSource)) {
+            $instructionSource = '';
+        }
+        break;
     case 'notas':
         $enabled = true;
         break;

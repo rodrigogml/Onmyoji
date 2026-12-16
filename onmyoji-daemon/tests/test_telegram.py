@@ -978,6 +978,33 @@ def test_resuming_a_revised_thread_preserves_its_context_and_updates_the_audit_h
     assert calls[0][0] == "thread/resume" and row[0] == "thread-old" and row[1] != "outdated"
 
 
+def test_instructions_preview_uses_the_selected_telegram_conversation_without_writing(tmp_path):
+    data = tmp_path / "configs/daemon/services/telegram"
+    write_settings(tmp_path, data)
+    gateway = Gateway(Settings.load(tmp_path, data))
+    conversation = "group:-99"
+    gateway._channel_register(conversation, "Grupo de teste", 9)
+    expired = 1.0
+    gateway.database.execute("INSERT INTO conversations(chat_id,updated_at,reply_mode,voice_expires_at) VALUES (?,0,'audio',?)",
+                             (conversation, expired))
+    gateway.database.commit()
+    calls = []
+
+    class Client:
+        def request(self, method, params):
+            calls.append((method, params))
+            return {"thread": {"id": "test-thread"}}
+
+    preview = gateway.handle("telegram.instructions.preview", {"channel": "telegram", "conversation": conversation})
+    assert gateway.database.execute("SELECT reply_mode FROM conversations WHERE chat_id=?", (conversation,)).fetchone() == ("audio",)
+    assert "Resposta final: text." in preview["text"]
+    metadata = {"conversation_kind": "group", "source_trust": "OWNER", "has_text": True}
+    assert gateway._app_thread(conversation, Client(), metadata) == "test-thread"
+    assert gateway._app_thread(conversation, Client(), metadata) == "test-thread"
+    assert [method for method, _params in calls] == ["thread/start", "thread/resume"]
+    assert all(params["developerInstructions"] == preview["text"] for _method, params in calls)
+
+
 def test_transient_thread_resume_failure_preserves_the_thread_for_retry(tmp_path):
     data = tmp_path / "configs" / "daemon" / "services" / "telegram"; write_settings(tmp_path, data)
     gateway = Gateway(Settings.load(tmp_path, data)); gateway.database.execute("INSERT INTO conversations(chat_id, updated_at, codex_thread_id) VALUES (?, ?, ?)", ("9", 0, "thread-old")); gateway.database.commit()

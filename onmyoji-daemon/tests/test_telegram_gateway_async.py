@@ -201,8 +201,8 @@ def lab(tmp_path, monkeypatch):
     instance.contacts = SimpleNamespace(owners=lambda: {9, 10}, observe_owner_language=lambda _user: False)
     capabilities = SimpleNamespace(supports=lambda feature: feature in {"steering", "subagents", "post_turn"}, input_supported=lambda _kind: True)
     instance.capabilities = capabilities
-    launch = SimpleNamespace(synchronize_shikigami_skills=lambda: False, synchronize_shikigami_agents=lambda: False, developer_instructions=lambda: "Instruções da instância")
-    monkeypatch.setattr(telegram_execution.CodexLaunch, "from_system", lambda _root: launch)
+    monkeypatch.setattr(telegram_execution.CodexLaunch, "synchronize_shikigami_skills", lambda _launch: False)
+    monkeypatch.setattr(telegram_execution.CodexLaunch, "synchronize_shikigami_agents", lambda _launch: False)
     monkeypatch.setattr(telegram_execution.CapabilitySet, "from_instance", lambda *_args, **_kwargs: capabilities)
     monkeypatch.setattr(telegram_execution, "mcp_reconciliation_pending", lambda _root: False)
     value = SimpleNamespace(gateway=instance, api=instance.api, client=instance.app_server, tmp=tmp_path)

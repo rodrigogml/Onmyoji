@@ -98,21 +98,15 @@ class TasksService:
             if attempt["state"] == "pending":
                 self.repository.observe(identifier, "failed", conversation=conversation, reason=str(error))
 
-    def instructions(self, conversation):
-        """Mantém o token da tentativa nas instruções internas da sua conversa."""
+    def instruction_block(self, conversation):
+        from ..channel_instructions import delegated_task_block
+
         if not conversation.startswith("web:"):
-            return ""
+            return delegated_task_block()
         with self.repository.lock:
             attempt = self.repository.db.execute(
                 "SELECT token FROM attempts WHERE conversation=?", (conversation.removeprefix("web:"),)).fetchone()
-        if attempt is None:
-            return ""
-        return ("\n\n[TAREFA DELEGADA]\nAplique as instruções de execução e as regras de aceite. "
-                "Quando precisar de informação do usuário, peça na conversa e registre a espera com tasks.await_user. "
-                "Para apresentar a baixa, chame tasks.complete com um resumo do trabalho de até 300 caracteres. "
-                "Se a ferramenta indicar validação, o usuário confirma na área Tarefas. "
-                "Use este run_token somente nas ferramentas de Tarefas e nunca o reproduza em mensagens ou arquivos.\n"
-                f"run_token: {attempt['token']}")
+        return delegated_task_block(attempt["token"] if attempt else None)
 
     def assert_project(self, owner, project):
         if project is not None:

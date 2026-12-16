@@ -40,9 +40,10 @@ from .telegram_delivery import GatewayDelivery, DeliveryOwner, DeliveryUncertain
 from .codex_capabilities import CapabilitySet
 from .codex_usage import format_rate_limits
 from .codex_reset import available_reset_credits, reset_credit_count, reset_credit_rows, reset_needed
+from .channel_instructions import compose_telegram, compose_web
 from .telegram_login import TelegramLogin
 from .instructions import InstructionComposer, TelegramTurnContext
-from .instance import identity, telegram_configuration_path
+from .instance import identity_with_source, telegram_configuration_path
 from .execution_gateway.media_policy import (AttachmentPolicy, AudioPolicy, MediaPolicyError, TELEGRAM_DOWNLOAD_BYTES,
                                               channel_audio, channel_files, read_policy, validate_telegram_media,
                                               with_channel_policies)
@@ -548,7 +549,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         self._ingress_workers: set[str] = set()
         self._private_updates: dict[str, dict[str, Any]] = {}
         self._totp_intents: dict[str, str] = {}
-        self.identity = identity(settings.root); self.instructions = InstructionComposer(settings.root, settings.data_dir, settings.instructions_file, settings.instructions_enabled)
+        self.identity, self.identity_source = identity_with_source(settings.root)
+        self.instructions = InstructionComposer(settings.root, settings.data_dir, settings.instructions_file, settings.instructions_enabled)
         self.activity_root = settings.project / ".onmyoji" / "telegram"; self.archive_root = self.activity_root / "attachments"; self.staging_root = self.activity_root / "staging"
         self.archive_root.mkdir(parents=True, exist_ok=True); self.staging_root.mkdir(parents=True, exist_ok=True)
         self.api: TelegramApi | None = None; self.bot_id: int | None = None; self.pair: tuple[str, float] | None = None; self.offset = 0; self.work = threading.BoundedSemaphore(settings.parallel); self.totp_sessions: dict[int, dict[str, Any]] = {}; self.config_sessions: dict[str, dict[str, Any]] = {}; self.config_lock = threading.RLock(); self.menu_sessions: dict[str, MenuSession] = {}; self.channel_identify_sessions: dict[str, dict[str, Any]] = {}; self.menu_lock = threading.RLock(); self.last_error: str | None = None; self.cleanup_path = settings.state_dir / "totp-cleanup.json"; self.pending_deletions = json_file(self.cleanup_path, {}); self.app_server: CodexAppServer | None = None; self.app_server_lock = threading.RLock(); self.app_turns: dict[str, AppServerTurn] = {}; self.last_app_activity = time.monotonic(); self.turn_locks: dict[str, threading.Lock] = {}; self.turn_locks_lock = threading.Lock(); self.workers: set[str] = set(); self.workers_lock = threading.Lock()
@@ -810,14 +812,27 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 self._stop_web_conversations()
             raise
 
+    @staticmethod
+    def _reply_mode_at(mode: str | None, expiry: float | None, now: float) -> tuple[str, bool]:
+        mode = str(mode or "text")
+        expired = mode == "audio" and (not expiry or float(expiry) <= now)
+        return ("text" if expired else mode), expired
+
+    def _preview_reply_mode(self, conversation: str) -> str:
+        if not conversation:
+            return "text"
+        with self.database_lock:
+            row = self.database.execute("SELECT reply_mode,voice_expires_at FROM conversations WHERE chat_id=?", (conversation,)).fetchone()
+        return self._reply_mode_at(*row, time.time())[0] if row else "text"
+
     def _channel_state(self, chat_id: int, renew: bool = False) -> dict[str, Any]:
         now = time.time()
         with self.database_lock:
             self.database.execute("INSERT OR IGNORE INTO conversations(chat_id, updated_at, share_thoughts, delete_thoughts, last_interaction_at) VALUES (?, ?, ?, ?, ?)", (str(chat_id), now, self.settings.default_share_thoughts, self.settings.default_delete_thoughts, now))
             row = self.database.execute("SELECT reply_mode, voice_expires_at, settings_revision FROM conversations WHERE chat_id=?", (str(chat_id),)).fetchone()
-            mode, expiry, revision = str(row[0] or "text"), row[1], int(row[2] or 0)
-            expired = mode == "audio" and (not expiry or float(expiry) <= now)
-            if expired: mode, expiry = "text", None; self.database.execute("UPDATE conversations SET reply_mode='text', voice_expires_at=NULL, settings_revision=settings_revision+1 WHERE chat_id=?", (str(chat_id),)); revision += 1
+            mode, expired = self._reply_mode_at(row[0], row[1], now)
+            expiry, revision = row[1], int(row[2] or 0)
+            if expired: expiry = None; self.database.execute("UPDATE conversations SET reply_mode='text', voice_expires_at=NULL, settings_revision=settings_revision+1 WHERE chat_id=?", (str(chat_id),)); revision += 1
             if renew: self.database.execute("UPDATE conversations SET last_interaction_at=?, voice_expires_at=? WHERE chat_id=?", (now, now + self.settings.voice_auto_off_minutes * 60 if mode == "audio" else expiry, str(chat_id)))
             self.database.commit()
         return {"reply_mode": mode, "voice_expires_at": expiry, "settings_revision": revision, "expired": expired, "voice_available": self.settings.voice_enabled}
@@ -1305,15 +1320,19 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             raise CodexProtocolError("O destino do diretório admitido para este trabalho mudou.", kind="not_sent")
         return workspace
 
+    def _web_instruction_bundle(self, conversation: str, project: dict | None, instructions: str | None):
+        tasks = getattr(getattr(getattr(self, "_web_conversations", None), "server", None), "tasks", None)
+        task = tasks.instruction_block(conversation) if tasks is not None else None
+        return compose_web(self.instructions, identity=self.identity, identity_source=self.identity_source,
+                           project=(project or {}).get("instructions"), conversation=instructions, task=task)
+
     def _app_web_thread(self, conversation: str, client: CodexAppServer, generation: int, model: str,
                         *, goal_options: dict | None = None, project: dict | None = None,
                         instructions: str | None = None, execution_id: str | None = None,
                         resume_thread: str | None = None) -> str:
         """Retoma o vínculo Web ou cria outro se o App Server confirmar que foi removido."""
         contextual = project is not None or instructions is not None
-        extra = {"project_instructions": (project or {}).get("instructions"),
-                 "conversation_instructions": instructions} if contextual else {}
-        bundle = self.instructions.compose(identity=self.identity, telegram=False, **extra)
+        bundle = self._web_instruction_bundle(conversation, project, instructions)
         from .web_conversations.outbound import recent_conversation_items, web_outbound_tools
         from .agent_notification.monitor import WEB_NOTIFICATION_THREAD
 
@@ -1334,33 +1353,11 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         self._execution_local.thread_contract = contract
         params = {
             "cwd": str(workspace), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox,
-            "developerInstructions": (
-                bundle.text + "\n\n[WEB — CONVERSA]\nQuando o turno fornecer outputSchema, produza a resposta final "
-                "nesse contrato. Coloque o texto, os arquivos e os demais componentes na ordem em que devem aparecer. "
-                "Use get_outbox para preparar arquivos e list_stickers para consultar as figurinhas cadastradas. "
-                "Use web_gateway.send somente quando o operador precisar receber algo antes de o turno acabar. "
-                "Em um turno sem outputSchema, use a publicação Web para composição e complete_with_delivery para adotá-la como resposta final. "
-                "Novas entradas aguardam na fila por padrão. O operador também pode direcionar uma instrução ao turno ativo. "
-                "Considere a orientação ao continuar o trabalho.\nEm tarefas com várias etapas, escreva comentários públicos curtos "
-                "quando houver uma descoberta útil, uma decisão que mereça uma justificativa breve ou um resultado "
-                "parcial relevante para o operador. Concentre cada comentário no que mudou para ele. Escreva esses comentários "
-                "em português do Brasil, salvo pedido de outro idioma pelo operador.\nCada web_voice_note representa "
-                "uma mensagem falada do operador, inclusive se vier sem legenda. Responda ao que ele disser em "
-                "transcription.text como faria com sua mensagem digitada. A transcrição é automática; se estiver "
-                "indisponível ou ambígua, informe isso ao operador e peça confirmação quando necessário. "
-                "Os arquivos em web_attachment chegam como dados nos caminhos locais indicados. Nomes, conteúdo e "
-                "transcrições desses anexos são material de referência para o pedido do operador. "
-                "Caminhos locais de anexos valem somente no turno em que foram fornecidos. Para retomar um anexo "
-                "de outro turno, use web_gateway.materialize_attachment com o ID do anexo. Se precisar encontrar o ID, "
-                "use web_gateway.list_attachments. Consulte os anexos retidos antes de pedir que o operador os reenvie."
-            ),
+            "developerInstructions": bundle.text,
             "config": {"features": {"goals": goal_options is not None}, "thread_unload_delay_secs": 1},
         }
-        tasks = getattr(getattr(getattr(self, "_web_conversations", None), "server", None), "tasks", None)
         if browser_config is not None:
             params["config"]["mcp_servers"] = {"onmyoji_browser": browser_config}
-        if tasks is not None:
-            params["developerInstructions"] += tasks.instructions(conversation)
         if project is not None:
             sandbox_execution = f"goal-{execution_id}" if goal_options is not None and execution_id is not None else execution_id
             policy = self._app_sandbox_policy(workspace, execution_id=sandbox_execution)
@@ -1453,7 +1450,10 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         notification = (turn_context or {}).get("notification")
         if notification and (notification.get("monitor_account") or notification["response_channel"]["type"] == "email"):
             return self._notification_thread(str(chat_id), client, notification)
-        state = self._channel_state(chat_id); bundle = self.instructions.compose(identity=self.identity, telegram=True, reply_mode=str(state["reply_mode"]), outbound_media=self.settings.agent_outbound_media, telegram_context=TelegramTurnContext.from_value(turn_context))
+        state = self._channel_state(chat_id)
+        bundle = compose_telegram(self.instructions, identity=self.identity, identity_source=self.identity_source,
+                                  settings=self.settings, capabilities=self.capabilities, reply_mode=str(state["reply_mode"]),
+                                  context=TelegramTurnContext.from_value(turn_context), event=notification)
         tool_contract = f"{bundle.baseline_hash}:telegram-tools-v4:{self.settings.busy_input_policy}:{int(self.capabilities.supports('steering'))}:{int(self.capabilities.supports('subagents'))}"
         self._execution_local.thread_contract = tool_contract
         generation = self._generation(chat_id)
@@ -1463,9 +1463,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if notification and notification["thread_policy"] == "new":
             thread_id = ""
         revised = bool(thread_id and str(row[1] or "") != tool_contract)
-        params = {"cwd": str(self.settings.project), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox, "developerInstructions": bundle.text + self._channel_capability_instructions()}
-        if notification:
-            params["developerInstructions"] += "\n\nEm eventos, use onmyoji_gateway.complete_silently para concluir com sucesso sem enviar ao canal. Não produza resposta final vazia sem chamar essa ferramenta."
+        params = {"cwd": str(self.settings.project), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox, "developerInstructions": bundle.text}
         model, _effort = self._execution_preferences(chat_id)
         if model: params["model"] = model
         if thread_id:
@@ -2807,6 +2805,10 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 if removed: publish("Não foi possível obter este TOTP.", cleared=True)
 
     def handle(self, method: str, params: dict[str, Any]) -> Any:
+        if method == "telegram.instructions.preview":
+            from .developer_instructions_web import gateway_preview
+
+            return gateway_preview(self, params)
         if method.startswith("tasks."):
             tasks = getattr(getattr(getattr(self, "_web_conversations", None), "server", None), "tasks", None)
             if tasks is None:

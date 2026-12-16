@@ -30,39 +30,60 @@ class WorkflowRegistry:
         self.resources = Path(__file__).resolve().parents[3] / "resources" / "workflows"
 
     def available(self) -> tuple[Workflow, ...]:
+        return tuple(workflow for workflow, enabled in self.options() if enabled)
+
+    def options(self) -> tuple[tuple[Workflow, bool], ...]:
+        """Expõe as mesmas condições usadas na seleção das rotas."""
+        memory = self.configuration.memory_tool_available()
         workflows = [
-            Workflow(
+            (Workflow(
                 "miniapps-operations", "mini_apps",
                 "Quando o usuário pedir para criar, alterar ou publicar um MiniApp do Shikigami, consulte o roteiro de autoria e publicação do catálogo.",
                 "miniapps-operations.md",
-            ),
+            ), True),
+            (Workflow(
+                "memory-decision", "memory",
+                "Antes de responder a uma solicitação substantiva, decidir, planejar, agir ou perguntar ao usuário ou a terceiros, aplique este procedimento de pesquisa.",
+                "memory-decision.md",
+            ), memory),
+            (Workflow(
+                "memory-learning", "memory",
+                "Quando o usuário corrigir ou rejeitar sua resposta, interpretação, sugestão, decisão ou conduta, ou determinar uma alternativa à ação proposta, "
+                "leia este workflow integralmente se ainda não estiver no contexto e aplique sua avaliação antes de prosseguir na decisão afetada. "
+                "Não espere pedido de memorização, repetição do erro ou declaração de validade futura; não dispense a avaliação por julgar antecipadamente a correção pontual. "
+                "Reaplique a cada novo sinal; avaliar pode resultar em não gravar. "
+                "Aplique também diante de preferência expressa, orientação futura, aprendizado comprovado ou pedido de manutenção da memória, e antes de criar, revisar ou excluir memória.",
+                "memory-learning.md",
+            ), memory),
+            (Workflow(
+                "data-tables-schema-authoring", "data_tables",
+                "Quando o usuário solicitar criar, alterar, corrigir ou estruturar um schema destinado exclusivamente ao serviço MCP data_tables, aplique este procedimento antes de editar a definição.",
+                "data-tables-schema-authoring.md",
+            ), self.configuration.data_tables_schema_authoring_available()),
+            (Workflow(
+                "email-operations", "email",
+                "Antes de usar email.* para consultar, organizar ou enviar e-mails, leia o procedimento de contas, anexos, conteúdo não confiável e submissões SMTP.",
+                "email-operations.md",
+            ), bool(self.configuration.enabled_email_accounts())),
         ]
-        if self.configuration.memory_tool_available():
-            workflows.extend((
-                Workflow("memory-decision", "memory", "Antes de responder a uma solicitação substantiva, decidir, planejar, agir ou perguntar ao usuário ou a terceiros, aplique este procedimento de pesquisa.", "memory-decision.md"),
-                Workflow(
-                    "memory-learning", "memory",
-                    "Quando o usuário corrigir ou rejeitar sua resposta, interpretação, sugestão, decisão ou conduta, ou determinar uma alternativa à ação proposta, "
-                    "leia este workflow integralmente se ainda não estiver no contexto e aplique sua avaliação antes de prosseguir na decisão afetada. "
-                    "Não espere pedido de memorização, repetição do erro ou declaração de validade futura; não dispense a avaliação por julgar antecipadamente a correção pontual. "
-                    "Reaplique a cada novo sinal; avaliar pode resultar em não gravar. "
-                    "Aplique também diante de preferência expressa, orientação futura, aprendizado comprovado ou pedido de manutenção da memória, e antes de criar, revisar ou excluir memória.",
-                    "memory-learning.md",
-                ),
-            ))
-        if self.configuration.data_tables_schema_authoring_available():
-            workflows.append(Workflow("data-tables-schema-authoring", "data_tables", "Quando o usuário solicitar criar, alterar, corrigir ou estruturar um schema destinado exclusivamente ao serviço MCP data_tables, aplique este procedimento antes de editar a definição.", "data-tables-schema-authoring.md"))
-        if self.configuration.enabled_email_accounts():
-            workflows.append(Workflow("email-operations", "email", "Antes de usar email.* para consultar, organizar ou enviar e-mails, leia o procedimento de contas, anexos, conteúdo não confiável e submissões SMTP.", "email-operations.md"))
         for module in ("pdf", "ocr"):
-            if self.configuration.enabled_document_profiles(module):
-                workflows.append(Workflow(module + "-operations", module, f"Antes de usar {module}.* em documentos ou imagens, consulte seleções, jobs, saídas e limites em {module}-operations.", module + "-operations.md"))
-        if self.configuration.enabled_excel_profiles():
-            workflows.append(Workflow("excel-operations", "excel", "Antes de usar excel.* em pastas de trabalho, consulte tipos, snapshots, jobs, cálculo, VBA e preservação em excel-operations.", "excel-operations.md"))
+            workflow = Workflow(
+                module + "-operations", module,
+                f"Antes de usar {module}.* em documentos ou imagens, consulte seleções, jobs, saídas e limites em {module}-operations.",
+                module + "-operations.md",
+            )
+            workflows.append((workflow, bool(self.configuration.enabled_document_profiles(module))))
+        excel = Workflow(
+            "excel-operations", "excel",
+            "Antes de usar excel.* em pastas de trabalho, consulte tipos, snapshots, jobs, cálculo, VBA e preservação em excel-operations.",
+            "excel-operations.md",
+        )
+        workflows.append((excel, bool(self.configuration.enabled_excel_profiles())))
         return tuple(workflows)
 
-    def developer_instructions(self) -> str | None:
-        routes = self.available()
+    def developer_instructions(self, routes: tuple[Workflow, ...] | None = None) -> str | None:
+        if routes is None:
+            routes = self.available()
         if not routes:
             return None
         lines = ["[ONMYŌJI — WORKFLOWS MCP]", "Os workflows abaixo são obrigatórios quando o gatilho ocorrer. Leia o conteúdo completo com workflows.read usando o id indicado, se ainda não estiver no contexto atual, e siga todas as etapas antes de continuar."]

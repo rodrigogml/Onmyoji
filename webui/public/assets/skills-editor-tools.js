@@ -63,6 +63,14 @@ export async function applyMarkdownAction(root, editor, command, isCurrent) {
     } else formatFileSelection(editor, command);
 }
 
+export function askMarkdownLink(root, kind, label, url = '') {
+    return dialog(root, {
+        title: kind === 'image' ? 'Imagem Markdown' : 'Link Markdown',
+        controls: [{ name: 'label', label: kind === 'image' ? 'Texto alternativo' : 'Texto do link', value: label },
+            { name: 'url', label: 'Endereço ou caminho relativo', value: url }], confirm: 'Inserir',
+    });
+}
+
 export function editorIcon(name) {
     const svg = document.createElementNS(svgNamespace, 'svg');
     for (const [name, value] of Object.entries({ width: '24', height: '24', viewBox: '0 0 24 24', fill: 'none',

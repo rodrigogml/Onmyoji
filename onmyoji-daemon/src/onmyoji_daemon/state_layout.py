@@ -18,7 +18,7 @@ from .codex_storage import move_codex_storage
 
 
 LAYOUT_VERSION = 8
-SETUP_VERSION = "2026.12.15.11"
+SETUP_VERSION = "2026.12.16.0"
 APPS_DIRECTORY = Path("shikigami-miniapps")
 MINIAPPS_STATE = APPS_DIRECTORY / ".state"
 MINIAPPS_TMP = APPS_DIRECTORY / ".tmp"

@@ -27,11 +27,15 @@ def shikigami_agents_path(root: Path) -> Path:
 
 def identity(root: Path) -> str:
     """Retorna a identidade configurada localmente ou um fallback seguro."""
+    return identity_with_source(root)[0]
+
+
+def identity_with_source(root: Path) -> tuple[str, str]:
     try:
         data = tomllib.loads((root.resolve() / "configs" / "onmyoji-system.toml").read_text(encoding="utf-8"))
         value = data.get("shikigami", {}).get("identity", "")
         if isinstance(value, str) and value.strip():
-            return value.strip()
+            return value.strip(), "configs/onmyoji-system.toml · [shikigami].identity"
     except (OSError, tomllib.TOMLDecodeError, AttributeError):
         pass
     name = root.name
@@ -39,4 +43,4 @@ def identity(root: Path) -> str:
         if name.startswith(prefix):
             name = name[len(prefix):]
             break
-    return name.strip() or "Shikigami"
+    return name.strip() or "Shikigami", "Nome da pasta da instância"

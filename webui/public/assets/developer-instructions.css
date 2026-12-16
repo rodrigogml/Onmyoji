@@ -1,0 +1,56 @@
+.instructions-workspace { min-inline-size: 0; }
+.instructions-workspace > .content-panel { grid-column: 1 / -1; min-inline-size: 0; }
+.instructions-filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    align-items: end;
+}
+.instructions-toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.instructions-workspace [hidden] { display: none; }
+.instructions-filters > .instructions-toolbar { grid-column: 1 / -1; }
+.instructions-status { margin: 0 clamp(0.95rem, 1.65vw, 1.65rem); overflow-wrap: anywhere; }
+.instructions-status[data-kind='error'] { color: var(--danger-text); }
+.instructions-steps { margin: 0.25rem clamp(0.7rem, 1.2vw, 1.4rem) 1rem; }
+.instructions-table { width: 100%; }
+.instructions-table :is(th, td) { text-align: start; overflow-wrap: anywhere; }
+.instructions-table thead th:first-child { inline-size: 4.4rem; white-space: nowrap; }
+.instructions-table thead th:nth-child(3) { inline-size: 22%; }
+.instructions-table thead th:last-child { inline-size: clamp(13rem, 28vw, 19.75rem); }
+.instructions-table th[scope='row'] { white-space: normal; }
+.instructions-table .instructions-toolbar { white-space: nowrap; }
+.instructions-path { overflow-wrap: anywhere; }
+.instructions-editor-body { min-inline-size: 0; }
+.instructions-editor-body .cm-scroller { min-block-size: min(55dvh, 27rem); }
+.instructions-dialog { inline-size: min(60rem, calc(100% - 1.5rem)); max-block-size: 88dvh; }
+.instructions-dialog[open] { display: flex; flex-direction: column; }
+.instructions-dialog .form-fields { min-inline-size: 0; }
+.instructions-dialog .form-field-hint { margin: 0; overflow-wrap: anywhere; }
+.instructions-dialog .form-footer { border-block-start: 1px solid var(--border); }
+.instructions-checks { margin: 0; padding-inline-start: 1.25rem; }
+.instructions-checks li + li { margin-block-start: 0.5rem; }
+.instructions-raw {
+    margin: 0;
+    padding: 0.85rem;
+    min-inline-size: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 0.6rem);
+    background: var(--field);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 4;
+}
+
+@media (max-width: 680px) {
+    .instructions-table { display: block; }
+    .instructions-table thead { position: absolute; clip-path: inset(50%); inline-size: 1px; block-size: 1px; overflow: hidden; }
+    .instructions-table tbody { display: grid; gap: 0.5rem; }
+    .instructions-table tbody tr {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        align-items: start;
+        border: 1px solid var(--border);
+        border-radius: var(--radius, 0.6rem);
+    }
+    .instructions-table tbody :is(th, td) { border: 0; }
+    .instructions-table :is(td:nth-child(3), td:nth-child(4)) { grid-column: 2; }
+}

@@ -19,7 +19,7 @@ from .shikigami_skills import ShikigamiSkillMaterializer
 from .shikigami_agents import ShikigamiAgentMaterializer
 from .instructions import InstructionComposer, InstructionError
 from .state_layout import codex_home
-from .instance import identity
+from .instance import identity_with_source
 
 
 APP_SERVER_ARGUMENTS = ("--config", "check_for_update_on_startup=false", "app-server", "--stdio")
@@ -109,24 +109,14 @@ class CodexLaunch:
 
     def developer_instructions(self) -> str:
         """Compõe as instruções comuns a todo ponto de entrada não Telegram."""
-        instructions: Mapping[str, object] = {}
+        return self.instruction_bundle().text
+
+    def instruction_bundle(self):
+        name, source = identity_with_source(self.root)
         try:
-            import tomllib
-            platform = tomllib.loads((self.root / "configs" / "daemon" / "daemon.toml").read_text(encoding="utf-8"))
-            if isinstance(platform.get("instructions"), dict):
-                instructions = platform["instructions"]
-        except (OSError, ValueError, AttributeError):
-            pass
-        try:
-            bundle = InstructionComposer(
-                self.root,
-                self.root / "configs" / "daemon" / "services" / "telegram",
-                str(instructions.get("shikigami_file") or "instructions.md"),
-                bool(instructions.get("enabled", True)),
-            ).compose(identity=identity(self.root), telegram=False)
+            return InstructionComposer.from_instance(self.root).compose(identity=name, identity_source=source, telegram=False)
         except InstructionError as error:
             raise CodexExecutionError(str(error)) from error
-        return bundle.text
 
     def _developer_instruction_override(self) -> str:
         """Codifica a composição como valor TOML aceito por ``codex --config``."""

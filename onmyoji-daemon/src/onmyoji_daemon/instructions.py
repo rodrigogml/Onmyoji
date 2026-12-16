@@ -1,7 +1,8 @@
 """Composição segura das developer instructions do Onmyōji."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import tomllib
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -11,6 +12,45 @@ from .mcp.instructions import McpInstructionRegistry
 
 MAX_SHIKIGAMI_BYTES = 64 * 1024
 MAX_COMPOSED_BYTES = 96 * 1024
+INSTRUCTION_FILES = {
+    "onmyoji": "onmyoji-daemon/resources/instructions/onmyoji.md",
+    "shikigami": "instructions.md",
+    "telegram-mcp": "onmyoji-daemon/resources/instructions/telegram-mcp.md",
+    "telegram-contract": "onmyoji-daemon/resources/instructions/telegram.md",
+}
+WORKFLOW_CONDITIONS = {
+    "mini_apps": "Rota disponível em todas as instâncias.",
+    "memory": "Ferramenta de memória disponível.",
+    "data_tables": "Autoria de schemas de tabelas disponível.",
+    "email": "Pelo menos uma conta de e-mail habilitada.",
+    "pdf": "Pelo menos um perfil PDF habilitado.",
+    "ocr": "Pelo menos um perfil OCR habilitado.",
+    "excel": "Pelo menos um perfil Excel habilitado.",
+}
+
+
+@dataclass(frozen=True)
+class InstructionBlock:
+    key: str
+    title: str
+    source: str
+    condition: str
+    text: str | None = None
+    reason: str = ""
+    separator: str = "\n\n"
+    public_text: str | None = None
+    checks: tuple[tuple[str, bool, str], ...] = ()
+    missing_file: bool = False
+
+
+def _join(blocks: tuple[InstructionBlock, ...], *, public: bool = False) -> str:
+    pieces = []
+    for block in blocks:
+        if block.text is None:
+            continue
+        content = block.public_text if public and block.public_text is not None else block.text
+        pieces.append((block.separator if pieces else "") + content)
+    return "".join(pieces)
 
 
 @dataclass(frozen=True)
@@ -19,6 +59,24 @@ class InstructionBundle:
     baseline_hash: str
     overlay_hash: str
     sources: tuple[str, ...]
+    blocks: tuple[InstructionBlock, ...]
+
+    def append(self, *blocks: InstructionBlock) -> "InstructionBundle":
+        combined = self.blocks + blocks
+        return replace(self, text=_join(combined), blocks=combined)
+
+    def preview(self) -> dict:
+        return {
+            "text": _join(self.blocks, public=True),
+            "redacted": any(block.public_text is not None for block in self.blocks),
+            "blocks": [
+                {"id": block.key, "title": block.title, "source": block.source, "condition": block.condition,
+                 "text": block.public_text if block.public_text is not None else block.text,
+                 "reason": block.reason, "file": INSTRUCTION_FILES.get(block.key), "checks": block.checks,
+                 "missing_file": block.missing_file}
+                for block in self.blocks
+            ],
+        }
 
 
 @dataclass(frozen=True)
@@ -62,22 +120,40 @@ class InstructionComposer:
         self.resources = Path(__file__).resolve().parents[2] / "resources" / "instructions"
         self.instruction_root = self.root
 
+    @classmethod
+    def from_instance(cls, root: Path) -> "InstructionComposer":
+        options = {}
+        try:
+            document = tomllib.loads((root / "configs/daemon/daemon.toml").read_text(encoding="utf-8"))
+            if isinstance(document.get("instructions"), dict):
+                options = document["instructions"]
+        except (OSError, ValueError):
+            pass
+        return cls(root, root / "configs/daemon/services/telegram", str(options.get("shikigami_file") or "instructions.md"),
+                   bool(options.get("enabled", True)))
+
     @staticmethod
     def _read(path: Path, limit: int) -> str:
         try: raw = path.read_bytes()
         except OSError as error: raise InstructionError(f"Não foi possível ler {path.name}: {error}") from error
-        if len(raw) > limit: raise InstructionError(f"{path.name} excede o limite de {limit} bytes.")
+        return InstructionComposer.normalize(raw, path.name, limit)
+
+    @staticmethod
+    def normalize(raw: bytes, name: str, limit: int = MAX_SHIKIGAMI_BYTES) -> str:
+        if len(raw) > limit: raise InstructionError(f"{name} excede o limite de {limit} bytes.")
         try: text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-        except UnicodeDecodeError as error: raise InstructionError(f"{path.name} deve usar UTF-8.") from error
-        if not text.strip(): raise InstructionError(f"{path.name} não pode estar vazio.")
+        except UnicodeDecodeError as error: raise InstructionError(f"{name} deve usar UTF-8.") from error
+        if not text.strip(): raise InstructionError(f"{name} não pode estar vazio.")
         return text.strip()
 
-    def _shikigami(self) -> tuple[str | None, str | None]:
+    def _shikigami(self, draft: str | None = None) -> tuple[str | None, str | None]:
         if not self.enabled: return None, None
         relative = Path(self.shikigami_file or "instructions.md")
         if relative != Path("instructions.md"):
             raise InstructionError("O arquivo de instruções da instância deve ser instructions.md na raiz.")
         candidate = instructions_path(self.root)
+        if draft is not None:
+            return draft, str(candidate)
         if not candidate.is_file():
             return None, None
         if candidate.is_symlink(): raise InstructionError("Links simbólicos não são aceitos para instruções do Shikigami.")
@@ -88,24 +164,54 @@ class InstructionComposer:
 
     def compose(self, *, identity: str, telegram: bool, reply_mode: str = "text", outbound_media: bool = False,
                 telegram_context: TelegramTurnContext | dict[str, object] | None = None,
-                project_instructions: str | None = None, conversation_instructions: str | None = None) -> InstructionBundle:
-        onmyoji = self._read(self.resources / "onmyoji.md", MAX_SHIKIGAMI_BYTES)
-        shikigami, shikigami_path = self._shikigami()
-        parts = ["[ONMYŌJI — INSTRUÇÕES GERAIS]\n" + onmyoji, "[SHIKIGAMI — IDENTIDADE]\nSeu nome é " + identity + ". Ao ser perguntado, identifique-se assim, não como Codex."]
+                project_instructions: str | None = None, conversation_instructions: str | None = None,
+                identity_source: str = "Identidade da instância", web: bool = False,
+                draft: tuple[str, str] | None = None) -> InstructionBundle:
+        override = {draft[0]: draft[1]} if draft else {}
+
+        def markdown(key: str) -> str:
+            return override[key] if key in override else self._read(self.resources / Path(INSTRUCTION_FILES[key]).name, MAX_SHIKIGAMI_BYTES)
+
+        shikigami, shikigami_path = self._shikigami(override.get("shikigami"))
+        parts = [
+            InstructionBlock("onmyoji", "Instruções gerais do Onmyōji", INSTRUCTION_FILES["onmyoji"], "Incluído em todos os canais.",
+                             "[ONMYŌJI — INSTRUÇÕES GERAIS]\n" + markdown("onmyoji")),
+            InstructionBlock("identity", "Identidade do Shikigami", identity_source, "Incluído em todos os canais.",
+                             "[SHIKIGAMI — IDENTIDADE]\nSeu nome é " + identity + ". Ao ser perguntado, identifique-se assim, não como Codex."),
+            InstructionBlock("shikigami", "Instruções particulares", INSTRUCTION_FILES["shikigami"], "Arquivo presente e instruções da instância habilitadas.",
+                             "[SHIKIGAMI — INSTRUÇÕES PARTICULARES]\n" + shikigami if shikigami else None,
+                             "" if shikigami else "Arquivo ausente." if self.enabled else "Instruções da instância desabilitadas.",
+                             missing_file=not shikigami and not instructions_path(self.root).is_file()),
+        ]
         sources = ["onmyoji.md", "identidade"]
-        if shikigami: parts.append("[SHIKIGAMI — INSTRUÇÕES PARTICULARES]\n" + shikigami); sources.append(shikigami_path or "shikigami.md")
-        mcp_instructions = McpInstructionRegistry(McpConfiguration(self.root)).contributions()
-        for contribution in mcp_instructions:
-            parts.append(contribution.content)
-            sources.append(contribution.source)
+        if shikigami_path:
+            sources.append(shikigami_path)
+        contributions, workflows = McpInstructionRegistry(McpConfiguration(self.root)).snapshot(override.get("telegram-mcp"))
+        mcp = {item.source: item.content for item in contributions}
+        parts.append(InstructionBlock("workflows-mcp", "Workflows MCP", "Registro de workflows do daemon",
+                                      "Inclui cada rota de acordo com a disponibilidade do serviço correspondente.", mcp.get("workflows-mcp"),
+                                      checks=tuple((workflow.identifier, active, WORKFLOW_CONDITIONS[workflow.module])
+                                                   for workflow, active in workflows)))
+        parts.append(InstructionBlock("telegram-mcp", "Telegram MCP", INSTRUCTION_FILES["telegram-mcp"], "MCP Telegram habilitado nesta instância.",
+                                      mcp.get("telegram-mcp"), "" if "telegram-mcp" in mcp else "MCP Telegram desabilitado."))
+        sources.extend(mcp)
         for source, instructions in (("PROJETO", project_instructions), ("CONVERSA", conversation_instructions)):
+            if web or instructions:
+                parts.append(InstructionBlock(source.lower(), f"Instruções adicionais de {source.lower()}", f"Configurações de {source.lower()} na Web",
+                                              "Contexto selecionado com o campo Instruções adicionais preenchido.",
+                                              f"[{source} — INSTRUÇÕES ADICIONAIS]\n{instructions}" if instructions else None,
+                                              "" if instructions else "Sem instruções adicionais neste contexto."))
             if instructions:
-                parts.append(f"[{source} — INSTRUÇÕES ADICIONAIS]\n{instructions}")
                 sources.append(source.lower())
         if telegram:
-            parts.append("[TELEGRAM — CONTRATO DE CANAL]\n" + self._read(self.resources / "telegram.md", MAX_SHIKIGAMI_BYTES))
-            parts.append("[TELEGRAM — CAPACIDADES DO CANAL]\nMídia de saída: " + ("permitida." if outbound_media else "não disponível."))
-            parts.append(
+            parts.append(InstructionBlock("telegram-contract", "Contrato do canal Telegram", INSTRUCTION_FILES["telegram-contract"],
+                                          "Conversas e eventos executados pelo canal Telegram.",
+                                          "[TELEGRAM — CONTRATO DE CANAL]\n" + markdown("telegram-contract")))
+            parts.append(InstructionBlock("telegram-media", "Capacidades do canal", "Configuração de mídia do Gateway",
+                                          "Canal Telegram. A permissão de mídia define a cláusula enviada.",
+                                          "[TELEGRAM — CAPACIDADES DO CANAL]\nMídia de saída: " + ("permitida." if outbound_media else "não disponível.")))
+            parts.append(InstructionBlock("telegram-transcription", "Indisponibilidade da transcrição", "Contrato de transcrição do Gateway",
+                "Canal Telegram. A cláusula aplicável depende do motivo recebido no turno.",
                 "[TELEGRAM — INDISPONIBILIDADE DA TRANSCRIÇÃO]\n"
                 "Ao explicar uma transcrição com status=unavailable nos metadados telegram_attachment, use o motivo informado pelo Gateway. "
                 "Para reason=not_configured, responda: O suporte a mensagens de áudio e transcrição não está configurado nesta instância. Envie a mensagem em texto. "
@@ -114,9 +220,9 @@ class InstructionComposer:
                 "Para reason=failed, informe que houve uma falha ao transcrever esse áudio e ofereça enviar a mensagem em texto ou tentar novamente. "
                 "Se o motivo não estiver presente, informe apenas que a transcrição está indisponível, sem presumir falta de configuração. "
                 "Não afirme ter ouvido ou compreendido áudio sem uma transcrição disponível."
-            )
+            ))
             sources.append("telegram.md")
-        baseline = "\n\n".join(parts)
+        baseline = _join(tuple(parts))
         overlay = ""
         if telegram:
             context = TelegramTurnContext.from_value(telegram_context)
@@ -132,6 +238,8 @@ class InstructionComposer:
                 "Entrada: " + ("histórico estruturado da conversa." if context.is_context_snapshot else "mensagem atual."),
                 "Se houver transcrição de voz no conteúdo de entrada, ela é automática e pode conter erros de reconhecimento; confirme termos ambíguos antes de agir.",
             ))
-        text = baseline + ("\n\n" + overlay if overlay else "")
+            parts.append(InstructionBlock("telegram-state", "Estado confiável do turno", "Metadados do Gateway Telegram",
+                                          "Canal Telegram. O texto depende do modo de resposta e dos metadados do turno.", overlay))
+        text = _join(tuple(parts))
         if len(text.encode("utf-8")) > MAX_COMPOSED_BYTES: raise InstructionError("A composição de instruções excede o limite total.")
-        return InstructionBundle(text, self._hash(baseline), self._hash(overlay), tuple(sources))
+        return InstructionBundle(text, self._hash(baseline), self._hash(overlay), tuple(sources), tuple(parts))

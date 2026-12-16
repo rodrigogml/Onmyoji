@@ -565,6 +565,12 @@ class WebConversationRepository:
         with self.store.lock:
             return self._project_snapshot(owner, dict(zip(_CATALOG_FIELDS, self._owned(owner, conversation))))
 
+    def instruction_context(self, owner: str, identifier: str) -> tuple[dict, dict]:
+        """Obtém a mesma configuração de projeto e conversa capturada na admissão de um turno."""
+        with self.store.lock:
+            conversation = dict(zip(_CATALOG_FIELDS, self._owned(owner, identifier)))
+            return conversation, self._execution_context(self._project_snapshot(owner, conversation), conversation)
+
     @staticmethod
     def _execution_context(project, conversation):
         context = {}

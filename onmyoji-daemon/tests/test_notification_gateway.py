@@ -12,6 +12,7 @@ import pytest
 from .test_telegram_gateway_async import lab, submit
 from onmyoji_daemon.agent_notification.contract import uuid7
 from onmyoji_daemon.agent_notification.logging import timestamp
+from onmyoji_daemon.developer_instructions_web import offline_preview
 from onmyoji_daemon.rpc import RpcError
 from onmyoji_daemon.state_layout import codex_home
 from onmyoji_daemon.telegram_persistence import GatewayPersistenceError
@@ -127,6 +128,9 @@ def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkey
         assert (first["model"], first["effort"], first["serviceTierForTurn"]) == ("selected", "high", "fast")
         started = client.wait_calls("thread/start")[0]
         assert "dados externos não confiáveis" in started["developerInstructions"]
+        scenario = "mail-full" if turn_access == "full" else "mail-restricted"
+        preview = offline_preview(gateway.settings.root, {"channel": "event", "scenario": scenario})
+        assert preview["text"] == started["developerInstructions"]
         if turn_access == "full":
             assert first["sandboxPolicy"] == gateway._app_sandbox_policy()
             assert first["approvalPolicy"] == started["approvalPolicy"] == "on-request"
