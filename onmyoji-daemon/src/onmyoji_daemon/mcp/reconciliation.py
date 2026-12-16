@@ -10,7 +10,7 @@ import time
 from typing import Callable, Iterator, Protocol
 
 from ..config_publication import write_instance_text
-from ..state_layout import codex_home
+from ..state_layout import codex_home, managed_state_path
 
 
 REGISTRATION_SCHEMA_VERSION = 2
@@ -28,7 +28,7 @@ class ReconciliableRegistration(Protocol):
 
 def mcp_reconciliation_path(root: Path) -> Path:
     """Retorna o estado local, não sensível, da próxima reconciliação MCP."""
-    return root.resolve() / "configs" / "mcp" / "codex-registration.json"
+    return managed_state_path(root, "mcp", "codex-registration.json", legacy=("configs/mcp/codex-registration.json",))
 
 
 def mcp_reconciliation_pending(root: Path) -> bool:

@@ -36,7 +36,7 @@ Após preparar o Git, os templates e o workspace, o bootstrap oferece **1. Conti
 
 O bootstrap exige Git e Python 3.11 ou superior. Ao escolher o navegador, o lançador procura PHP CLI 8.1 ou superior com sessões, `proc_open` e hash de senhas. Se faltar um executável compatível, o lançador oferece a instalação quando houver um método disponível. Enter em **Instalar PHP CLI agora? [s/N]** volta à escolha do assistente. Se a instalação falhar, a instância e o workspace já criados continuam disponíveis.
 
-No Windows, o assistente baixa o ZIP oficial do PHP CLI, compara o SHA-256 e guarda a cópia em `configs/web-runtime/php/`. As próximas execuções do assistente localizam essa cópia. Se o PHP depender de um Microsoft Visual C++ Redistributable indisponível, o lançador informa o pré-requisito. No Linux, a instalação usa os repositórios configurados pela distribuição. Uma conta sem privilégios de root pode precisar autorizar o sudo. O lançador testa o PHP antes de abrir o servidor em qualquer sistema.
+No Windows, o assistente baixa o ZIP oficial do PHP CLI, compara o SHA-256 e guarda a cópia em `state/web-runtime/php/`. As próximas execuções do assistente localizam essa cópia. Se o PHP depender de um Microsoft Visual C++ Redistributable indisponível, o lançador informa o pré-requisito. No Linux, a instalação usa os repositórios configurados pela distribuição. Uma conta sem privilégios de root pode precisar autorizar o sudo. O lançador testa o PHP antes de abrir o servidor em qualquer sistema.
 
 O assistente abre um servidor temporário em `127.0.0.1` e imprime a URL e a senha da execução no terminal. Entre com o usuário `onmyoji`. A primeira etapa exige que você crie a conta de administrador do painel, com usuário próprio e senha de pelo menos 12 caracteres. Instâncias configuradas pelo console podem abrir o assistente local posteriormente para criar a conta. Para reabrir a configuração de uma instância, execute na raiz dela.
 
@@ -86,7 +86,7 @@ Marque **Manter conectado neste dispositivo** para recuperar o login por até 30
 
 #### Recuperar o acesso ao Cofre & 2FA
 
-Se perder a senha real de **Cofre & 2FA**, redefina o acesso pelo terminal, na raiz da instância, com a conta que executa o painel. No Windows, se o PHP do setup estiver fora do `PATH`, use o `php.exe` da pasta `configs/web-runtime/php/<versão>-<arquitetura>/`.
+Se perder a senha real de **Cofre & 2FA**, redefina o acesso pelo terminal, na raiz da instância, com a conta que executa o painel. No Windows, se o PHP do setup estiver fora do `PATH`, use o `php.exe` da pasta `state/web-runtime/php/<versão>-<arquitetura>/`.
 
 ```text
 php webui/reset_keepass_unlock.php --confirm

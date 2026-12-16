@@ -121,7 +121,7 @@ def test_email_save_reconciles_reserved_schedule_without_overwriting_other_defin
     document["accounts"]["default"] = configured
     config.save_email(document)
     anchor = document["accounts"]["default"]["monitoring"]["activated_at"]
-    schedule = tmp_path / "configs" / "daemon" / "services" / "task-scheduler" / "schedules" / "onmyoji-email-default.toml"
+    schedule = tmp_path / "state" / "daemon" / "services" / "tasks" / "schedules" / "onmyoji-email-default.toml"
     parsed = tomllib.loads(schedule.read_text(encoding="utf-8"))
     assert parsed["managed_by"] == "onmyoji.email-monitor"
     assert parsed["time"] == {"type": "interval", "anchor_at": anchor, "every_seconds": 7200}
@@ -155,7 +155,7 @@ def test_email_save_restores_previous_configuration_when_schedule_publication_fa
     with pytest.raises(McpConfigurationError, match="configuração anterior foi restaurada"):
         config.save_email(document)
 
-    schedule = tmp_path / "configs" / "daemon" / "services" / "task-scheduler" / "schedules" / "onmyoji-email-default.toml"
+    schedule = tmp_path / "state" / "daemon" / "services" / "tasks" / "schedules" / "onmyoji-email-default.toml"
     assert config.email() == previous
     assert not schedule.exists()
 
@@ -416,7 +416,7 @@ def test_oauth_remote_callback_uses_closed_email_adapter_and_preserves_btg(tmp_p
     from onmyoji_daemon.mcp.oauth_broker import McpOAuthBroker, EMAIL_CALLBACK_PATH, EMAIL_INTEGRATION
     broker = McpOAuthBroker(tmp_path, lambda: "https://apps.example.test")
     def adapter(integration, profile, action, **args):
-        if action == "describe": return {"issuer": "https://accounts.google.com", "authorizationEndpoint": "https://accounts.google.com/authorize", "redirectUri": "https://apps.example.test" + EMAIL_CALLBACK_PATH, "binding": "binding", "storage_root": str(tmp_path / "configs/mcp/email")}
+        if action == "describe": return {"issuer": "https://accounts.google.com", "authorizationEndpoint": "https://accounts.google.com/authorize", "redirectUri": "https://apps.example.test" + EMAIL_CALLBACK_PATH, "binding": "binding", "storage_root": str(tmp_path / "state/mcp/email")}
         if action == "start":
             from urllib.parse import urlencode
             return {"authorizationUrl": "https://accounts.google.com/authorize?" + urlencode({"state": args["state"], "redirect_uri": args["redirectUri"], "response_type": "code"}), "expiresIn": 600}

@@ -11,6 +11,7 @@ import time
 from urllib import parse, request
 import webbrowser
 
+from ...state_layout import state_path
 from ..credentials import CredentialError, KeePassCredentialResolver
 from ..credentials.encrypted import database_lock
 from .contracts import EmailError, digest, require
@@ -30,7 +31,7 @@ class EmailOAuth:
         self.credentials = KeePassCredentialResolver(root)
         self.binding = digest({"auth": self.auth, "address": account["address"], "endpoint": {key: value for key, value in endpoint.items() if key != "auth"},
                                "protocols": [value["protocol"] for value in (account.get("incoming"), account.get("smtp")) if value]})
-        self.directory = root / "configs" / "mcp" / "email"
+        self.directory = state_path(root, "mcp", "email")
         self.directory.mkdir(parents=True, exist_ok=True)
         self.lock_file = self.directory / digest([self.auth["credential_profile"], self.auth["credential_entry_path"]])
 

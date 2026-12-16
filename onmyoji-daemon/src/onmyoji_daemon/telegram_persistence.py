@@ -18,6 +18,7 @@ import tomllib
 from typing import Any
 
 from .config_publication import write_instance_bytes, write_instance_text
+from .state_layout import telegram_state_path
 from .telegram_thread_lifecycle import migrate_telegram_thread_lifecycle
 from .telegram_user_schema import migrate_telegram_users
 from .web_conversations.attachments import DEFAULT_ATTACHMENT_BATCH, migrate_web_attachments
@@ -59,7 +60,7 @@ def protect_legacy_gateway(root: Path, configuration: Path) -> None:
     updated, count = re.subn(pattern, lambda match: match[1] + "2", text, count=1)
     if count != 1:
         raise GatewayPersistenceError("Não foi possível preservar a configuração ao atualizar seu esquema.")
-    backup = configuration.with_name("config-before-delegation-v1.toml")
+    backup = telegram_state_path(root) / "config-before-delegation-v1.toml"
     if not backup.exists():
         write_instance_bytes(root, backup, raw)
     write_instance_text(root, configuration, updated)

@@ -506,7 +506,7 @@ def validation(root: Path) -> list[dict[str, str]]:
             ready = profile_name and selected.get("enabled") is True and isinstance(readable, list) and isinstance(writable, list) and any(Path(str(value)).resolve() == staging for value in readable) and any(Path(str(value)).resolve() == staging for value in writable)
             add("ok" if ready else "error", "EccoVox para respostas em áudio", f"Perfil MCP {profile_name!r} pode ler e gravar no staging Telegram: {staging}" if ready else "Abra Configurar respostas em áudio: o setup autoriza automaticamente o staging no perfil MCP EccoVox e no sandbox do agente.")
         except (OSError, tomllib.TOMLDecodeError, AttributeError, KeyError): add("error", "EccoVox para respostas em áudio", "Configure um perfil MCP EccoVox antes de habilitar respostas em áudio.")
-    contacts = root / "configs" / "daemon" / "services" / "telegram" / "contacts.json"
+    contacts = telegram_state_path(root) / "contacts.json"
     try:
         values = json.loads(contacts.read_text(encoding="utf-8")); owners = [item for item in values.get("contacts", []) if isinstance(item, dict) and "owner" in item.get("roles", [])]
         add("ok" if owners else "pending", "Owners pareados", f"{len(owners)} owner(s) autorizado(s)." if owners else "Nenhum owner está pareado; inicie o gateway e escolha Parear owner.")

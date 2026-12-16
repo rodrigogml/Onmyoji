@@ -648,7 +648,7 @@ class SystemSetupTests(unittest.TestCase):
             self.assertIn("check_for_update_on_startup = false", codex)
             self.assertIn('[sandbox_workspace_write]', codex)
             self.assertNotIn("project_directory", codex)
-            registration = json.loads((root / "configs" / "mcp" / "codex-registration.json").read_text(encoding="utf-8"))
+            registration = json.loads((root / "state" / "mcp" / "codex-registration.json").read_text(encoding="utf-8"))
             self.assertTrue(registration["pending"])
 
     def test_invalid_project_path_does_not_replace_saved_system_settings(self) -> None:

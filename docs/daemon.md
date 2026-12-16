@@ -4,6 +4,8 @@ O `onmyoji-daemon` é o único processo residente de uma instância Shikigami. E
 
 Os serviços são registrados pelo código, iniciados como subprocessos locais e administrados por RPC autenticado em loopback. A configuração declarativa — inclusive habilitação desejada — fica em `configs/daemon/`. Endpoint, token efêmero, locks, logs, bancos SQLite, checkpoints e contatos operacionais ficam em `state/daemon/`. O setup versiona esse layout e move o estado legado de modo conservador, sem sobrescrever destinos. Arquivos de atividade do agente nunca ficam no `CODEX_HOME`: o gateway usa `<workspace>/.onmyoji/telegram/`, as saídas de processos agendados usam `<workspace>/.onmyoji/task-scheduler/` e os anexos da checagem automática ficam em `<workspace>/.onmyoji/email-monitor/`.
 
+O [layout de armazenamento](state-layout.md) lista os destinos atuais e a migração de dependências, bancos e registros legados.
+
 Web e Telegram compartilham o armazenamento nativo do Codex em `state/sessions/codex/`. Ao arquivar uma conversa, o App Server move o arquivo da thread de `sessions/` para `archived_sessions/` dentro dessa mesma área de estado. Consulte a [configuração do Codex no setup](setup.md#configuração-e-manutenção) para o layout e a recuperação das definições.
 
 Na inicialização, o supervisor verifica as exclusões do `.gitignore` e procura arquivos operacionais rastreados pelo Git. As pendências aparecem em `state/daemon/runtime/logs/supervisor.log` e a inicialização prossegue normalmente. A sincronização do bloco é responsabilidade do [atualizador](setup.md#configuração-e-manutenção).

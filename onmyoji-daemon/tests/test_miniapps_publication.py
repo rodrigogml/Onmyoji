@@ -108,7 +108,7 @@ def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatc
         def adapter(provider, profile, action, **values):
             assert provider == integration and profile == "test"
             if action == "describe":
-                return {"issuer": issuer, "authorizationEndpoint": endpoint, "redirectUri": origin + callback, "storage_root": str(root / "configs" / "mcp" / OAUTH_ADAPTERS[provider][1]), "binding": "test-binding", "requireIssuer": provider == "btg"}
+                return {"issuer": issuer, "authorizationEndpoint": endpoint, "redirectUri": origin + callback, "storage_root": str(root / "state" / "mcp" / OAUTH_ADAPTERS[provider][1]), "binding": "test-binding", "requireIssuer": provider == "btg"}
             if action == "start":
                 return {"authorizationUrl": endpoint + "?" + urlencode({"state": values["state"], "redirect_uri": values["redirectUri"], "response_type": "code"}), "expiresIn": 60}
             if action == "complete":

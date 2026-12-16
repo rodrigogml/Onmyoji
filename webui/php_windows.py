@@ -73,7 +73,7 @@ def _architecture() -> str | None:
 
 
 def _runtime_directory(root: Path) -> Path:
-    return root / "configs" / "web-runtime" / "php"
+    return root / "state" / "web-runtime" / "php"
 
 
 def windows_php_installation(root: Path) -> str | None:
@@ -82,7 +82,7 @@ def windows_php_installation(root: Path) -> str | None:
     if arch is None or not root.is_dir():
         return None
     return (
-        f"Baixar o pacote oficial do PHP CLI ({arch}) e instalar em configs/web-runtime/php sem alterar o PATH. "
+        f"Baixar o pacote oficial do PHP CLI ({arch}) e instalar em state/web-runtime/php sem alterar o PATH. "
         "O PHP requer o Microsoft Visual C++ Redistributable v14 correspondente."
     )
 
@@ -104,17 +104,19 @@ def windows_php_candidates(root: Path) -> list[Path]:
     if arch is None:
         return []
     candidates = []
-    try:
-        base = _runtime_directory(root.resolve())
-        if base.resolve() != base:
-            return []
-        for package in base.iterdir():
-            version = re.fullmatch(f"({VERSION_PATTERN})-{arch}", package.name)
-            executable = package / "php.exe"
-            if version is not None and _local_executable(executable):
-                candidates.append((_version_key(version[1]), executable))
-    except (OSError, RuntimeError):
-        return []
+    root = root.resolve()
+    # O painel também é a entrada do atualizador que migra a instalação anterior.
+    for base in (_runtime_directory(root), root / "configs/web-runtime/php"):
+        try:
+            if base.resolve() != base:
+                continue
+            for package in base.iterdir():
+                version = re.fullmatch(f"({VERSION_PATTERN})-{arch}", package.name)
+                executable = package / "php.exe"
+                if version is not None and _local_executable(executable):
+                    candidates.append((_version_key(version[1]), executable))
+        except (OSError, RuntimeError):
+            continue
     return [path for _, path in sorted(candidates, key=lambda item: item[0], reverse=True)]
 
 
@@ -235,7 +237,7 @@ def _ensure_local_directory(path: Path) -> None:
 
 
 def _ignore_packages(directory: Path) -> None:
-    # Os templates antigos liberam configs/**. A regra local protege também essas instâncias.
+    # Mantém a cópia privada também em instâncias com regras Git próprias.
     ignore = directory / ".gitignore"
     if ignore.resolve() != ignore or (ignore.exists() and not ignore.is_file()):
         raise WindowsPhpError("unsafe_directory", "A proteção Git da pasta do PHP CLI deve ser um arquivo regular.")
@@ -318,4 +320,4 @@ def install_windows_php(root: Path, validate: Callable[[Path], bool], *, report:
     except WindowsPhpError:
         raise
     except (OSError, RuntimeError) as error:
-        raise WindowsPhpError("installation_failed", "Não foi possível gravar o PHP CLI na configuração da instância.") from error
+        raise WindowsPhpError("installation_failed", "Não foi possível gravar o PHP CLI na área de runtime da instância.") from error

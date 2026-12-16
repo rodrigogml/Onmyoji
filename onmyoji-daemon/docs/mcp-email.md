@@ -117,6 +117,6 @@ O MCP inclui os dois grupos no envelope SMTP. Os endereços de Cc são exibidos 
 
 Os **Remetentes adicionais (De)** ficam em `allowed_senders` e autorizam endereços alternativos para o campo **De**, inclusive em rascunhos. O endereço principal pode ser usado por padrão e a ferramenta pode solicitar um alias por `from_address`. O servidor precisa permitir o envio pelo alias com a credencial SMTP da conta.
 
-Envios usam `request_id` para reconhecer repetição da mesma chamada. O registro `configs/mcp/email/submissions.sqlite3` contém identidade, hash e resultado, sem corpo ou anexos. Estados `accepted` e `partially_accepted` significam aceite pelo servidor SMTP, não entrega ao destinatário. `unknown` indica resultado incerto; a integração não repete automaticamente nem permite usar a mesma chave com conteúdo diferente.
+Envios usam `request_id` para reconhecer repetição da mesma chamada. O registro `state/mcp/email/submissions.sqlite3` contém identidade, hash e resultado, sem corpo ou anexos. Estados `accepted` e `partially_accepted` significam aceite pelo servidor SMTP, não entrega ao destinatário. `unknown` indica resultado incerto; a integração não repete automaticamente nem permite usar a mesma chave com conteúdo diferente.
 
 Falhas de cópia de enviados e remoção do rascunho são informadas independentemente do aceite SMTP. O registro de submissões não é fila de envio nem rastreamento de entrega. Testes usam servidores controlados; a homologação real requer clientes OAuth e contas provisionadas pelo operador.

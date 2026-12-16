@@ -78,7 +78,7 @@ def test_monitor_editor_saves_shared_schedule_and_validates_web_options(tmp_path
         web.dispatch(config, "monitor_save", {**form, "turn_access": "unknown"})
     assert web.dispatch(config, "monitor_save", form)["message"] == "Checagem automática configurada."
     saved = config.email()["accounts"]["conta"]["monitoring"]
-    path = tmp_path / "configs/daemon/services/task-scheduler/schedules/onmyoji-email-conta.toml"
+    path = tmp_path / "state/daemon/services/tasks/schedules/onmyoji-email-conta.toml"
     schedule = tomllib.loads(path.read_text(encoding="utf-8"))
     assert schedule["time"]["every_seconds"] == 1800
     assert saved["response_channel"] == {"type": "web_existing", "value": owner, "conversation": conversation}

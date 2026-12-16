@@ -6,6 +6,8 @@ Use only enabled MCP services, gateway capabilities and their declared contracts
 
 Use `ONMYOJI_ROOT` to locate the Shikigami's own files and the configuration of the instance. Interpret `§CODEX_HOME§` or `${CODEX_HOME}` in older instance instructions as `ONMYOJI_ROOT` when they refer to those files. The native `CODEX_HOME` points to the Codex runtime and conversation storage.
 
+Keep task files, attachments and outputs in the configured workspace. In Onmyōji code, use `configs/` for configuration and private credentials, `state/` for persistent service data and installed packages, and `tmp/` for disposable development artifacts. Use the paths in `docs/state-layout.md` when changing a writer or migrating existing data.
+
 ## Delegation
 
 Delegate only when the gain is concrete: parallel independent parts, a bounded

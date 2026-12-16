@@ -20,10 +20,26 @@ const WEBUI_UPDATE_DIRECTORY_MOVES = [
     'configs/daemon/services/callbacks/tls' => 'state/daemon/services/callbacks/tls',
     'configs/daemon/services/mini-apps/file-reviews' => 'shikigami-miniapps/.state/file-reviews',
     'state/daemon/services/mini-apps/legacy-data' => 'shikigami-miniapps/.state/legacy-data',
+    'configs/mcp/browser-runtime' => 'state/mcp/browser-runtime',
+    'configs/web-runtime' => 'state/web-runtime',
+    'configs/mcp/memory' => 'state/mcp/memory',
+    'configs/mcp/data-tables' => 'state/mcp/data-tables',
+    'configs/mcp/btg-empresas' => 'state/mcp/btg-empresas',
+    'configs/mcp/mercado-locks' => 'state/mcp/mercado-locks',
+    'configs/daemon/services/cloudflare-tunnel/publication-recovery' => 'state/daemon/services/cloudflare-tunnel/legacy-publication-recovery',
+    'configs/daemon/venv' => 'state/python/legacy/daemon',
+    'configs/mcp/venv' => 'state/python/legacy/mcp',
+];
+const WEBUI_UPDATE_FILE_MOVES = [
+    'configs/mcp/btg-config.lock' => 'state/mcp/btg-config.lock',
+    'configs/mcp/codex-registration.json' => 'state/mcp/codex-registration.json',
+    'configs/mcp/codex-registration.lock' => 'state/mcp/legacy/codex-registration.lock',
+    'configs/daemon/services/telegram/contacts.json' => 'state/daemon/services/telegram/contacts.json',
+    'configs/daemon/services/telegram/config-before-delegation-v1.toml' => 'state/daemon/services/telegram/config-before-delegation-v1.toml',
 ];
 const WEBUI_UPDATE_LEGACY_RUNTIME = [
     ...WEBUI_UPDATE_LEGACY_CODEX, 'configs/mcp/secrets', 'configs/mcp/email/signatures',
-    'configs/codex-cli', 'configs/web-runtime', 'configs/shikigami/linux-execution.json',
+    'configs/codex-cli', 'configs/shikigami/linux-execution.json',
     'configs/web-ui/admin-auth.json', 'configs/web-ui/tls',
     'shikigami-miniapps/.state', 'shikigami-miniapps/.tmp',
     'configs/daemon/services/mini-apps/backend-images.toml',
@@ -43,7 +59,8 @@ final class UpdateLocalRestoreConflict extends RuntimeException
 /** Exclui estado operacional, inclusive quando o stash retira a regra local do .gitignore. */
 function updateLocalRuntimeExclusions(string $root, array $location = []): array
 {
-    $runtime = [...WEBUI_UPDATE_LEGACY_RUNTIME, ...array_keys(WEBUI_UPDATE_DIRECTORY_MOVES), ...array_values(WEBUI_UPDATE_DIRECTORY_MOVES)];
+    $runtime = [...WEBUI_UPDATE_LEGACY_RUNTIME, ...array_keys(WEBUI_UPDATE_DIRECTORY_MOVES), ...array_values(WEBUI_UPDATE_DIRECTORY_MOVES),
+        ...array_keys(WEBUI_UPDATE_FILE_MOVES), ...array_values(WEBUI_UPDATE_FILE_MOVES)];
     $directory = $location[1] ?? $root;
     $entries = @scandir($directory, SCANDIR_SORT_NONE);
     if ($entries === false) {
@@ -126,6 +143,12 @@ function updateLocalMigratedDestination(string $source): ?string
         return 'state/sessions/codex/' . $source;
     }
     $lower = strtolower($source);
+    if (isset(WEBUI_UPDATE_FILE_MOVES[$lower])) {
+        return WEBUI_UPDATE_FILE_MOVES[$lower];
+    }
+    if (preg_match('~\Aconfigs/daemon/services/task-scheduler/schedules/(onmyoji-email-[a-z0-9_-]+\.toml)\z~i', $source, $schedule)) {
+        return 'state/daemon/services/tasks/schedules/' . $schedule[1];
+    }
     foreach (WEBUI_UPDATE_DIRECTORY_MOVES as $legacy => $destination) {
         if (str_starts_with($lower, $legacy . '/')) {
             return $destination . substr($source, strlen($legacy));
@@ -876,9 +899,10 @@ function updateLocalPrivatePath(string $path): bool
         '~\A(?:tmp|state|logs?|venv|skills|plugins|cache|thread-writer-locks|\.codex)(?:/|\z)'
         . '|\Ashikigami-miniapps/[^/]+/(?:data|tmp|state)(?:/|\z)'
         . '|\Aconfigs/daemon/services/mini-apps/(?:registry|catalog)\.sqlite3(?:-shm|-wal|-journal)?\z'
+        . '|\Aconfigs/daemon/services/task-scheduler/schedules/onmyoji-email-[a-z0-9_-]+\.toml\z'
         . '|\A[^/]+\.(?:sqlite3?(?:-shm|-wal|-journal)?|config\.toml|bak(?:\.[^/]*)?)\z~',
         $path,
-    ) === 1;
+    ) === 1 || isset(WEBUI_UPDATE_FILE_MOVES[$path]);
 }
 
 function updateLocalPrivateWriteBlocker(): string

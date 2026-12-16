@@ -15,6 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ...state_layout import managed_state_path, state_path
 from ..credentials import CredentialError, KeePassCredentialResolver
 from .configuration import load_configuration, load_profile
 from .exception import MercadoError
@@ -39,7 +40,7 @@ def _digest(value: Any) -> str:
 @contextmanager
 def authorization_lock(root: Path, provider: str, profile: str) -> Iterator[None]:
     """Serializa decisão, renovação e persistência entre processos."""
-    directory = root / "configs" / "mcp" / "mercado-locks"
+    directory = managed_state_path(root, "mcp", "mercado-locks", legacy=("configs/mcp/mercado-locks",))
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / (_digest([provider, profile]) + ".lock")
     with path.open("a+b") as stream:
@@ -124,11 +125,11 @@ class MercadoOAuth:
             raise MercadoError(code, message) from error
 
     def _uncertain_marker(self) -> Path:
-        return self.root / "configs" / "mcp" / "mercado-locks" / (_digest([self.provider, self.profile_name]) + ".uncertain")
+        return state_path(self.root, "mcp", "mercado-locks") / (_digest([self.provider, self.profile_name]) + ".uncertain")
 
     def describe(self) -> dict[str, Any]:
         authorization, _ = ENDPOINTS[self.provider]
-        return {"issuer": urllib.parse.urlsplit(authorization)._replace(path="", query="", fragment="").geturl().rstrip("/"), "authorizationEndpoint": authorization, "redirectUri": self.application["redirect_uri"], "storage_root": str((self.root / "configs" / "mcp" / "mercado").resolve()), "binding": self.binding()}
+        return {"issuer": urllib.parse.urlsplit(authorization)._replace(path="", query="", fragment="").geturl().rstrip("/"), "authorizationEndpoint": authorization, "redirectUri": self.application["redirect_uri"], "storage_root": str(state_path(self.root, "mcp", "mercado")), "binding": self.binding()}
 
     def start(self, state: str, session_id: str, redirect_uri: str) -> dict[str, Any]:
         if self.configured.get("auth_mode", "authorization_code") != "authorization_code":

@@ -72,8 +72,8 @@ comprovação de execução. Nenhum desses métodos movimenta valores.
 
 O MCP não usa o workspace do Codex para estado operacional. Locks locais,
 memória financeira e comprovantes ficam em
-`configs/mcp/btg-empresas/`; os tokens continuam exclusivamente no KDBX.
-Proteja o diretório `configs/` com ACLs e armazenamento apropriados; o SQLite
+`state/mcp/btg-empresas/`; os tokens continuam exclusivamente no KDBX.
+Proteja os diretórios `configs/` e `state/` com ACLs e armazenamento apropriados; o SQLite
 não é criptografado. A conta descoberta não pode ser
 silenciosamente substituída por outra conta/CNPJ/ambiente. Para outro vínculo,
 crie um novo perfil. Uma tela de setup aberta antes do callback não apaga os
@@ -126,11 +126,11 @@ não aprova pagamentos. A API usada não informa aprovador ou horário de cada
 assinatura. `CONFIRMED` fornece evidência de execução observada e ainda pode
 ser seguido de estorno; `PROCESSED` não comprova assinatura humana.
 
-Os registros ficam em `configs/mcp/btg-empresas/memory/payments.sqlite3` e os
-PDFs em `configs/mcp/btg-empresas/memory/receipts/`; locks de credenciais ficam
-em `configs/mcp/btg-empresas/locks/`. Esse estado é interno ao servidor MCP e
+Os registros ficam em `state/mcp/btg-empresas/memory/payments.sqlite3` e os
+PDFs em `state/mcp/btg-empresas/memory/receipts/`; locks de credenciais ficam
+em `state/mcp/btg-empresas/locks/`. Esse estado é interno ao servidor MCP e
 não é devolvido como caminho para o agente. Os backups regulares do Shikigami
-passam, portanto, a concentrar esse estado em `configs/`. O campo `profile` do
+passam, portanto, a concentrar esse estado em `state/`. O campo `profile` do
 registro identifica seu criador, não renomeia
 o perfil MCP atual.
 Tokens, identidade do operador, chaves de idempotência e leases não são

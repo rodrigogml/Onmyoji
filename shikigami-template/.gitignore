@@ -104,6 +104,20 @@
 # Estado e segredos locais em caminhos legados de configuração
 /configs/codex-cli/
 /configs/web-runtime/
+/configs/mcp/browser-runtime/
+/configs/mcp/memory/
+/configs/mcp/data-tables/
+/configs/mcp/btg-empresas/
+/configs/mcp/mercado-locks/
+/configs/daemon/services/cloudflare-tunnel/publication-recovery/
+/configs/daemon/venv/
+/configs/mcp/venv/
+/configs/mcp/btg-config.lock
+/configs/mcp/codex-registration.json
+/configs/mcp/codex-registration.lock
+/configs/daemon/services/telegram/contacts.json
+/configs/daemon/services/telegram/config-before-delegation-v1.toml
+/configs/daemon/services/task-scheduler/schedules/onmyoji-email-*.toml
 /configs/web-ui/admin-auth.json
 /configs/web-ui/tls/
 /configs/shikigami/linux-execution.json

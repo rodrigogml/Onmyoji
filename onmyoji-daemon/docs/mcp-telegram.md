@@ -4,7 +4,7 @@ O módulo `telegram` permite ao agente consultar destinos registrados e enviar t
 
 ## Configuração
 
-Configure o módulo em **Daemon > Gateway Telegram**, incluindo credencial do bot no vault MCP, owners e destinos autorizados. O estado privado e a configuração ficam em `configs/daemon/services/telegram/`.
+Configure o módulo em **Daemon > Gateway Telegram**, incluindo credencial do bot no vault MCP, owners e destinos autorizados. A configuração fica em `configs/daemon/services/telegram/`. Pareamentos e dados de execução ficam em `state/daemon/services/telegram/`.
 
 Ao habilitar o serviço **Gateway Telegram** no setup, o MCP interno publica automaticamente `telegram.list_channels`, `telegram.send`, `telegram.send_location` e `telegram.remove_channel`. Desabilitar o serviço oculta essas ferramentas e bloqueia novas chamadas pelo módulo. Não há perfil ou configuração adicional de publicação em `telegram.*`.
 

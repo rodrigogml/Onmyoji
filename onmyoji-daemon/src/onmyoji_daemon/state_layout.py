@@ -12,17 +12,39 @@ import re
 import shutil
 import stat
 import subprocess
+import tempfile
+import tomllib
 from pathlib import Path
 
 from .codex_storage import move_codex_storage
+from .config_publication import operational_file_mode, publish_file
 
 
-LAYOUT_VERSION = 8
-SETUP_VERSION = "2026.12.16.0"
+LAYOUT_VERSION = 9
+SETUP_VERSION = "2026.12.16.1"
 APPS_DIRECTORY = Path("shikigami-miniapps")
 MINIAPPS_STATE = APPS_DIRECTORY / ".state"
 MINIAPPS_TMP = APPS_DIRECTORY / ".tmp"
 LISTENER_TLS_SERVICES = ("mini-apps", "callbacks")
+SQLITE_COMPANIONS = ("", "-wal", "-shm", "-journal")
+OPERATIONAL_DIRECTORY_MOVES = {
+    "configs/mcp/browser-runtime": "state/mcp/browser-runtime",
+    "configs/web-runtime": "state/web-runtime",
+    "configs/mcp/memory": "state/mcp/memory",
+    "configs/mcp/data-tables": "state/mcp/data-tables",
+    "configs/mcp/btg-empresas": "state/mcp/btg-empresas",
+    "configs/mcp/mercado-locks": "state/mcp/mercado-locks",
+    "configs/daemon/services/cloudflare-tunnel/publication-recovery": "state/daemon/services/cloudflare-tunnel/legacy-publication-recovery",
+    "configs/daemon/venv": "state/python/legacy/daemon",
+    "configs/mcp/venv": "state/python/legacy/mcp",
+}
+OPERATIONAL_FILE_MOVES = {
+    "configs/mcp/btg-config.lock": "state/mcp/btg-config.lock",
+    "configs/mcp/codex-registration.json": "state/mcp/codex-registration.json",
+    "configs/mcp/codex-registration.lock": "state/mcp/legacy/codex-registration.lock",
+    "configs/daemon/services/telegram/contacts.json": "state/daemon/services/telegram/contacts.json",
+    "configs/daemon/services/telegram/config-before-delegation-v1.toml": "state/daemon/services/telegram/config-before-delegation-v1.toml",
+}
 
 
 class StateLayoutError(RuntimeError):
@@ -86,6 +108,18 @@ def daemon_runtime_path(root: Path) -> Path:
 
 def telegram_state_path(root: Path) -> Path:
     return state_path(root, "daemon", "services", "telegram")
+
+
+def managed_state_path(root: Path, *parts: str, legacy: tuple[str, ...] = ()) -> Path:
+    """Evita criar estado vazio em paralelo a um recurso legado que ainda precisa ser migrado."""
+    root = root.resolve()
+    for relative in legacy:
+        if os.path.lexists(root / relative):
+            raise StateLayoutError(f"Conclua a migração do layout de estado. Origem legada preservada: {relative}.")
+    target = state_path(root, *parts)
+    if target.resolve() != target:
+        raise StateLayoutError("O caminho do estado operacional deve ser local e não pode usar redirecionamento.")
+    return target
 
 
 def cloudflare_tunnel_state_path(root: Path) -> Path:
@@ -246,6 +280,79 @@ def migrate_skill_editor_reviews(root: Path) -> bool:
     )
 
 
+def _operational_moves(root: Path) -> list[tuple[Path, Path, bool]]:
+    directories = {(root / source, root / destination): True for source, destination in OPERATIONAL_DIRECTORY_MOVES.items()}
+    files = {(root / source, root / destination): False for source, destination in OPERATIONAL_FILE_MOVES.items()}
+    services = root / "configs/daemon/services"
+    broker = services / "callbacks/oauth/sessions.sqlite3"
+    old_broker = services / "mini-apps/oauth/sessions.sqlite3"
+    canonical_broker = state_path(root, "daemon", "services", "callbacks", "oauth", "sessions.sqlite3")
+    current_broker = broker.exists() or (canonical_broker.exists() and old_broker.exists())
+    for source, destination in (
+        (services / "gateway/listeners.sqlite3", state_path(root, "daemon", "services", "gateway", "listeners.sqlite3")),
+        (broker, canonical_broker),
+        (old_broker, canonical_broker.with_name("mini-apps-legacy.sqlite3") if current_broker else canonical_broker),
+    ):
+        for suffix in SQLITE_COMPANIONS:
+            files[(source.with_name(source.name + suffix), destination.with_name(destination.name + suffix))] = False
+
+    email = root / "configs/mcp/email"
+    if email.is_dir():
+        _check_private_directories((email, *email.parents), "estado de e-mail")
+        for path in email.iterdir():
+            if re.fullmatch(r"[a-f0-9]{64}\.lock", path.name):
+                files[(path, state_path(root, "mcp", "email", path.name))] = False
+
+    schedules = services / "task-scheduler/schedules"
+    if schedules.is_dir():
+        _check_private_directories((schedules, *schedules.parents), "agendamentos de e-mail")
+        for path in schedules.glob("onmyoji-email-*.toml"):
+            _check_operational_move(path, root / "state", False)
+            try:
+                document = tomllib.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as error:
+                raise StateLayoutError(f"Confira o agendamento reservado antes de migrar: {path}.") from error
+            action = document.get("action")
+            if (document.get("managed_by") == "onmyoji.email-monitor" and isinstance(action, dict)
+                    and action.get("type") == "email_check" and path.stem == "onmyoji-email-" + str(action.get("account", ""))):
+                files[(path, state_path(root, "daemon", "services", "tasks", "schedules", path.name))] = False
+
+    return [(source, destination, directory) for (source, destination), directory in (directories | files).items()
+            if os.path.lexists(source)]
+
+
+def _check_operational_move(source: Path, destination: Path, directory: bool) -> None:
+    _check_private_directories((*source.parents, *destination.parents), "estado operacional")
+    if directory:
+        _check_private_directories((source,), "estado operacional")
+    candidates = (source, *source.rglob("*")) if directory else (source,)
+    for path in candidates:
+        info = path.lstat()
+        valid = stat.S_ISREG(info.st_mode) or (directory and stat.S_ISDIR(info.st_mode))
+        if not valid or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise StateLayoutError(f"A migração exige caminhos locais regulares: {path}.")
+
+
+def _move_operational_state(root: Path, migrations: list[tuple[Path, Path, bool]]) -> list[str]:
+    for source, destination, directory in migrations:
+        _check_operational_move(source, destination, directory)
+        if os.path.lexists(destination):
+            raise StateLayoutError(f"A migração preservou os dois caminhos e não pode escolher qual estado manter: {source} e {destination}.")
+    moved = []
+    try:
+        for source, destination, _directory in migrations:
+            if _move(source, destination, atomic=True):
+                moved.append((source, destination))
+    except (OSError, StateLayoutError) as error:
+        try:
+            for source, destination in reversed(moved):
+                _move(destination, source, atomic=True)
+        except (OSError, StateLayoutError) as recovery:
+            raise StateLayoutError(f"A migração parou e requer recuperação dos caminhos preservados: {recovery}") from error
+        raise
+    return [str(source.relative_to(root)) for source, _destination in moved]
+
+
 def migrate(root: Path) -> list[str]:
     """Aplica a versão atual do layout sem descartar estado legado.
 
@@ -257,7 +364,8 @@ def migrate(root: Path) -> list[str]:
     version = saved["layout_version"]
     if version > LAYOUT_VERSION:
         raise StateLayoutError("O estado pertence a uma versão mais nova do Onmyōji; não é seguro continuar.")
-    if version == LAYOUT_VERSION:
+    operational = _operational_moves(root)
+    if version == LAYOUT_VERSION and not operational:
         return []
     if _active(root):
         raise StateLayoutError("Pare o daemon antes de migrar o estado; nenhum arquivo foi movido.")
@@ -312,10 +420,19 @@ def migrate(root: Path) -> list[str]:
             moved.append(str(legacy_tls.relative_to(root)))
     if version < 8:
         moved.extend(_move_miniapps_state(root))
+    moved.extend(_move_operational_state(root, operational))
     marker = {"layout_version": LAYOUT_VERSION, "setup_version": SETUP_VERSION}
     path = version_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(marker, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-    os.replace(temporary, path)
+    staging = root / "tmp"
+    _check_private_directories((staging, path.parent), "marcador do layout")
+    staging.mkdir(exist_ok=True)
+    descriptor, name = tempfile.mkstemp(prefix="state-layout-", dir=staging)
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps(marker, ensure_ascii=False, indent=2) + "\n")
+        publish_file(temporary, path, mode=operational_file_mode(root))
+    finally:
+        temporary.unlink(missing_ok=True)
     return moved

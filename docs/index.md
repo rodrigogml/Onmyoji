@@ -5,6 +5,7 @@ Este índice reúne as referências da base e dos projetos do monorepo.
 | Contexto | Referências |
 | --- | --- |
 | Instalação e interface | [Setup](setup.md), [convenções da interface](setup-interface.md), [runtime Python](runtime-python.md) |
+| Armazenamento | [Configuração, estado e migração da instância](state-layout.md) |
 | Web UI | [Plano de implementação e prévia em PHP](draft/web-ui.md), [instalação pelo navegador](../draft/instalacao-web.md), [plano de Projetos e diretórios de trabalho](draft/projetos-e-workspaces-web.md), [respostas finais por blocos](../onmyoji-daemon/docs/respostas-por-blocos.md) |
 | Daemon | [Administração da instância](daemon.md), [eventos e agendamentos](eventos-agendamentos.md) |
 | Tarefas | [Uso no painel, delegação e operação](../onmyoji-daemon/docs/tasks.md) |

@@ -6,6 +6,8 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+
+from ...state_layout import state_path
 import re
 import time
 from typing import Any
@@ -19,7 +21,7 @@ MONITOR_DEFAULTS = {"pending_interval": 300, "scheduled_interval": 3600, "confir
 @contextmanager
 def configuration_lock(root: Path):
     """Serializa gravações do menu e do callback com trava liberada pelo SO."""
-    path = root / "configs" / "mcp" / "btg-config.lock"
+    path = state_path(root, "mcp", "btg-config.lock")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as stream:
         if stream.tell() == 0:

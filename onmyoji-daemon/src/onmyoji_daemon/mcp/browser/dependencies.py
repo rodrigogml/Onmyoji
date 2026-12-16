@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 
 from ...config_publication import write_instance_text
 from ...runtime import run_with_progress
+from ...state_layout import managed_state_path
 from ..artifacts import reject_links
 from ..runtime import MCP_REQUIREMENT, mcp_runtime_python
 from .configuration import BrowserError
@@ -38,7 +39,7 @@ class BrowserDependencies:
 
     def __init__(self, root: Path):
         self.root = root.resolve()
-        self.directory = self.root / "configs" / "mcp" / "browser-runtime"
+        self.directory = managed_state_path(self.root, "mcp", "browser-runtime", legacy=("configs/mcp/browser-runtime",))
         self.browsers = self.directory / "chromium"
         self.record = self.directory / "installed.json"
 

@@ -11,6 +11,7 @@ import tempfile
 import tomllib
 
 from ...config_publication import publish_instance_file
+from ...tasks import GENERATED_SCHEDULES
 from .contracts import EmailError, require
 
 
@@ -70,10 +71,17 @@ def _active(document: dict) -> dict[str, dict]:
 
 
 def preflight_email_schedules(root: Path, document: dict) -> None:
-    directory = root / "configs" / "daemon" / "services" / "task-scheduler" / "schedules"
+    directory = root / GENERATED_SCHEDULES
+    legacy = root / "configs/daemon/services/task-scheduler/schedules"
+    for path in legacy.glob(SCHEDULE_PREFIX + "*.toml"):
+        if _owned(path, path.stem.removeprefix(SCHEDULE_PREFIX)):
+            raise EmailError("state_layout_pending", "Conclua a migração dos agendamentos de e-mail antes de alterar a configuração.")
     for account in _active(document):
         path = directory / (schedule_id(account) + ".toml")
         if path.exists() and not _owned(path, account):
+            raise EmailError("schedule_collision", f"O agendamento reservado de {account} já existe e não é gerenciado pelo Onmyōji.")
+        previous = legacy / path.name
+        if previous.exists():
             raise EmailError("schedule_collision", f"O agendamento reservado de {account} já existe e não é gerenciado pelo Onmyōji.")
 
 
@@ -100,7 +108,7 @@ def _render(account: str, monitoring: dict) -> str:
 
 
 def reconcile_email_schedules(root: Path, previous: dict, current: dict) -> None:
-    directory = root / "configs" / "daemon" / "services" / "task-scheduler" / "schedules"
+    directory = root / GENERATED_SCHEDULES
     directory.mkdir(parents=True, exist_ok=True)
     preflight_email_schedules(root, current)
     active = _active(current)

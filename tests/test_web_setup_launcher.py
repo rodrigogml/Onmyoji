@@ -48,7 +48,7 @@ def test_uses_installed_php_without_asking_permission(tmp_path, monkeypatch):
 
 def test_uses_managed_php_if_path_finds_an_incompatible_version(tmp_path, monkeypatch):
     old = tmp_path / "old/php.exe"
-    managed = tmp_path / "configs/web-runtime/php/8.5.11-x64/php.exe"
+    managed = tmp_path / "state/web-runtime/php/8.5.11-x64/php.exe"
     monkeypatch.setattr(LAUNCHER.sys, "platform", "win32")
     monkeypatch.setattr(LAUNCHER.shutil, "which", lambda _name: str(old))
     monkeypatch.setattr(LAUNCHER, "windows_php_candidates", lambda root: [managed])
@@ -89,7 +89,7 @@ def test_launches_windows_server_with_the_new_private_php(tmp_path, monkeypatch)
     public.mkdir(parents=True)
     (public / "setup.php").touch()
     (web / "setup_router.php").touch()
-    php = tmp_path / "configs/web-runtime/php/8.5.11-x64/php.exe"
+    php = tmp_path / "state/web-runtime/php/8.5.11-x64/php.exe"
     monkeypatch.setattr(LAUNCHER, "ROOT", tmp_path)
     monkeypatch.setattr(LAUNCHER.sys, "platform", "win32")
     monkeypatch.setattr(LAUNCHER, "find_php", lambda _root: None)

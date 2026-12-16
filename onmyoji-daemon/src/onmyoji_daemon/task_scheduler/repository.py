@@ -13,7 +13,7 @@ from . import SORT_FIELDS
 from .calendar import initial_at, instant, iso, latest_due, next_at, validate_rule
 from .contracts import validate_definition
 from ..agent_notification.contract import uuid7
-from ..mcp.email.scheduling import MANAGED_BY
+from ..mcp.email.scheduling import MANAGED_BY, SCHEDULE_PREFIX as EMAIL_SCHEDULE_PREFIX
 from ..rpc import RpcError
 from ..tasks import SCHEDULE_PREFIX
 from ..telegram_persistence import GatewayStore
@@ -31,7 +31,7 @@ def definition_paths(directory: Path, generated: Path | None = None):
         except FileNotFoundError:
             continue
         for path in entries:
-            if source == generated and not path.name.startswith(SCHEDULE_PREFIX):
+            if source == generated and not path.name.startswith((SCHEDULE_PREFIX, EMAIL_SCHEDULE_PREFIX)):
                 continue
             if (path.suffix.casefold() == ".toml" and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", path.stem)
                     and path.is_file()):
@@ -45,7 +45,9 @@ def read_definition(path, workspace, now, script_timeout_seconds, *, generated=F
     value = validate_definition(tomllib.loads(path.read_text(encoding="utf-8")), workspace, now, script_timeout_seconds)
     action = value["action"]
     if generated and action["type"] != "delegated_task":
-        raise RpcError("O catálogo operacional é reservado aos disparos de Tarefas.", "invalid_schedule")
+        if (action["type"] != "email_check" or value.get("managed_by") != MANAGED_BY
+                or path.stem != EMAIL_SCHEDULE_PREFIX + action["account"]):
+            raise RpcError("O catálogo operacional é reservado aos disparos de Tarefas e de e-mail.", "invalid_schedule")
     if action["type"] == "delegated_task" and path.stem != SCHEDULE_PREFIX + action["task_id"]:
         raise RpcError("Identificador reservado de Tarefas inválido.", "invalid_schedule")
     return value

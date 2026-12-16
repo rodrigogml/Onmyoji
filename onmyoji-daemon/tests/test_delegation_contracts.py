@@ -245,7 +245,7 @@ def test_config_upgrade_preserves_bytes_backup_and_is_idempotent(tmp_path):
     original = 'schema_version = 1 # configuração atual\r\n\r\n[telegram]\r\nvault_profile = "fixture"\r\n'.encode("utf-8")
     configuration.write_bytes(original)
     protect_legacy_gateway(tmp_path, configuration)
-    backup = configuration.with_name("config-before-delegation-v1.toml")
+    backup = (tmp_path / "state/daemon/services/telegram/config-before-delegation-v1.toml")
     assert backup.read_bytes() == original
     assert configuration.read_bytes() == original.replace(b"schema_version = 1", b"schema_version = 2", 1)
     assert not configuration.read_bytes().startswith(b"\xef\xbb\xbf")
@@ -269,7 +269,7 @@ def test_failed_config_publication_keeps_original_backup_and_cleans_staging(tmp_
     with pytest.raises(PermissionError):
         protect_legacy_gateway(tmp_path, configuration)
     assert configuration.read_bytes() == original
-    assert configuration.with_name("config-before-delegation-v1.toml").read_bytes() == original
+    assert (tmp_path / "state/daemon/services/telegram/config-before-delegation-v1.toml").read_bytes() == original
     assert list((tmp_path / "tmp").glob("gateway-config-*")) == []
 
 
@@ -304,7 +304,7 @@ def test_config_upgrade_refuses_unknown_or_non_preservable_version(tmp_path, con
     with pytest.raises(GatewayPersistenceError):
         protect_legacy_gateway(tmp_path, configuration)
     assert configuration.read_bytes() == configuration_bytes
-    assert not configuration.with_name("config-before-delegation-v1.toml").exists()
+    assert not (tmp_path / "state/daemon/services/telegram/config-before-delegation-v1.toml").exists()
 
 
 def test_terminal_output_recovery_delivers_without_model_and_without_duplicate(contract_gateway, monkeypatch):

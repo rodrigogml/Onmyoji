@@ -135,6 +135,86 @@ def test_migrate_accepts_orphaned_lock(tmp_path: Path):
     assert (tmp_path / "state/daemon/runtime/supervisor.lock").exists()
 
 
+def test_v9_moves_packages_and_service_data_and_keeps_declarative_configuration(tmp_path):
+    marker = state_layout.version_path(tmp_path)
+    marker.parent.mkdir()
+    marker.write_text('{"layout_version": 8}', encoding="utf-8")
+    moves = {
+        "configs/mcp/browser-runtime/packages-example/package.py": "state/mcp/browser-runtime/packages-example/package.py",
+        "configs/web-runtime/php/8.5.11-x64/php.exe": "state/web-runtime/php/8.5.11-x64/php.exe",
+        "configs/mcp/memory/instructions.sqlite3": "state/mcp/memory/instructions.sqlite3",
+        "configs/mcp/memory/instructions.sqlite3-wal": "state/mcp/memory/instructions.sqlite3-wal",
+        "configs/mcp/data-tables/table.sqlite3": "state/mcp/data-tables/table.sqlite3",
+        "configs/mcp/btg-empresas/memory/payments.sqlite3": "state/mcp/btg-empresas/memory/payments.sqlite3",
+        "configs/mcp/codex-registration.json": "state/mcp/codex-registration.json",
+        "configs/daemon/services/telegram/contacts.json": "state/daemon/services/telegram/contacts.json",
+        "configs/daemon/services/gateway/listeners.sqlite3": "state/daemon/services/gateway/listeners.sqlite3",
+        "configs/daemon/services/gateway/listeners.sqlite3-shm": "state/daemon/services/gateway/listeners.sqlite3-shm",
+        "configs/daemon/services/callbacks/oauth/sessions.sqlite3": "state/daemon/services/callbacks/oauth/sessions.sqlite3",
+        "configs/daemon/services/mini-apps/oauth/sessions.sqlite3": "state/daemon/services/callbacks/oauth/mini-apps-legacy.sqlite3",
+    }
+    for relative in moves:
+        source = tmp_path / relative
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(relative.encode())
+    configurations = (tmp_path / "configs/mcp/browser.json", tmp_path / "configs/mcp/memory.toml")
+    for configuration in configurations:
+        configuration.write_bytes(b"config declarativa")
+    schedule = tmp_path / "configs/daemon/services/task-scheduler/schedules/onmyoji-email-conta.toml"
+    schedule.parent.mkdir(parents=True)
+    content = b'managed_by = "onmyoji.email-monitor"\n[action]\ntype = "email_check"\naccount = "conta"\n'
+    schedule.write_bytes(content)
+    manual = schedule.with_name("manual.toml")
+    manual.write_bytes(b"manual")
+
+    migrate(tmp_path)
+
+    for source, destination in moves.items():
+        assert not (tmp_path / source).exists()
+        assert (tmp_path / destination).read_bytes() == source.encode()
+    assert not schedule.exists()
+    assert (tmp_path / "state/daemon/services/tasks/schedules" / schedule.name).read_bytes() == content
+    assert manual.read_bytes() == b"manual"
+    assert all(configuration.read_bytes() == b"config declarativa" for configuration in configurations)
+    assert migrate(tmp_path) == []
+
+
+def test_current_layout_detects_returned_legacy_data_and_preflights_all_collisions(tmp_path):
+    migrate(tmp_path)
+    first = tmp_path / "configs/mcp/browser-runtime/installed.json"
+    first.parent.mkdir(parents=True)
+    first.write_text("browser", encoding="utf-8")
+    legacy = tmp_path / "configs/mcp/memory/instructions.sqlite3"
+    current = tmp_path / "state/mcp/memory/instructions.sqlite3"
+    for path, content in ((legacy, b"legacy"), (current, b"current")):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(content)
+
+    with pytest.raises(StateLayoutError, match="preservou os dois caminhos"):
+        migrate(tmp_path)
+
+    assert first.read_bytes() == b"browser"
+    assert legacy.read_bytes() == b"legacy"
+    assert current.read_bytes() == b"current"
+
+
+def test_current_layout_repairs_reintroduced_browser_packages(tmp_path):
+    from onmyoji_daemon.mcp.browser.dependencies import BrowserDependencies
+
+    migrate(tmp_path)
+    legacy = tmp_path / "configs/mcp/browser-runtime/installed.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"{}")
+    with pytest.raises(StateLayoutError, match="Conclua a migração"):
+        BrowserDependencies(tmp_path)
+
+    assert migrate(tmp_path) == [str(legacy.parent.relative_to(tmp_path))]
+    dependencies = BrowserDependencies(tmp_path)
+    assert dependencies.record == tmp_path / "state/mcp/browser-runtime/installed.json"
+    assert dependencies.record.read_bytes() == b"{}"
+    assert not legacy.exists()
+
+
 @pytest.mark.parametrize("previous_version", [0, 1])
 def test_migrate_preserves_tunnel_operations_and_configuration(tmp_path: Path, previous_version: int):
     source = tmp_path / "configs/daemon/services/cloudflare-tunnel/operations.json"

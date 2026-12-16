@@ -161,9 +161,9 @@ def test_synchronized_rules_exclude_legacy_task_dispatches(repository):
         write(repository, path, b"test")
 
     assert synchronize_gitignore(repository, template=template)
-    assert git(repository, "check-ignore", "--", legacy, email, manual).decode().splitlines() == [legacy]
+    assert git(repository, "check-ignore", "--", legacy, email, manual).decode().splitlines() == [legacy, email]
     git(repository, "add", "--", schedule_dir)
-    assert git(repository, "ls-files", "--", schedule_dir).decode().splitlines() == [email, manual]
+    assert git(repository, "ls-files", "--", schedule_dir).decode().splitlines() == [manual]
 
 
 def test_only_mini_app_sources_enter_git(repository):

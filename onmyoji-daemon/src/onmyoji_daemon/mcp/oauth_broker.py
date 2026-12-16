@@ -16,6 +16,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from ..state_layout import managed_state_path, state_path
+
 
 class OAuthError(ValueError):
     """Erro funcional sanitizado, sem valores recebidos de provedores."""
@@ -64,11 +66,10 @@ class McpOAuthBroker:
     def __init__(self, root: Path, public_origin: Callable[[], str | tuple[str, ...]]):
         self.root = root.resolve()
         self.public_origin = public_origin
-        services = self.root / "configs" / "daemon" / "services"
-        current = services / "callbacks" / "oauth" / "sessions.sqlite3"
-        legacy = services / "mini-apps" / "oauth" / "sessions.sqlite3"
-        self.path = legacy if not current.exists() and legacy.exists() else current
-        ensure(self.path.resolve().is_relative_to(self.root / "configs"), "Estado OAuth deve permanecer em configs.")
+        self.path = managed_state_path(self.root, "daemon", "services", "callbacks", "oauth", "sessions.sqlite3",
+                                       legacy=("configs/daemon/services/callbacks/oauth/sessions.sqlite3",
+                                               "configs/daemon/services/mini-apps/oauth/sessions.sqlite3"))
+        ensure(self.path.resolve() == self.path, "Estado OAuth deve permanecer em state/.")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         with self.connection() as con:
@@ -122,7 +123,7 @@ class McpOAuthBroker:
             value = urllib.parse.urlsplit(metadata[field])
             ensure(value.scheme == "https" and bool(value.hostname) and not value.username and not value.password and not value.fragment, "URI OAuth inválida")
         declared = Path(metadata[location]).resolve()
-        expected = self.root / "configs" / "mcp" / OAUTH_ADAPTERS[integration][1]
+        expected = state_path(self.root, "mcp", OAUTH_ADAPTERS[integration][1])
         ensure(declared == expected.resolve(), "Estado OAuth MCP inválido")
         matches = metadata["redirectUri"] in callbacks
         return {**metadata, "callbackUrl": metadata["redirectUri"] if matches else callbacks[0], "redirectMatches": matches}

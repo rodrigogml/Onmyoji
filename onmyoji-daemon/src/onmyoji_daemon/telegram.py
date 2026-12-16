@@ -24,6 +24,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from .config_publication import write_instance_text
+from .state_layout import managed_state_path
 from .rpc import RpcServer
 from .telegram_channels import TelegramChannels
 from .telegram_location import OMITTED, LocationValidationError, UnsupportedLocationError, normalize_location, normalize_stored_location, parse_message_location
@@ -564,7 +565,10 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
 
     def _initialize_persistence(self, settings: Settings) -> None:
         """Migra sob posse exclusiva; nenhum cliente externo foi aberto ainda."""
-        self.settings, self.stop_event = settings, threading.Event(); self.contacts = Contacts(settings.data_dir / "contacts.json")
+        self.settings, self.stop_event = settings, threading.Event()
+        contacts = managed_state_path(settings.root, "daemon", "services", "telegram", "contacts.json",
+                                      legacy=("configs/daemon/services/telegram/contacts.json",))
+        self.contacts = Contacts(contacts)
         settings.state_dir.mkdir(parents=True, exist_ok=True); self.database = sqlite3.connect(settings.state_dir / "gateway.sqlite3", check_same_thread=False); self.database_lock = threading.RLock()
         self.database.execute("PRAGMA foreign_keys=ON")
         GatewayStore.validate_schema(self.database)

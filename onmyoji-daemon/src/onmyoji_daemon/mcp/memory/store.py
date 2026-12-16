@@ -11,6 +11,8 @@ import sqlite3
 import unicodedata
 from uuid import uuid4
 
+from ...state_layout import managed_state_path
+
 
 class MemoryStoreError(ValueError):
     """Erro funcional da memória, seguro para apresentação ao agente."""
@@ -53,7 +55,7 @@ class MemoryStore:
     """Mantém apenas instruções vigentes; revisão substitui e exclusão remove."""
 
     def __init__(self, root: Path):
-        self.directory = root.resolve() / "configs" / "mcp" / "memory"
+        self.directory = managed_state_path(root, "mcp", "memory", legacy=("configs/mcp/memory",))
         self.path = self.directory / "instructions.sqlite3"
 
     def _connect(self) -> sqlite3.Connection:

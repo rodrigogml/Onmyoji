@@ -12,6 +12,7 @@ import tomllib
 from typing import Any
 
 from ...instance import shikigami_skills_path
+from ...state_layout import managed_state_path
 
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
@@ -51,7 +52,7 @@ class SchemaCatalog:
     def __init__(self, root: Path):
         self.root = root.resolve()
         self.source = shikigami_skills_path(self.root)
-        self.storage = self.root / "configs" / "mcp" / "data-tables"
+        self.storage = managed_state_path(self.root, "mcp", "data-tables", legacy=("configs/mcp/data-tables",))
 
     def discover(self) -> dict[str, Schema]:
         schemas: dict[str, Schema] = {}
@@ -75,7 +76,7 @@ class SchemaCatalog:
         _name(identifier, "schema")
         path = self.storage / f"{identifier}.sqlite3"
         if path.is_symlink() or not path.resolve().is_relative_to(self.storage.resolve()):
-            raise DataTablesError("O banco do schema deve permanecer em configs/mcp/data-tables.")
+            raise DataTablesError("O banco do schema deve permanecer em state/mcp/data-tables.")
         return path
 
     def _read(self, descriptor: Path) -> Schema:

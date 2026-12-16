@@ -317,5 +317,5 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
     assert saved["turn_access"] == "full"
     assert saved["retention"] == {"mode": "after_days", "days": 30}
     assert saved["filter"]["rules"][0]["subject_contains"] == "Prazo"
-    schedule = tmp_path / "configs/daemon/services/task-scheduler/schedules/onmyoji-email-suporte.toml"
+    schedule = tmp_path / "state/daemon/services/tasks/schedules/onmyoji-email-suporte.toml"
     assert tomllib.loads(schedule.read_text(encoding="utf-8"))["time"]["every_seconds"] == 7200

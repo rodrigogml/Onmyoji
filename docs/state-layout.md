@@ -1,0 +1,33 @@
+# Armazenamento da instância
+
+Escolha o destino pelo ciclo de vida do arquivo. A exclusão pelo Git protege a publicação, mas o código que grava e o que lê precisam usar o mesmo caminho.
+
+| Local | Conteúdo |
+| --- | --- |
+| `configs/` | Preferências, perfis, credenciais privadas e insumos escolhidos pelo operador. Exemplos incluem TOMLs de MCP, cofre KeePass, `known_hosts` aprovado e agendamentos escritos pelo operador. |
+| `state/` | Bancos e arquivos associados do SQLite, registros de execução, pareamentos, índices, locks operacionais, arquivos gerados pelo sistema e dependências instaladas que sobrevivem a reinícios. |
+| `tmp/` | Staging, downloads de instalação, diagnósticos descartáveis, caches de desenvolvimento e todos os artefatos de testes criados dentro do checkout. |
+| `venv/` | Ambiente Python central criado pelo setup, quando a instância usa ambiente virtual. |
+| Workspace configurado | Arquivos de trabalho, anexos e saídas do Shikigami. |
+
+O Codex usa `state/sessions/codex/` para o seu armazenamento nativo. Cada MiniApp segue o layout próprio de dados e estado. [Armazenamento de MiniApps](miniapp.md)
+
+## Layout v9
+
+O atualizador migra a instalação com o daemon parado. Ele verifica os destinos antes de mover, mantém juntos os componentes conhecidos do SQLite e preserva as duas origens se houver conflito. Uma instalação que encontrar estado legado pede a migração antes de abrir um segundo banco ou runtime. A atualização pode ser repetida quando o conflito for resolvido.
+
+Se o PHP legado estiver em execução no Windows e bloquear a mudança da pasta, encerre o painel que usa esse executável e conclua a atualização pelo setup no terminal.
+
+| Recurso | Caminho |
+| --- | --- |
+| Navegador e dependências instaladas | `state/mcp/browser-runtime/` |
+| PHP instalado pela Web UI no Windows | `state/web-runtime/php/` |
+| Bancos de memória, tabelas e BTG | `state/mcp/memory/`, `state/mcp/data-tables/` e `state/mcp/btg-empresas/` |
+| Registro de reconciliação do Codex | `state/mcp/codex-registration.json` |
+| Registro do Gateway e contatos Telegram | `state/daemon/services/gateway/` e `state/daemon/services/telegram/` |
+| Sessões OAuth de Callbacks | `state/daemon/services/callbacks/oauth/` |
+| Disparos gerados de Tarefas e e-mail | `state/daemon/services/tasks/schedules/` |
+
+Diários legados de recuperação do Cloudflare ficam em `state/daemon/services/cloudflare-tunnel/legacy-publication-recovery/`. Ambientes Python isolados do daemon e do MCP de versões antigas ficam arquivados em `state/python/legacy/`. A execução usa o ambiente central preparado pelo setup.
+
+Ao adicionar um gravador operacional, use `state_path()` em `onmyoji_daemon.state_layout`. Se uma versão anterior já gravava em outro local, registre a migração, alinhe o leitor e o gravador e valide com dados legados em `tmp_path`. Teste também a recusa de colisão e a ausência de gravação em `configs/`. [Layout e migrações](../onmyoji-daemon/src/onmyoji_daemon/state_layout.py)

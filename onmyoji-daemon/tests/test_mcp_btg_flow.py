@@ -52,7 +52,7 @@ def test_profile_uses_configs_state_without_codex_workspace(tmp_path):
     data["profiles"]["company"] = {"enabled": True, "description": "Empresa", "environment": "sandbox", "company_id": "30306294000145", "credential_profile": "vault", "credential_entry_path": "BTG/test", "redirect_uri": "https://apps.example.com/oauth/mcp/btg/callback"}
     config.save_btg(data)
     profile = load_profile(config.btg_path, "company")
-    assert Path(profile["storage_root"]) == root / "configs" / "mcp" / "btg-empresas"
+    assert Path(profile["storage_root"]) == root / "state" / "mcp" / "btg-empresas"
     assert Path(profile["storage_root"]) == storage_root(config.btg_path)
     assert "legacy_storage_root" not in profile
 

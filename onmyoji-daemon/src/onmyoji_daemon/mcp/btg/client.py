@@ -17,6 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from ...state_layout import managed_state_path
 from ..credentials import CredentialError, KeePassCredentialResolver
 from .configuration import DEFAULT_SCOPES, validate_configuration
 from .contracts import BtgError, CONTRACTS, bank_company_id, digest, json_exact, money, require, text
@@ -32,10 +33,10 @@ def instance_root(config: Path) -> Path:
 
 
 def storage_root(config: Path) -> Path:
-    """Retorna o estado operacional BTG, isolado em configs do MCP."""
+    """Retorna bancos, comprovantes e locks do MCP BTG."""
     root = instance_root(config)
-    target = root / "configs" / "mcp" / "btg-empresas"
-    require(target.resolve().is_relative_to((root / "configs" / "mcp").resolve()), "invalid_storage", "Estado BTG deve permanecer em configs/mcp.")
+    target = managed_state_path(root, "mcp", "btg-empresas", legacy=("configs/mcp/btg-empresas",))
+    require(target.resolve() == target, "invalid_storage", "Estado BTG deve permanecer em state/mcp.")
     return target
 
 

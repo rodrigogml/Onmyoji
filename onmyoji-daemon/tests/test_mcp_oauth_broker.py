@@ -9,6 +9,7 @@ from contextlib import closing
 import pytest
 
 from onmyoji_daemon.mcp.oauth_broker import BTG_CALLBACK_PATH, BTG_INTEGRATION, McpOAuthBroker, OAuthError
+from onmyoji_daemon.state_layout import StateLayoutError, migrate
 
 
 class Adapter:
@@ -20,7 +21,7 @@ class Adapter:
     def __call__(self, integration, profile, action, **values):
         self.calls.append((integration, profile, action, values))
         if action == "describe":
-            return {"issuer": "https://id.example.com", "authorizationEndpoint": "https://id.example.com/authorize", "redirectUri": "https://apps.example.com" + BTG_CALLBACK_PATH, "storage_root": str(self.root / "configs" / "mcp" / "btg-empresas"), "binding": self.binding, "requireIssuer": True}
+            return {"issuer": "https://id.example.com", "authorizationEndpoint": "https://id.example.com/authorize", "redirectUri": "https://apps.example.com" + BTG_CALLBACK_PATH, "storage_root": str(self.root / "state" / "mcp" / "btg-empresas"), "binding": self.binding, "requireIssuer": True}
         if action == "start":
             return {"authorizationUrl": "https://id.example.com/authorize?" + urllib.parse.urlencode({"state": values["state"], "redirect_uri": values["redirectUri"], "response_type": "code"}), "expiresIn": 600}
         if action == "complete": return {"authenticated": True}
@@ -50,13 +51,13 @@ def test_btg_uses_its_own_callback_and_unknown_integrations_are_rejected(broker)
     with pytest.raises(OAuthError): service.start("other", "company", True)
 
 
-def test_oauth_state_is_stored_only_in_configs_and_never_keeps_code(broker):
+def test_oauth_state_is_stored_in_state_and_never_keeps_code(broker):
     service, _ = broker
     session = service.start(BTG_INTEGRATION, "company", True)
     service.callback(BTG_INTEGRATION, callback_query(session))
     with sqlite3.connect(service.path) as con:
         stored = json.dumps(con.execute("SELECT * FROM authorization").fetchall())
-    assert service.path.is_relative_to(service.root / "configs")
+    assert service.path.is_relative_to(service.root / "state")
     assert "private-code" not in stored
 
 
@@ -70,10 +71,13 @@ def test_pending_session_in_legacy_database_survives_move_to_callbacks(broker, t
     with closing(sqlite3.connect(service.path)) as source, closing(sqlite3.connect(legacy)) as destination:
         source.backup(destination)
 
+    with pytest.raises(StateLayoutError, match="Conclua a migração"):
+        McpOAuthBroker(upgraded_root, lambda: "https://apps.example.com")
+    migrate(upgraded_root)
     migrated = McpOAuthBroker(upgraded_root, lambda: ("https://portal.example.com", "https://apps.example.com"))
     migrated.adapter = Adapter(upgraded_root)
-    assert migrated.path == legacy
-    assert not (upgraded_root / "configs/daemon/services/callbacks/oauth/sessions.sqlite3").exists()
+    assert migrated.path == upgraded_root / "state/daemon/services/callbacks/oauth/sessions.sqlite3"
+    assert not legacy.exists()
     assert migrated.status(session["sessionId"])["status"] == "awaiting"
     with pytest.raises(OAuthError, match="Origem do retorno OAuth divergente"):
         migrated.callback(BTG_INTEGRATION, callback_query(session), observed_origin="https://portal.example.com")

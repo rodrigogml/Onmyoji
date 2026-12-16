@@ -105,7 +105,7 @@ def test_downloads_verified_zip_and_keeps_php_private_in_legacy_instance(tmp_pat
     monkeypatch.setattr(PHP, "_open", open_package)
     subprocess.run(["git", "init", str(tmp_path)], capture_output=True, check=True)
     (tmp_path / ".gitignore").write_text("/*\n!/configs/\n!/configs/**\n", encoding="utf-8")
-    base = tmp_path / "configs" / "web-runtime" / "php"
+    base = tmp_path / "state" / "web-runtime" / "php"
     base.mkdir(parents=True)
     local_ignore = base / ".gitignore"
     local_ignore.write_bytes(b"# local\r\n!/notes.txt")
@@ -132,7 +132,7 @@ def test_downloads_verified_zip_and_keeps_php_private_in_legacy_instance(tmp_pat
 @pytest.mark.parametrize("failure", ["checksum_mismatch", "invalid_package", "invalid_executable"])
 def test_failed_php_install_preserves_other_versions_and_cleans_staging(tmp_path, monkeypatch, failure):
     monkeypatch.setattr(PHP, "_architecture", lambda: "x64")
-    old = tmp_path / "configs" / "web-runtime" / "php" / "8.5.0-x64"
+    old = tmp_path / "state" / "web-runtime" / "php" / "8.5.0-x64"
     old.mkdir(parents=True)
     older_executable = old / "php.exe"
     older_executable.write_bytes(b"preserved")

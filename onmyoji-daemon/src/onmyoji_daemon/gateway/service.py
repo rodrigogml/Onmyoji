@@ -23,7 +23,7 @@ from .exception import GatewayError
 from .repository import ListenerRegistry
 from ..cloudflare_tunnel.management.health import check_http
 from ..config_publication import write_instance_text
-from ..state_layout import LISTENER_TLS_SERVICES, gateway_tls_path, service_tls_path
+from ..state_layout import LISTENER_TLS_SERVICES, gateway_tls_path, managed_state_path, service_tls_path
 
 
 _LOG = logging.getLogger(__name__)
@@ -42,14 +42,16 @@ class PublicGateway:
     def __init__(self, root: Path, data_dir: Path, token: str, http_port: int | None = None):
         self.root, self.data_dir, self.token = root.resolve(), data_dir.resolve(), token
         if not self.data_dir.is_relative_to(self.root / "configs"):
-            raise GatewayError("invalid_state_directory", "O estado do Gateway deve permanecer em configs/.")
+            raise GatewayError("invalid_state_directory", "A configuração do Gateway deve permanecer em configs/.")
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.config_path = self.data_dir / "config.toml"
         self.tls_dir = gateway_tls_path(self.root)
         self.http_port = http_port if http_port is not None else self._configuration()["http_port"]
         if type(self.http_port) is not int or not 0 <= self.http_port <= 65535:
             raise GatewayError("invalid_config", "Porta HTTPS inválida.")
-        self.registry = ListenerRegistry(self.data_dir / "listeners.sqlite3")
+        registry = managed_state_path(self.root, "daemon", "services", "gateway", "listeners.sqlite3",
+                                      legacy=((self.data_dir / "listeners.sqlite3").relative_to(self.root).as_posix(),))
+        self.registry = ListenerRegistry(registry)
         self.public_origin: str | None = None
         self.public_ready = False
         self.context_lock = threading.RLock()

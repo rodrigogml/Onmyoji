@@ -12,7 +12,7 @@ import tempfile
 
 from .codex_storage import NATIVE_PATHS
 from .config_publication import publish_file
-from .state_layout import APPS_DIRECTORY, LISTENER_TLS_SERVICES, MINIAPPS_STATE, MINIAPPS_TMP
+from .state_layout import APPS_DIRECTORY, LISTENER_TLS_SERVICES, MINIAPPS_STATE, MINIAPPS_TMP, OPERATIONAL_DIRECTORY_MOVES, OPERATIONAL_FILE_MOVES
 
 
 BEGIN = b"# BEGIN ONMYOJI MANAGED GITIGNORE"
@@ -27,15 +27,17 @@ _NATIVE_DIRECTORIES = (
 )
 _OPERATIONAL_DIRECTORIES = (
     *_NATIVE_DIRECTORIES, "state", "tmp", "venv", "configs/codex-cli",
-    "configs/web-runtime", "configs/daemon/services/gateway/tls", "configs/mcp/secrets", "configs/mcp/email/signatures",
+    "configs/daemon/services/gateway/tls", "configs/mcp/secrets", "configs/mcp/email/signatures",
     *(f"configs/daemon/services/{service}/tls" for service in LISTENER_TLS_SERVICES),
     MINIAPPS_STATE.as_posix(), MINIAPPS_TMP.as_posix(), "configs/daemon/services/mini-apps/file-reviews",
     "configs/web-ui/tls",
+    *OPERATIONAL_DIRECTORY_MOVES,
 )
 _OPERATIONAL_FILES = (
     *(path for path in NATIVE_PATHS if path not in _NATIVE_DIRECTORIES),
     "configs/web-ui/admin-auth.json", "configs/shikigami/linux-execution.json",
     "configs/daemon/services/mini-apps/backend-images.toml",
+    *OPERATIONAL_FILE_MOVES,
 )
 OPERATIONAL_PATHS = (*_OPERATIONAL_DIRECTORIES, *_OPERATIONAL_FILES)
 DATABASE_PATTERNS = ("*.sqlite", "*.sqlite-*", "*.sqlite3", "*.sqlite3-*")
@@ -44,6 +46,7 @@ DATABASE_SUFFIXES = tuple(
     for companion in ("", "-shm", "-wal", "-journal")
 )
 _MINI_APP_STATE = tuple(f"{APPS_DIRECTORY.as_posix()}/*/{name}" for name in ("data", "tmp", "state"))
+_LEGACY_EMAIL_DISPATCHES = "configs/daemon/services/task-scheduler/schedules/onmyoji-email-*.toml"
 _GIT_LOCATION_VARIABLES = {
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX",
     "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_LITERAL_PATHSPECS", "GIT_ICASE_PATHSPECS",
@@ -233,6 +236,7 @@ def validate_gitignore(root: Path) -> tuple[str, ...]:
         **{f"onmyoji-ignore-check{suffix}": f"*{suffix}" for suffix in DATABASE_SUFFIXES},
         **{f"{path.replace('*', 'onmyoji-ignore-check')}/.onmyoji-ignore-check": f"{path}/"
            for path in _MINI_APP_STATE},
+        _LEGACY_EMAIL_DISPATCHES.replace("*", "onmyoji-ignore-check"): _LEGACY_EMAIL_DISPATCHES,
     }
     stdin = b"\0".join(path.encode("ascii") for path in probes) + b"\0"
     ignored = set(_read_git(root, ["check-ignore", "--no-index", "-z", "--stdin"], stdin=stdin, allowed=(0, 1)).split(b"\0"))
@@ -241,6 +245,7 @@ def validate_gitignore(root: Path) -> tuple[str, ...]:
     paths = [f":(top,literal{case}){path}" for path in sorted(directories | files)]
     paths.extend(f":(top,glob{case}){pattern}" for pattern in DATABASE_PATTERNS)
     paths.extend(f":(top,glob{case}){pattern}/**" for pattern in _MINI_APP_STATE)
+    paths.append(f":(top,glob{case}){_LEGACY_EMAIL_DISPATCHES}")
     tracked = _read_git(root, ["ls-files", "--cached", "-z", "--", *paths]).split(b"\0")
     count = len({path for path in tracked if path and path.rsplit(b"/", 1)[-1] != b".gitkeep"})
     if missing:
