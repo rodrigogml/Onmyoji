@@ -325,6 +325,7 @@ EDITOR_LOADING_CHECK = r"""
 
 PLANNING_CHECK = COMMAND_ACTIONS + r"""
     const toggle = node('[data-chat-planning-toggle]');
+    const goalButton = node('[data-chat-goal-open]');
     const questions = node('[data-chat-planning-questions]');
     const open = `${node('[data-chat-title]')}?.textContent === 'Revisão de juros' && ${toggle}.getAttribute('aria-disabled') === 'false'`;
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 620, deviceScaleFactor: 1, mobile: false});
@@ -336,7 +337,7 @@ PLANNING_CHECK = COMMAND_ACTIONS + r"""
     });
     if (!await evaluate(`(() => {
         const planning = ${toggle};
-        const meta = ${node('[data-chat-goal-open]')};
+        const meta = ${goalButton};
         const model = ${node('[data-chat-model-open]')};
         const attachment = ${node('[data-chat-attach]')};
         return planning.nextElementSibling === meta
@@ -345,13 +346,48 @@ PLANNING_CHECK = COMMAND_ACTIONS + r"""
             && document.documentElement.scrollWidth <= innerWidth;
     })()`)) throw Error('A barra do compositor não coube com Planejamento à esquerda de Meta.');
 
+    const appearance = control => evaluate(`(() => {
+        const style = getComputedStyle(${control});
+        return {background: style.backgroundColor, outline: style.outlineStyle,
+            width: parseFloat(style.outlineWidth), offset: parseFloat(style.outlineOffset)};
+    })()`);
+    const hasOutline = ({outline, width, offset}) => outline === 'solid' && width >= 2 && offset > 0;
+    const press = async (key, code, windowsVirtualKeyCode) => {
+        for (const type of ['keyDown', 'keyUp']) {
+            await command('Input.dispatchKeyEvent', {type, key, code, windowsVirtualKeyCode});
+        }
+    };
+    await command('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 0, y: 0});
+    const resting = await appearance(toggle);
+    const center = await evaluate(`(() => {
+        const bounds = ${toggle}.getBoundingClientRect();
+        return {x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2};
+    })()`);
+    await command('Input.dispatchMouseEvent', {type: 'mouseMoved', ...center});
+    await waitFor(`${toggle}.matches(':hover')`, 'O ponteiro deve passar sobre Planejamento.');
+    const hovered = await appearance(toggle);
+    await command('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 0, y: 0});
     await setText(input, 'Planeje a revisão de juros');
-    await evaluate(`${toggle}.focus()`);
-    for (const type of ['keyDown', 'keyUp']) {
-        await command('Input.dispatchKeyEvent', {type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32});
+    await press('Tab', 'Tab', 9);
+    await waitFor(`document.activeElement === ${toggle} && ${toggle}.matches(':focus-visible')`,
+        'Tab deve dar foco visível ao botão Planejamento.');
+    const focused = await appearance(toggle);
+    if (focused.background !== resting.background || !hasOutline(focused)) {
+        throw Error('Planejamento desativado deve ganhar contorno sem mudar seu fundo ao receber foco.');
     }
+    await press(' ', 'Space', 32);
     await waitFor(`${toggle}.getAttribute('aria-pressed') === 'true' && ${node(input)}.value === 'Planeje a revisão de juros'`,
         'Ativar pelo teclado deve preservar o rascunho.');
+    const activeFocused = await appearance(toggle);
+    if (activeFocused.background === focused.background || activeFocused.background === hovered.background || !hasOutline(activeFocused)) {
+        throw Error('Planejamento ativo deve ter preenchimento próprio e conservar o contorno de foco.');
+    }
+    await press('Tab', 'Tab', 9);
+    await waitFor(`document.activeElement === ${goalButton}`, 'Tab deve avançar do Planejamento para Meta.');
+    const active = await appearance(toggle);
+    if (active.background !== activeFocused.background || hasOutline(active) || !hasOutline(await appearance(goalButton))) {
+        throw Error('O preenchimento deve permanecer em Planejamento quando o contorno passar para Meta.');
+    }
     await click(enter);
     await waitFor(`!${questions}.hidden && ${node(input)}.value === ''`, 'As perguntas do planejamento não apareceram.');
 
@@ -374,7 +410,7 @@ PLANNING_CHECK = COMMAND_ACTIONS + r"""
     await waitFor(`${node(input)}.value === '' && ${toggle}.getAttribute('aria-pressed') === 'false'`,
         'A mensagem normal não foi enviada depois de sair do planejamento.');
     await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
-    await waitFor(`${toggle}.getBoundingClientRect().right <= ${node('[data-chat-goal-open]')}.getBoundingClientRect().left
+    await waitFor(`${toggle}.getBoundingClientRect().right <= ${goalButton}.getBoundingClientRect().left
         && ${toggle}.getClientRects().length`, 'Planejamento deve continuar à esquerda de Meta no desktop.');
 """
 

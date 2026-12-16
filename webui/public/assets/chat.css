@@ -27,6 +27,7 @@
     --chat-line-width: 68rem;
     --chat-gutter: clamp(1rem, 2.7vw, 3.5rem);
     --chat-pane-height: 4.875rem;
+    --chat-selected-button-background: color-mix(in srgb, var(--gold) 24%, var(--surface));
     position: relative;
     isolation: isolate;
     container: chat-canvas / size;
@@ -581,12 +582,6 @@
     cursor: pointer;
 }
 
-.chat-pin-button:hover, .chat-pin-button[aria-pressed='true'] {
-    border-color: var(--selection-border);
-    background: var(--gold-deep);
-    color: var(--gold);
-}
-
 .chat-new-button svg, .chat-search svg, .chat-file-icon svg {
     width: 1.1rem;
     height: 1.1rem;
@@ -695,10 +690,11 @@
     opacity: 0.55;
 }
 
-:is(.chat-conversation-actions, .chat-queue-actions, .chat-project-options) button:not(:disabled):hover,
-:is(.chat-conversation-actions, .chat-queue-actions, .chat-project-options) button:focus-visible {
+:is(.chat-conversation-actions, .chat-queue-actions, .chat-project-options) button:where(:not(:disabled):hover) {
     background: var(--surface-hover);
-    color: var(--gold);
+}
+
+:is(.chat-conversation-actions, .chat-queue-actions, .chat-project-options) button:focus-visible {
     outline-offset: -2px;
 }
 
@@ -729,10 +725,8 @@
     color: var(--danger-text);
 }
 
-:is(.chat-conversation-actions, .chat-queue-actions) .chat-menu-danger:not(:disabled):hover,
-:is(.chat-conversation-actions, .chat-queue-actions) .chat-menu-danger:focus-visible {
+:is(.chat-conversation-actions, .chat-queue-actions) .chat-menu-danger:not(:disabled):hover {
     background: var(--danger-subtle);
-    color: var(--danger-text);
 }
 
 .chat-preview-badge, .chat-file-count {
@@ -760,10 +754,29 @@
     cursor: pointer;
 }
 
-.chat-icon-button:hover, .chat-icon-button[aria-expanded='true'], .chat-icon-button[aria-pressed='true'] {
+.chat-icon-button:where(.chat-thread-menu-toggle) {
+    width: var(--chat-thread-action-size);
+    min-width: 0;
+    min-height: var(--chat-thread-action-size);
+    border-color: transparent;
+    background: transparent;
+}
+
+:is(.chat-icon-button, .chat-pin-button):not(:disabled, [aria-disabled='true']):where(:hover) {
+    background: var(--surface-hover);
+    color: var(--text);
+}
+
+.chat-icon-button:is([aria-expanded='true'], [aria-pressed='true'], [data-chat-goal-active='true'],
+    [data-chat-project-selected]:not([data-chat-project-selected=''])),
+.chat-pin-button[aria-pressed='true'] {
     border-color: var(--selection-border);
-    background: var(--gold-deep);
+    background: var(--chat-selected-button-background);
     color: var(--gold);
+}
+
+:is(.chat-icon-button, .chat-pin-button):focus-visible {
+    outline-offset: 2px;
 }
 
 .chat-icon-button svg {
@@ -774,23 +787,6 @@
 .chat-icon-button[data-chat-planning-toggle][aria-disabled='true'] {
     cursor: default;
     opacity: .65;
-}
-
-/* O fundo destaca o estado, e aria-expanded indica a abertura do painel. */
-.chat-icon-button:is([data-chat-goal-active='true'], [data-chat-project-selected]:not([data-chat-project-selected=''])) {
-    background: color-mix(in srgb, var(--gold) 28%, var(--surface));
-}
-
-.chat-icon-button.chat-thread-menu-toggle {
-    width: var(--chat-thread-action-size);
-    min-width: 0;
-    min-height: var(--chat-thread-action-size);
-    border-color: transparent;
-    background: transparent;
-}
-
-.chat-thread-menu-toggle:is(:hover, [aria-expanded='true'], :focus-visible) {
-    color: var(--gold);
 }
 
 .chat-mobile-back {
@@ -1308,7 +1304,7 @@
 
 .chat-code-actions button[aria-pressed="true"] {
     border-color: var(--gold);
-    background: var(--surface-hover);
+    background: var(--chat-selected-button-background);
     color: var(--gold);
 }
 

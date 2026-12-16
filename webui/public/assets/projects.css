@@ -447,6 +447,6 @@
 }
 
 .chat-project-options button[aria-pressed='true'] {
-    background: var(--gold-deep);
+    background: var(--chat-selected-button-background);
     color: var(--gold);
 }
