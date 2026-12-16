@@ -770,9 +770,13 @@
 .chat-icon-button:is([aria-expanded='true'], [aria-pressed='true'], [data-chat-goal-active='true'],
     [data-chat-project-selected]:not([data-chat-project-selected=''])),
 .chat-pin-button[aria-pressed='true'] {
-    border-color: var(--selection-border);
     background: var(--chat-selected-button-background);
     color: var(--gold);
+}
+
+.chat-icon-button:is([aria-expanded='true'], [aria-pressed='true']),
+.chat-pin-button[aria-pressed='true'] {
+    border-color: var(--selection-border);
 }
 
 :is(.chat-icon-button, .chat-pin-button):focus-visible {
