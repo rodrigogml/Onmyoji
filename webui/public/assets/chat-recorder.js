@@ -12,13 +12,55 @@ function elapsed(since) {
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-export function bindChatRecorder(form, { getThread, canAttach, addFiles, captureLimit, changed, report }) {
+function startWaveform(stream, bars) {
+    const AudioContext = window.AudioContext ?? window.webkitAudioContext;
+    if (!AudioContext) return null;
+    let context;
+    try {
+        context = new AudioContext();
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 1024;
+        context.createMediaStreamSource(stream).connect(analyser);
+        void context.resume().catch(() => {});
+        const samples = new Uint8Array(analyser.fftSize);
+        const levels = bars.map(() => 0.12);
+        let frame;
+        let last = -Infinity;
+        function draw(now) {
+            if (now - last >= 60) {
+                last = now;
+                analyser.getByteTimeDomainData(samples);
+                let energy = 0;
+                for (const sample of samples) energy += ((sample - 128) / 128) ** 2;
+                levels.shift();
+                levels.push(Math.min(1, 0.12 + Math.sqrt(energy / samples.length) * 4));
+                bars.forEach((bar, index) => bar.style.setProperty('--level', levels[index]));
+            }
+            frame = requestAnimationFrame(draw);
+        }
+        frame = requestAnimationFrame(draw);
+        return () => {
+            cancelAnimationFrame(frame);
+            for (const bar of bars) bar.style.removeProperty('--level');
+            void context.close().catch(() => {});
+        };
+    } catch {
+        if (context) void context.close().catch(() => {});
+        return null;
+    }
+}
+
+export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRecording, captureLimit, changed, report }) {
     const button = form.querySelector('[data-chat-record]');
     const bar = form.querySelector('[data-chat-recording]');
     const label = bar.querySelector('[data-chat-recording-label]');
     const clock = bar.querySelector('[data-chat-recording-time]');
+    const waveform = bar.querySelector('[data-chat-recording-waveform]');
     const finish = bar.querySelector('[data-chat-recording-finish]');
+    const transcribe = bar.querySelector('[data-chat-recording-transcribe]');
     const discard = bar.querySelector('[data-chat-recording-discard]');
+    const bars = Array.from({ length: 36 }, () => document.createElement('span'));
+    waveform.append(...bars);
     const picker = form.querySelector('[data-chat-audio-picker]');
     const format = window.MediaRecorder && navigator.mediaDevices?.getUserMedia
         && formats.find(([mime]) => MediaRecorder.isTypeSupported(mime));
@@ -34,22 +76,30 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, capture
         bar.hidden = !active;
         button.hidden = Boolean(active);
         button.disabled = Boolean(session) || !canAttach(getThread());
-        if (!active) return;
-        const recording = session.recorder?.state === 'recording';
-        const status = recording ? 'Gravando' : session.recorder ? 'Preparando áudio…' : 'Aguardando microfone…';
-        if (label.textContent !== status) label.textContent = status;
+        const recording = active && session.recorder?.state === 'recording';
         clock.hidden = !recording;
         finish.hidden = !recording;
+        transcribe.hidden = !recording;
+        waveform.hidden = !recording || !session.stopWaveform;
+        if (!active) return;
+        const status = recording ? 'Gravando' : session.recorder ? 'Preparando áudio…' : 'Aguardando microfone…';
+        if (label.textContent !== status) label.textContent = status;
         if (recording) clock.textContent = elapsed(session.started);
     }
 
-    function end(capture, keep) {
-        capture.keep = keep;
-        capture.finishing = true;
+    function releaseCapture(capture) {
         clearInterval(capture.timer);
-        if (capture.recorder && capture.recorder.state !== 'inactive') capture.recorder.stop();
+        capture.stopWaveform?.();
+        capture.stopWaveform = null;
         release(capture.stream);
-        if (!capture.recorder || !keep) {
+    }
+
+    function end(capture, action) {
+        capture.action = action;
+        capture.finishing = true;
+        if (capture.recorder && capture.recorder.state !== 'inactive') capture.recorder.stop();
+        releaseCapture(capture);
+        if (!capture.recorder || action === 'discard') {
             if (session === capture) session = null;
         }
         render();
@@ -57,7 +107,7 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, capture
 
     function leave() {
         if (!session || session.finishing) return;
-        end(session, Boolean(session.recorder && canAttach(session.thread)));
+        end(session, session.recorder && canAttach(session.thread) ? 'attach' : 'discard');
         changed();
     }
 
@@ -74,7 +124,7 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, capture
             picker.click();
             return;
         }
-        const capture = { thread, keep: true, parts: [], bytes: 0 };
+        const capture = { thread, action: 'attach', parts: [], bytes: 0 };
         session = capture;
         if (thread.sendFeedback?.source === 'attachments') report(thread, '');
         changed();
@@ -102,40 +152,41 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, capture
             const recorder = new MediaRecorder(stream, { mimeType: format[0], audioBitsPerSecond: 64000 });
             capture.recorder = recorder;
             recorder.addEventListener('dataavailable', ({ data }) => {
-                if (!capture.keep || !data.size) return;
+                if (capture.action === 'discard' || !data.size) return;
                 capture.parts.push(data);
                 capture.bytes += data.size;
-                if (capture.bytes >= limits.bytes * 0.97 && recorder.state === 'recording') end(capture, true);
+                if (capture.bytes >= limits.bytes * 0.97 && recorder.state === 'recording') end(capture, 'attach');
             });
             recorder.addEventListener('error', () => {
                 if (capture !== session) return;
-                end(capture, false);
+                end(capture, 'discard');
                 report(thread, 'A gravação foi interrompida. Tente gravar novamente.');
                 changed();
             });
             recorder.addEventListener('stop', () => {
-                release(stream);
-                clearInterval(capture.timer);
+                releaseCapture(capture);
                 if (capture !== session) return;
+                const returnFocus = thread === getThread() && bar.contains(document.activeElement);
                 session = null;
-                if (capture.keep && canAttach(thread)) {
+                if (capture.action !== 'discard' && canAttach(thread)) {
                     if (capture.bytes) {
                         const now = new Date();
                         const day = now.toLocaleDateString('pt-BR').replaceAll('/', '-');
                         const time = now.toLocaleTimeString('pt-BR', { hour12: false }).replaceAll(':', '-');
                         const file = new File(capture.parts, `Voz ${day} ${time}.${format[1]}`, { type: recorder.mimeType });
-                        addFiles(thread, [file], [file]);
+                        saveRecording(thread, file, capture.action === 'transcribe');
                     } else report(thread, 'A gravação ficou vazia. Tente gravar novamente.');
                 }
                 changed();
-                if (thread === getThread() && bar.contains(document.activeElement)) button.focus({ preventScroll: true });
+                if (returnFocus) button.focus({ preventScroll: true });
             }, { once: true });
             recorder.start(500);
             capture.started = performance.now();
+            capture.stopWaveform = startWaveform(stream, bars);
             capture.timer = setInterval(() => {
                 clock.textContent = elapsed(capture.started);
                 if (limits.seconds && performance.now() - capture.started >= limits.seconds * 1000 - 500) {
-                    end(capture, true);
+                    end(capture, 'attach');
                 }
             }, 250);
             render();
@@ -143,7 +194,7 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, capture
         } catch (error) {
             if (capture !== session) return;
             session = null;
-            release(capture.stream);
+            releaseCapture(capture);
             const message = error.name === 'NotAllowedError' ? 'Permita o acesso ao microfone no navegador ou anexe um arquivo de áudio.'
                 : 'Não foi possível usar o microfone. Confira o dispositivo ou anexe um arquivo de áudio.';
             report(thread, message);
@@ -153,9 +204,18 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, capture
     }
 
     button.addEventListener('click', () => { void start(); });
-    finish.addEventListener('click', () => { if (session) end(session, true); });
+    finish.addEventListener('click', () => {
+        if (!session) return;
+        if (document.activeElement === finish) discard.focus({ preventScroll: true });
+        end(session, 'attach');
+    });
+    transcribe.addEventListener('click', () => {
+        if (!session) return;
+        form.querySelector('[data-chat-input]').focus({ preventScroll: true });
+        end(session, 'transcribe');
+    });
     discard.addEventListener('click', () => {
-        if (session) end(session, false);
+        if (session) end(session, 'discard');
         changed();
         button.focus({ preventScroll: true });
     });
@@ -164,7 +224,7 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, capture
         picker.value = '';
         pickerThread = null;
     });
-    window.addEventListener('pagehide', () => { if (session) end(session, false); });
+    window.addEventListener('pagehide', () => { if (session) end(session, 'discard'); });
     document.addEventListener('visibilitychange', () => { if (document.hidden && session?.recorder) leave(); });
     return { sync, leave, active: (thread) => Boolean(session && session.thread === thread) };
 }

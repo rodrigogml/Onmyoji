@@ -156,6 +156,16 @@ export function openAttachmentDrafts(accountScope, legacySessionScope) {
                 write({ ...draft, entries: merged, attempt });
             });
         },
+        async replaceRecording(draftId, uploadId, text, expected) {
+            const id = key(draftId);
+            const compare = compareWith(expected);
+            return update(id, (draft, write) => {
+                if (!matches(draft, compare)) return false;
+                const entries = draft.entries.filter((entry) => entry.uploadId !== uploadId);
+                write({ text, entries, attempt: null });
+                return true;
+            });
+        },
         async saveStaged(draftId, entries) {
             const id = key(draftId);
             const staged = new Map(entries.filter(({ stored }) => stored != null)

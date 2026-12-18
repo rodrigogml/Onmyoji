@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import tempfile
 import threading
 import time
 import tomllib
@@ -24,8 +25,10 @@ from ..tasks.web import TASK_PATH, dispatch as dispatch_tasks
 from ..state_layout import codex_home
 from ..config_publication import write_instance_text
 from .account_login import WebCodexLogin
-from .attachments import IO_CHUNK, RASTER_FORMATS, WebAttachmentFiles, image_thumbnail
+from .attachments import IO_CHUNK, RASTER_FORMATS, WebAttachmentFiles, attachment_media_type, image_thumbnail
 from ..execution_gateway.media_policy import MediaPolicyError, channel_audio, channel_files
+from ..execution_gateway.web_attachments import reject_links, web_execution_staging
+from ..mcp.eccovox.service import EccoVoxError
 from .audio import AUDIO_SUFFIXES
 from .codex_configuration import WebCodexConfiguration
 from .goals import WebConversationGoals
@@ -47,6 +50,7 @@ MAX_CATALOG_PAGE = 100
 MAX_HISTORY_PAGE = 20
 MAX_BROWSER_INTEGER = 2**53 - 1
 OPTIONS_PATH = "/api/conversations/options"
+TRANSCRIPTION_PATH = "/api/conversations/transcribe"
 PROJECTS_PATH = "/api/projects"
 PROJECT_WORKSPACE_PATH = "/api/projects/workspace/validate"
 PROJECT_BROWSER_PATH = "/api/projects/workspace/browse"
@@ -70,7 +74,7 @@ ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict"
                 "conversation_archived": 409, "conversation_busy": 409, "conversation_sync_pending": 409,
                 "invalid_attachments": 400, "attachment_already_sent": 409, "attachment_too_large": 413,
                 "attachment_quota_exceeded": 429,
-                "unsupported_image": 415, "unsupported_audio": 415,
+                "unsupported_image": 415, "unsupported_audio": 415, "transcription_empty": 400,
                 "fork_unavailable": 409, "steer_unavailable": 409, "voice_unavailable": 409, "queue_limit": 400,
                 "resume_unavailable": 409, "resume_in_progress": 409, "resume_superseded": 409, "resume_history_unavailable": 503,
                 "capacity_exceeded": 429, "invalid_execution_preferences": 400, "execution_options_unavailable": 503}
@@ -353,19 +357,24 @@ class _Handler(BaseHTTPRequestHandler):
             raise ValueError
         return value
 
-    def _upload(self, owner, conversation, query):
-        settings = self.server.gateway.settings
-        policy = channel_files(settings, "web")
-        repository = self.server.gateway.store.web.attachments
+    def _upload_size(self, maximum):
         lengths = self.headers.get_all("Content-Length", [])
-        if ("name" not in query or query.keys() - {"name", "upload_id"}
-                or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,18}", lengths[0])
+        if (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,18}", lengths[0])
                 or self.headers.get("Transfer-Encoding") is not None
                 or self.headers.get_content_type() != "application/octet-stream"):
             raise ValueError
         size = int(lengths[0])
-        if size > policy.max_attachment_bytes:
+        if size > maximum:
             raise WebConversationError("attachment_too_large", "O arquivo ultrapassa o limite de tamanho.")
+        return size
+
+    def _upload(self, owner, conversation, query):
+        settings = self.server.gateway.settings
+        policy = channel_files(settings, "web")
+        repository = self.server.gateway.store.web.attachments
+        if "name" not in query or query.keys() - {"name", "upload_id"}:
+            raise ValueError
+        size = self._upload_size(policy.max_attachment_bytes)
         if not policy.accepts(query["name"]):
             raise WebConversationError("invalid_attachments", "A extensão do arquivo não é aceita na Web UI.")
         upload_id = query.get("upload_id")
@@ -377,11 +386,7 @@ class _Handler(BaseHTTPRequestHandler):
         retained = False
         try:
             if attachment.media_type.startswith("audio/"):
-                try:
-                    channel_audio(settings, "web").validate_file(attachment.path, name=attachment.name)
-                except MediaPolicyError as error:
-                    code = "attachment_too_large" if error.code == "audio_too_large" else "invalid_attachments"
-                    raise WebConversationError(code, str(error)) from error
+                self._validate_audio(channel_audio(settings, "web"), attachment.path, name=attachment.name)
             record = repository.stage(owner, conversation, generation, upload_id, attachment,
                                       retained_bytes=policy.max_retained_attachment_bytes)
             retained = record["id"] == attachment.id
@@ -389,6 +394,53 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             if not retained:
                 files.remove(attachment.id, str(attachment.path))
+
+    @staticmethod
+    def _validate_audio(policy, path, *, name=None):
+        try:
+            policy.validate_file(path, name=name)
+        except MediaPolicyError as error:
+            code = "attachment_too_large" if error.code == "audio_too_large" else "invalid_attachments"
+            raise WebConversationError(code, str(error)) from error
+
+    def _transcribe(self, query):
+        """Usa o perfil de voz Web em um arquivo temporário, sem criar conversa ou turno."""
+        if query:
+            raise ValueError
+        gateway = self.server.gateway
+        settings = gateway.settings
+        policy = channel_audio(settings, "web")
+        files = channel_files(settings, "web")
+        maximum = files.max_attachment_bytes
+        size = self._upload_size(min(maximum, policy.audio_in_bytes or maximum))
+        if not size:
+            raise WebConversationError("unsupported_audio", "A gravação está vazia.")
+        staging = web_execution_staging(settings.project, secrets.token_hex(16)).parent
+        reject_links(staging)
+        staging.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="transcribe-", dir=staging) as temporary:
+            path = Path(temporary) / "recording"
+            with path.open("w+b") as stream:
+                remaining = size
+                while remaining:
+                    chunk = self.rfile.read(min(IO_CHUNK, remaining))
+                    if not chunk:
+                        raise ValueError
+                    stream.write(chunk)
+                    remaining -= len(chunk)
+                suffix = AUDIO_SUFFIXES.get(attachment_media_type(stream, size))
+            if not suffix or not files.accepts("recording" + suffix):
+                raise WebConversationError("unsupported_audio", "O formato da gravação não é aceito na Web UI.")
+            audio = path.rename(path.with_suffix(suffix))
+            self._validate_audio(policy, audio)
+            try:
+                transcript = gateway._transcribe_voice(audio, channel="web")
+            except EccoVoxError as error:
+                code = "transcription_empty" if error.code == "empty_transcription" else "transcription_unavailable"
+                raise WebConversationError(code, "A transcrição de áudio está indisponível.") from error
+            if not transcript:
+                raise WebConversationError("transcription_empty", "Nenhuma fala foi reconhecida.")
+            return 200, {"text": transcript}
 
     def _attachment_options(self):
         settings = self.server.gateway.settings
@@ -617,6 +669,8 @@ class _Handler(BaseHTTPRequestHandler):
         attachment = ATTACHMENT_PATH.fullmatch(path)
         if attachment:
             return self._attachment(owner, *attachment.groups(), query)
+        if path == TRANSCRIPTION_PATH:
+            return self._transcribe(query)
         if path == OPTIONS_PATH:
             if query == {"attachments": "1"}:
                 return 200, self._attachment_options()
@@ -880,7 +934,7 @@ class _Handler(BaseHTTPRequestHandler):
             attachment = ATTACHMENT_PATH.fullmatch(target.path)
             if attachment:
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
-            elif (target.path in (PROJECT_WORKSPACE_PATH, PROJECT_BROWSER_PATH) or FORK_PATH.fullmatch(target.path)
+            elif (target.path in (PROJECT_WORKSPACE_PATH, PROJECT_BROWSER_PATH, TRANSCRIPTION_PATH) or FORK_PATH.fullmatch(target.path)
                   or QUEUE_ACTION_PATH.fullmatch(target.path) or RESUME_PATH.fullmatch(target.path)
                   or READ_PATH.fullmatch(target.path) or PLANNING_ANSWER_PATH.fullmatch(target.path)):
                 allowed = "POST"

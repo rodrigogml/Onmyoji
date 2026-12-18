@@ -19,6 +19,8 @@ $chatIcon = static function (string $name) use ($icon): string {
         'goal' => '<path d="M20 12a8 8 0 1 1-8-8m4 8a4 4 0 1 1-4-4m0 4 7-7m-2 0V2m2 3h3"/>',
         'brain' => '<path d="M12 18V5a3 3 0 0 0-5.9-.8A4 4 0 0 0 3 10.5a4 4 0 0 0 .5 7.5A4 4 0 0 0 12 18Zm0 0V5a3 3 0 0 1 5.9-.8 4 4 0 0 1 3.1 6.3 4 4 0 0 1-.5 7.5A4 4 0 0 1 12 18ZM8 8c-2 0-3-1-3-2m14 0c0 1-1 2-3 2M3 11c2-1 4 0 4 2m14-2c-2-1-4 0-4 2M8 17c0 2-1 3-2 3m10-3c0 2 1 3 2 3"/>',
         'pause' => '<path d="M9 5v14m6-14v14"/>',
+        'stop' => '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
+        'transcribe' => '<path d="M5 5v4m4-6v8m4-6v4m4-5v6m4-5v4M5 15h14M5 20h10"/>',
         'play' => '<path d="m8 5 12 7-12 7V5Z"/>',
         'send' => '<path d="m21 3-6.5 18-3.6-7.9L3 9.5 21 3Zm0 0L10.9 13.1"/>',
         'back' => '<path d="M20 12H4m7-7-7 7 7 7"/>',
@@ -167,7 +169,13 @@ $renderLifecycleDialog = static function (): void { ?>
 
 $renderDraftFileTemplate = static function () use ($chatIcon): void { ?>
     <template data-chat-draft-template>
-        <div class="chat-draft-file"><?= $chatIcon('paperclip') ?><span data-chat-draft-name></span><button class="chat-icon-button" type="button" data-chat-remove-file aria-label="Remover anexo"><?= $chatIcon('close') ?></button></div>
+        <div class="chat-draft-file">
+            <?= $chatIcon('paperclip') ?><span data-chat-draft-name></span>
+            <div class="chat-draft-file-actions">
+                <button class="chat-icon-button" type="button" data-chat-transcribe-file aria-label="Transcrever áudio" title="Transcrever áudio" hidden><?= $chatIcon('transcribe') ?></button>
+                <button class="chat-icon-button" type="button" data-chat-remove-file aria-label="Remover anexo"><?= $chatIcon('close') ?></button>
+            </div>
+        </div>
     </template>
 <?php };
 
@@ -316,8 +324,12 @@ if ($chatLive ?? false) :
                 <div class="chat-recording" data-chat-recording hidden>
                     <span class="chat-recording-label" data-chat-recording-label role="status"></span>
                     <span class="chat-recording-time" data-chat-recording-time aria-label="Duração" hidden></span>
-                    <button type="button" class="chat-recording-finish" data-chat-recording-finish>Concluir</button>
-                    <button type="button" class="chat-icon-button" data-chat-recording-discard aria-label="Descartar gravação" title="Descartar gravação"><?= $chatIcon('delete') ?></button>
+                    <div class="chat-recording-waveform" data-chat-recording-waveform aria-hidden="true" hidden></div>
+                    <div class="chat-recording-actions">
+                        <button type="button" class="chat-icon-button" data-chat-recording-finish aria-label="Parar gravação" title="Parar gravação" hidden><?= $chatIcon('stop') ?></button>
+                        <button type="button" class="chat-icon-button" data-chat-recording-transcribe aria-label="Transcrever áudio" title="Transcrever áudio" hidden><?= $chatIcon('transcribe') ?></button>
+                        <button type="button" class="chat-icon-button" data-chat-recording-discard aria-label="Descartar gravação" title="Descartar gravação"><?= $chatIcon('delete') ?></button>
+                    </div>
                 </div>
                 <textarea rows="1" data-chat-input aria-label="Mensagem" aria-controls="chat-skill-suggestions"
                           aria-autocomplete="list" placeholder="Mensagem…" disabled></textarea>

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/options|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser)?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/options|/transcribe|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser)?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 const WEB_TASKS_PATH = '~\A/api/tasks(?:/(?:settings|preview|dictation|tags|folders(?:/[a-f0-9]{32}|/inbox)?|[a-f0-9]{32}(?:/(?:run|postpone|complete|reopen|resolve))?))?\z~D';
@@ -33,14 +33,14 @@ function webConversationsError(int $status, string $code): never
 }
 
 /** Transfere o corpo do upload em blocos sem depender da extensão cURL. */
-function webConversationsUpload(int $port, string $resource, string $headers, int $length): array
+function webConversationsUpload(int $port, string $resource, string $headers, int $length, int $timeout = 60): array
 {
     $socket = @stream_socket_client("tcp://127.0.0.1:$port", timeout: 2);
     $input = fopen('php://input', 'rb');
     if ($socket === false || $input === false) {
         webConversationsError(503, 'service_unavailable');
     }
-    stream_set_timeout($socket, 60);
+    stream_set_timeout($socket, $timeout);
     $request = "POST $resource HTTP/1.0\r\nHost: 127.0.0.1:$port\r\n" . $headers
         . "Content-Type: application/octet-stream\r\nContent-Length: $length\r\n\r\n";
     if (@fwrite($socket, $request) !== strlen($request)) {
@@ -168,6 +168,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $codexLogin = $path === '/api/codex/login';
     $tasks = preg_match(WEB_TASKS_PATH, $path) === 1;
     $dictation = $path === '/api/tasks/dictation';
+    $transcription = $path === '/api/conversations/transcribe';
     $files = str_ends_with($path, '/attachments');
     $file = str_contains($path, '/attachments/');
     $message = str_contains($path, '/messages/');
@@ -175,13 +176,14 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $planningAnswer = str_contains($path, '/planning-questions/');
     $resume = $message && (str_ends_with($path, '/resume') || str_ends_with($path, '/read'));
     $fork = preg_match('~\A/api/conversations/[A-Za-z0-9_-]{16,64}/fork/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
-    $upload = ($files || $dictation) && $method === 'POST';
+    $upload = ($files || $dictation || $transcription) && $method === 'POST';
     $collection = $path === '/api/conversations' || $path === '/api/projects' || str_ends_with($path, '/messages') || $files;
     $project = preg_match('~\A/api/projects/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
     $browserSettings = $path === '/api/browser/settings';
     $browser = $browserSettings || str_ends_with($path, '/browser');
     $methods = match (true) {
         $browser => ['GET', 'POST'],
+        $transcription => ['POST'],
         $path === '/api/tasks' => ['GET', 'POST'],
         $path === '/api/tasks/settings' => ['GET', 'PATCH'],
         $tasks && preg_match('~/(preview|dictation|tags|folders|run|postpone|complete|reopen|resolve)\z~D', $path) === 1 => ['POST'],
@@ -336,7 +338,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         if ($length > $limit) {
             webConversationsError(413, 'attachment_too_large');
         }
-        [$stream, $responseHeaders] = webConversationsUpload($port, $resource, $options['header'], $length);
+        [$stream, $responseHeaders] = webConversationsUpload($port, $resource, $options['header'], $length, $transcription ? 330 : 60);
     } else {
         $stream = @fopen("http://127.0.0.1:$port$resource", 'rb', false, stream_context_create(['http' => $options]));
         $responseHeaders = $stream === false ? [] : stream_get_meta_data($stream)['wrapper_data'];

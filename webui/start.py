@@ -74,13 +74,13 @@ PWA_PATHS = {
 CODEX_API_PATTERN = re.compile(r"/api/codex/[a-z0-9]+(?:-[a-z0-9]+)*")
 CONVERSATION_ID = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATTERN = re.compile(
-    rf"/api/conversations(?:/options|/{CONVERSATION_ID}"
+    rf"/api/conversations(?:/options|/transcribe|/{CONVERSATION_ID}"
     rf"(?:/messages(?:/{CONVERSATION_ID}(?:/(?:queue|resume|read))?)?"
     rf"|/attachments(?:/{CONVERSATION_ID})?|/planning-questions/{CONVERSATION_ID}/answer|/fork/{CONVERSATION_ID}|/browser)?)?"
 )
 PROJECT_PATTERN = re.compile(rf"/api/projects(?:/workspace/(?:validate|browse)|/{CONVERSATION_ID})?")
 OAUTH_RESULT_PATTERN = re.compile(r"/oauth/result/[a-f0-9]{32}")
-UPLOAD_PATTERN = re.compile(rf"/api/conversations/{CONVERSATION_ID}/attachments")
+UPLOAD_PATTERN = re.compile(rf"/api/conversations/(?:transcribe|{CONVERSATION_ID}/attachments)")
 LAN_NETWORKS = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 
 

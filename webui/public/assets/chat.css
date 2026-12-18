@@ -1083,15 +1083,28 @@
     background: var(--red);
     content: '';
 }
-.chat-recording-finish {
+.chat-recording-actions {
+    display: flex;
+    gap: 0.3rem;
     margin-inline-start: auto;
-    min-height: 2.25rem;
-    padding: 0.2rem 0.75rem;
-    border: 1px solid var(--border-strong);
-    border-radius: 0.45rem;
-    background: var(--surface);
+}
+.chat-recording-actions [data-chat-recording-finish] { color: var(--red); }
+.chat-recording-waveform {
+    display: flex;
+    flex: 1 1 3rem;
+    align-items: center;
+    justify-content: end;
+    gap: 2px;
+    height: 1.5rem;
+    overflow: hidden;
     color: var(--gold);
-    cursor: pointer;
+}
+.chat-recording-waveform span {
+    flex: 0 0 2px;
+    height: 100%;
+    border-radius: 2px;
+    background: currentColor;
+    transform: scaleY(var(--level, 0.12));
 }
 
 .chat-image-attachment {
@@ -1814,6 +1827,11 @@ a.chat-file-card {
     color: var(--muted);
     font-size: 0.8125rem;
     overflow-wrap: anywhere;
+}
+
+.chat-draft-file-actions {
+    display: flex;
+    gap: 0.2rem;
 }
 
 .chat-draft-file button {

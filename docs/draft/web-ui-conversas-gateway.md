@@ -44,6 +44,7 @@ flowchart LR
 | Enviar e acompanhar | `POST /api/conversations/{id}/messages` aceita a mensagem. `GET /api/conversations/{id}/messages/{message_id}` consulta o estado. A leitura incremental do histórico retorna mudanças após o último cursor confirmado. |
 | Atualizar preferências | `PATCH /api/conversations/{id}` altera campos permitidos usando revisão. Se a revisão divergir, devolver conflito com os dados atuais para revisão do operador. |
 | Anexar e consultar arquivos | `POST /api/conversations/{id}/attachments` prepara um arquivo. `GET` na coleção lista os arquivos enviados e `GET` no recurso individual inicia o download autenticado. |
+| Transcrever uma gravação | `POST /api/conversations/transcribe` recebe a gravação em `application/octet-stream` e devolve o texto pelo STT do perfil EccoVox da Web. A operação usa o mesmo acesso autenticado, com CSRF, e funciona antes da criação de uma conversa. |
 
 ## Histórico e saídas
 
@@ -63,7 +64,11 @@ O agente recebe imagens PNG, JPEG, GIF e WebP reconhecidas pelo conteúdo como e
 
 No histórico e em **Arquivos da conversa**, toque na miniatura para abrir a imagem original. O visualizador ajusta a imagem ao espaço da tela e oferece download. O Gateway usa o primeiro quadro e a orientação da câmera para gerar uma miniatura de até 320 pixels no maior lado. Miniaturas e originais exigem a mesma sessão e o mesmo acesso à conversa.
 
-Para gravar, abra o chat por HTTPS ou em loopback e toque no microfone. Ao parar, a gravação fica no rascunho para ouvir, remover ou enviar junto de texto e outros arquivos. Uma nota enviada pelo microfone pode conter o pedido inteiro do operador. Áudios escolhidos pelo clipe entram como material de referência. O Gateway reconhece o formato pelo conteúdo e usa o perfil EccoVox da instância para transcrever a fala para o turno. O áudio original fica disponível no histórico e em **Arquivos da conversa**, inclusive se a transcrição falhar.
+Para gravar, abra o chat por HTTPS ou em loopback e toque no microfone. As barras acompanham o volume captado. Use **Parar gravação** para manter o áudio no rascunho ou a lixeira para descartá-lo. O áudio do rascunho pode ser ouvido, removido ou enviado junto de texto e outros arquivos.
+
+Use **Transcrever áudio** durante a gravação ou no cartão da gravação já parada. O Gateway usa o perfil EccoVox configurado em **Áudio** para converter a fala em texto. Quando o texto é salvo no rascunho, a transcrição entra ao final da mensagem, em uma nova linha se já houver conteúdo, e o anexo é removido. Se a transcrição falhar, o áudio fica disponível para ouvir ou tentar novamente. O fluxo funciona antes de criar uma conversa e deixa o envio a cargo do operador.
+
+Uma nota enviada pelo microfone pode conter o pedido inteiro do operador. Áudios escolhidos pelo clipe entram como material de referência. Ao enviar esses áudios, o Gateway reconhece o formato pelo conteúdo e aplica as opções de transcrição automática do canal. O áudio enviado fica disponível no histórico e em **Arquivos da conversa**, inclusive se a transcrição automática falhar.
 
 Com a síntese habilitada na instância, abra o menu da conversa e marque **Receber respostas em áudio**. A escolha acompanha a próxima mensagem e os envios seguintes dessa conversa na aba. A resposta em texto aparece primeiro. O Gateway prepara o áudio em segundo plano usando a voz e o limite de texto configurados no perfil de resposta. O operador pode ouvir, pausar e avançar no player do chat. [Serviço EccoVox](../../onmyoji-daemon/src/onmyoji_daemon/mcp/eccovox/service.py)
 

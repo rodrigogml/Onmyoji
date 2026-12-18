@@ -1,6 +1,7 @@
 import { notifyChat, showChatFeedback } from './chat-notifications.js';
 import { bindChatRecorder } from './chat-recorder.js';
 import { openAttachmentDrafts } from './chat-draft-attachments.js';
+import { messageTextLimit } from './chat-shared-content.js';
 
 const sizeFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 const attachmentId = /^[A-Za-z0-9_-]{16,64}$/;
@@ -37,9 +38,10 @@ export function sameAttachments(left = [], right = []) {
 }
 
 export function bindChatAttachments(chat, {
-    getThread, request, newId, draftChanged, draftFeedback, legacyDraftText, draftRestored, storageFeedback, controlsChanged,
+    getThread, request, newId, draftChanged, draftFeedback, legacyDraftText, draftRestored, transcriptAdded, storageFeedback, controlsChanged,
 }) {
     const composer = chat.querySelector('[data-chat-composer]');
+    const input = composer.querySelector('[data-chat-input]');
     const conversation = chat.querySelector('[data-chat-region="messages"]');
     const picker = composer.querySelector('[data-chat-picker]');
     const attach = composer.querySelector('[data-chat-attach]');
@@ -58,6 +60,8 @@ export function bindChatAttachments(chat, {
     const imageTemplate = chat.querySelector('[data-chat-image-template]');
     const audioTemplate = chat.querySelector('[data-chat-audio-template]');
     const draftRows = new Map();
+    const transcriptions = new WeakMap();
+    const transcribing = (thread) => transcriptions.has(thread);
     const draftStorage = openAttachmentDrafts(chat.dataset.chatDraftScope, chat.dataset.chatLegacyDraftScope);
     const viewer = chat.querySelector('[data-chat-image-dialog]');
     const original = viewer.querySelector('[data-chat-original]');
@@ -74,7 +78,7 @@ export function bindChatAttachments(chat, {
 
     function canAttach(thread) {
         return Boolean(thread && !thread.deleted && !thread.record.archived && !thread.sending && !thread.recoveringDraft
-            && !thread.attachmentDraftRestore);
+            && !thread.attachmentDraftRestore && !thread.committingTranscript);
     }
 
     function syncStorageStatus(thread) {
@@ -189,10 +193,12 @@ export function bindChatAttachments(chat, {
     }
 
     const recorder = bindChatRecorder(composer, {
-        getThread, canAttach, addFiles, report: draftFeedback, changed: controlsChanged,
+        getThread, canAttach: (thread) => canAttach(thread) && !transcribing(thread),
+        addFiles, saveRecording, report: draftFeedback, changed: controlsChanged,
         async captureLimit(thread) {
             await primeCapabilities(thread);
-            const { max_file_bytes, max_batch_bytes, max_audio_bytes, max_audio_seconds } = directory(thread).limits;
+            const { max_files, max_file_bytes, max_batch_bytes, max_audio_bytes, max_audio_seconds } = directory(thread).limits;
+            if (thread.attachmentDraft.length >= max_files) return { bytes: 0 };
             const used = thread.attachmentDraft.reduce((sum, entry) => sum + entry.file.size, 0);
             return { bytes: Math.min(max_audio_bytes ?? max_file_bytes, max_batch_bytes - used),
                 seconds: max_audio_seconds ?? 0 };
@@ -205,9 +211,13 @@ export function bindChatAttachments(chat, {
     }
 
     function syncDraftControls() {
-        const enabled = canAttach(getThread());
+        const thread = getThread();
+        const enabled = canAttach(thread);
         picker.disabled = attach.disabled = !enabled;
-        for (const button of chips.querySelectorAll('[data-chat-remove-file]')) button.disabled = !enabled;
+        for (const [id, { remove, transcribe }] of draftRows) {
+            remove.disabled = !enabled || transcriptions.get(thread) === id;
+            transcribe.disabled = !enabled || transcribing(thread) || recorder.active(thread);
+        }
         recorder.sync();
         if (!enabled) {
             dragDepth = 0;
@@ -225,7 +235,7 @@ export function bindChatAttachments(chat, {
                 draftRows.delete(id);
             }
         }
-        for (const { uploadId, file } of entries) {
+        for (const { uploadId, file, voiceNote } of entries) {
             if (draftRows.has(uploadId)) continue;
             const chip = draftTemplate.content.firstElementChild.cloneNode(true);
             const name = chip.querySelector('[data-chat-draft-name]');
@@ -234,7 +244,10 @@ export function bindChatAttachments(chat, {
             const remove = chip.querySelector('[data-chat-remove-file]');
             remove.dataset.chatRemoveFile = uploadId;
             remove.setAttribute('aria-label', `Remover ${file.name}`);
-            const row = { node: chip };
+            const transcribe = chip.querySelector('[data-chat-transcribe-file]');
+            transcribe.hidden = !voiceNote;
+            transcribe.dataset.chatTranscribeFile = uploadId;
+            const row = { node: chip, remove, transcribe };
             if (file.type.startsWith('audio/')) {
                 row.url = URL.createObjectURL(file);
                 const audio = document.createElement('audio');
@@ -254,12 +267,12 @@ export function bindChatAttachments(chat, {
     }
 
     function addFiles(thread, files, voiceNotes = [], { staged = [] } = {}) {
-        if (!files.length) return;
+        if (!files.length) return [];
         const { uploadIds } = draftCheckpoint(thread);
         const limits = directory(thread).limits;
         const limit = limits?.max_files ?? 50;
         let bytes = thread.attachmentDraft.reduce((total, { file }) => total + file.size, 0);
-        let added = 0;
+        const added = [];
         let warning = '';
         for (const [index, file] of files.entries()) {
             const stored = staged[index] ?? null;
@@ -279,24 +292,81 @@ export function bindChatAttachments(chat, {
             if (stored) thread.attachmentDraft.splice(index, 0, entry);
             else thread.attachmentDraft.push(entry);
             bytes += file.size;
-            added++;
+            added.push(entry);
         }
-        if (added) {
+        if (added.length) {
             void persistFiles(thread, uploadIds);
             if (thread === getThread()) renderDraft(thread);
             draftChanged(thread);
-            if (thread === getThread()) status.textContent = added === 1 ? 'Arquivo anexado ao rascunho.' : `${added} arquivos anexados ao rascunho.`;
+            if (thread === getThread()) status.textContent = added.length === 1 ? 'Arquivo anexado ao rascunho.' : `${added.length} arquivos anexados ao rascunho.`;
         }
         if (warning) draftFeedback(thread, warning, 'warning');
+        return added;
     }
 
     function discardUpload(thread, entry) {
         if (entry.stored) void request(attachmentPath(thread, entry.stored), undefined, 'DELETE').catch(() => {});
     }
 
+    function saveRecording(thread, file, transcribe) {
+        const [entry] = addFiles(thread, [file], [file]);
+        if (transcribe && entry) void transcribeRecording(thread, entry.uploadId);
+    }
+
+    async function transcribeRecording(thread, id) {
+        if (!canAttach(thread) || transcribing(thread) || recorder.active(thread)) return;
+        const entry = thread.attachmentDraft.find(({ uploadId, voiceNote }) => uploadId === id && voiceNote);
+        if (!entry) return;
+        const action = draftRows.get(id)?.transcribe;
+        if (thread === getThread() && document.activeElement === action) input.focus({ preventScroll: true });
+        transcriptions.set(thread, id);
+        draftFeedback(thread, 'Transcrevendo áudio…', 'pending');
+        controlsChanged();
+        try {
+            const { text } = await request('/api/conversations/transcribe', entry.file, 'POST', { timeoutMs: 345000 });
+            if (!canAttach(thread) || !thread.attachmentDraft.includes(entry)) return;
+            if (typeof text !== 'string' || !text.trim()) {
+                draftFeedback(thread, 'Nenhuma fala foi reconhecida.');
+                return;
+            }
+            const separator = thread.draft && !thread.draft.endsWith('\n') ? '\n' : '';
+            const combined = thread.draft + separator + text;
+            if ([...combined].length > messageTextLimit) {
+                draftFeedback(thread, 'A transcrição excederia o limite da mensagem. Reduza o texto e tente novamente.');
+                return;
+            }
+            thread.committingTranscript = true;
+            controlsChanged();
+            const saved = await persistDraft(thread, draftStorage.replaceRecording(storageId(thread), id, combined, draftCheckpoint(thread)));
+            if (thread.deleted) return;
+            if (!saved) {
+                draftFeedback(thread, 'Não foi possível salvar a transcrição no rascunho. A gravação foi preservada.');
+                return;
+            }
+            thread.draft = combined;
+            thread.attachmentDraft = thread.attachmentDraft.filter((file) => file !== entry);
+            transcriptAdded(thread);
+            discardUpload(thread, entry);
+            draftChanged(thread);
+            if (thread === getThread()) status.textContent = 'Transcrição adicionada à mensagem.';
+        } catch (error) {
+            if (thread.deleted) return;
+            const message = error.code === 'transcription_empty' ? 'Nenhuma fala foi reconhecida.'
+                : error.code === 'transcription_unavailable' ? 'Confira o perfil EccoVox em Áudio e tente novamente.'
+                : 'Não foi possível transcrever o áudio. Tente novamente.';
+            draftFeedback(thread, message);
+        } finally {
+            transcriptions.delete(thread);
+            thread.committingTranscript = false;
+            if (thread.sendFeedback?.kind === 'pending' && thread.sendFeedback.source === 'attachments') draftFeedback(thread, '');
+            if (thread === getThread() && chat.isConnected) renderDraft(thread);
+            controlsChanged();
+        }
+    }
+
     function removeFile(button) {
         const thread = getThread();
-        if (!canAttach(thread)) return;
+        if (!canAttach(thread) || button.disabled) return;
         const index = thread.attachmentDraft.findIndex((file) => file.uploadId === button.dataset.chatRemoveFile);
         if (index < 0) return;
         const { uploadIds } = draftCheckpoint(thread);
@@ -603,6 +673,8 @@ export function bindChatAttachments(chat, {
         picker.value = '';
     });
     chips.addEventListener('click', (event) => {
+        const transcribe = event.target.closest('[data-chat-transcribe-file]');
+        if (transcribe) void transcribeRecording(getThread(), transcribe.dataset.chatTranscribeFile);
         const button = event.target.closest('[data-chat-remove-file]');
         if (button) removeFile(button);
     });
@@ -640,5 +712,6 @@ export function bindChatAttachments(chat, {
     panelRetry.addEventListener('click', () => { void loadDirectory(viewedThread); });
 
     return { addFiles, addSharedContent, clearDraft, moveDraft, persistDraftAttempt, persistDraftText, primeCapabilities, recorder, recoverFiles,
-        refreshDirectory, renderDraft, renderFile, renderMessageFiles, resetUploads, restoreDraft, showDirectory, stage, syncDraftControls };
+        refreshDirectory, renderDraft, renderFile, renderMessageFiles, resetUploads, restoreDraft, showDirectory, stage, syncDraftControls,
+        transcribing, busy: (thread) => recorder.active(thread) || transcribing(thread) };
 }

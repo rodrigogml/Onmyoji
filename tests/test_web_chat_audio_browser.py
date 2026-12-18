@@ -35,6 +35,7 @@ AUDIO_CHECK = r"""
         window.sentPayloads = [];
         window.uploads = [];
         window.createdConversations = 0;
+        window.transcriptRequests = 0;
         window.failFirstVoiceSend = true;
         const transport = window.fetch.bind(window);
         window.fetch = async (input, options) => {
@@ -49,6 +50,13 @@ AUDIO_CHECK = r"""
             if (options?.method === 'POST' && url.pathname.endsWith('/messages')) {
                 sentPayloads.push(JSON.parse(options.body));
                 if (sentPayloads.length === 1 && window.failFirstVoiceSend) return Promise.resolve(new Response('{}', {status:503}));
+            }
+            if (options?.method === 'POST' && url.pathname === '/api/conversations/transcribe') {
+                transcriptRequests++;
+                if (window.failTranscript) return new Response('{}', {status:503});
+                const response = await transport(input, options);
+                if (window.holdTranscript) await new Promise(resolve => { window.releaseTranscript = resolve; });
+                return response;
             }
             return transport(input, options);
         };
@@ -108,6 +116,9 @@ AUDIO_CHECK = r"""
         await waitFor(q('[data-chat-title]') + '.textContent === ' + JSON.stringify(name), 'A conversa selecionada não abriu.');
     };
     const mic = '[data-chat-record]', finish = '[data-chat-recording-finish]', discard = '[data-chat-recording-discard]';
+    const transcribeLive = '[data-chat-recording-transcribe]';
+    const transcribeDraft = '[data-chat-transcribe-file]:not([hidden])';
+    const waveform = q('[data-chat-recording-waveform]');
     const send = '[data-chat-send]', preview = '[data-chat-draft-files] audio';
     const input = q('[data-chat-input]');
     const draftText = '  Anotações da reunião.\nRetomar amanhã.  ';
@@ -164,8 +175,14 @@ AUDIO_CHECK = r"""
     await waitFor("testStreams.length === 1 && testStreams[0].getTracks()[0].readyState === 'ended'", 'Uma autorização atrasada manteve o microfone ativo.');
     await evaluate("window.micMode = 'record'");
     await startRecording();
+    await waitFor(`!${waveform}.hidden && [...${waveform}.children].some(bar => Number(bar.style.getPropertyValue('--level')) > 0.3)
+        && ${q(finish)}.textContent.trim() === '' && ${q(finish)}.getAttribute('aria-label') === 'Parar gravação'`,
+        'A gravação deve mostrar barras reativas ao microfone e um botão de parar com ícone.');
     await click(discard);
     await waitFor("testStreams.at(-1).getTracks()[0].readyState === 'ended' && !document.querySelector('[data-chat-draft-files] audio')", 'Descartar manteve áudio ou microfone ativo.');
+    if (!await evaluate(`${waveform}.hidden && [...${waveform}.children].every(bar => !bar.style.getPropertyValue('--level'))`)) {
+        throw Error('Descartar deve limpar a forma de onda.');
+    }
     await startRecording();
     await select('Voz principal');
     if (await evaluate('Boolean(' + q(preview) + ')')) throw Error('A gravação foi anexada à conversa errada.');
@@ -199,7 +216,8 @@ AUDIO_CHECK = r"""
     await assertLocalDraft();
     await hardReload();
     await waitFor(`${q('[data-chat-title]')}?.textContent === 'Voz principal' && ${chips}.length === 4
-        && ${chips}.includes('pauta.txt') && ${chips}.includes('remover.txt') && ${q(preview)}?.src.startsWith('blob:') && ${hasDraft}`,
+        && ${chips}.includes('pauta.txt') && ${chips}.includes('remover.txt') && ${q(preview)}?.src.startsWith('blob:') && ${hasDraft}
+        && document.querySelectorAll(${JSON.stringify(transcribeDraft)}).length === 1`,
         'A recarga não recuperou a gravação e os arquivos da conversa que estava aberta.');
     await assertLocalDraft();
     if (!await evaluate('micCalls === 0') || JSON.stringify(await previewData()) !== JSON.stringify(originalRecording)) {
@@ -286,6 +304,45 @@ AUDIO_CHECK = r"""
     await waitFor(`${q('[data-chat]')}.hasAttribute('data-chat-has-conversation') && ${q(operator)}?.src.endsWith('?view=audio')
         && createdConversations === 1 && uploads.length === 1 && sentPayloads.at(-1).text === '' && sentPayloads.at(-1).voice_note_ids.length === 1`,
         'Enviar a primeira gravação deve criar a conversa com a mensagem de voz.');
+
+    for (const type of ['keyDown', 'keyUp']) {
+        await command('Input.dispatchKeyEvent', {type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+    }
+    await waitFor(`${emptyComposer} && !${q(mic)}.disabled && ${input}.value === ''`, 'O novo rascunho deve estar vazio.');
+    await evaluate("window.micMode = 'record'");
+    await startRecording();
+    if (!await evaluate(`${q(transcribeLive)}.querySelector('svg').innerHTML`)) throw Error('Faltou o ícone de transcrição.');
+    await click(transcribeLive);
+    const transcript = 'Texto reconhecido.\nSegunda linha.';
+    await waitFor(`${emptyComposer} && ${input}.value === ${JSON.stringify(transcript)} && ${chips}.length === 0
+        && ${draftReady} && transcriptRequests === 1 && createdConversations === 1 && uploads.length === 1 && sentPayloads.length === 1`,
+        'Transcrever durante a gravação deve preencher o rascunho vazio sem criar conversa, preparar anexo ou enviar mensagem.');
+
+    await startRecording();
+    await click(finish);
+    await waitFor(`${q(transcribeDraft)} && ${q(preview)} && ${draftReady}`, 'O anexo gravado deve oferecer transcrição após parar.');
+    if (!await evaluate(`${q(transcribeDraft)}.querySelector('svg').innerHTML === ${q(transcribeLive)}.querySelector('svg').innerHTML`)) {
+        throw Error('A gravação e o anexo devem usar o mesmo ícone de transcrição.');
+    }
+    await evaluate('window.failTranscript = true');
+    await click(transcribeDraft);
+    await waitFor(`${q('#portal-notifications')}?.textContent.includes('Não foi possível transcrever') && ${q(preview)}
+        && !${q(transcribeDraft)}.disabled && ${input}.value === ${JSON.stringify(transcript)}`,
+        'A falha deve preservar o texto, o player e a opção de nova tentativa.');
+    await evaluate('window.failTranscript = false; window.holdTranscript = true');
+    await click(transcribeDraft);
+    await waitFor(`typeof window.releaseTranscript === 'function' && ${q(transcribeDraft)}.disabled && ${q(send)}.disabled && !${input}.readOnly`,
+        'Enquanto aguarda o STT, o rascunho deve permitir edição e bloquear o envio.');
+    await evaluate(`${input}.focus(); ${input}.setSelectionRange(${input}.value.length, ${input}.value.length)`);
+    await command('Input.insertText', {text:' Edição durante a transcrição.'});
+    await evaluate('releaseTranscript()');
+    const combined = transcript + ' Edição durante a transcrição.\n' + transcript;
+    await waitFor(`${input}.value === ${JSON.stringify(combined)} && ${chips}.length === 0 && ${draftReady} && transcriptRequests === 3`,
+        'A transcrição deve ser acrescentada em nova linha preservando a edição mais recente.');
+    await hardReload();
+    await waitFor(`${emptyComposer} && ${input}.value === ${JSON.stringify(combined)} && ${chips}.length === 0 && ${draftReady}`,
+        'Recarregar deve preservar o texto convertido com o áudio removido.');
+    await assertLocalDraft();
 """
 
 
@@ -325,9 +382,14 @@ def test_web_voice_records_locally_and_plays_both_directions(tmp_path, monkeypat
             wav.writeframes(b"\0\0" * 8000)
         return output.getvalue()
 
+    def transcribe(_self, profile, audio_path):
+        assert profile == "fixture" and Path(audio_path).suffix == ".webm"
+        return {"text": "Texto reconhecido.\nSegunda linha."}
+
     monkeypatch.setattr(gateway, "_wake_worker", complete)
     monkeypatch.setattr(store, "web_message", read_message)
     monkeypatch.setattr(EccoVoxService, "speech_bytes", synthesize)
+    monkeypatch.setattr(EccoVoxService, "transcribe", transcribe)
     browser, cookies = new_browser()
     with closing(gateway.database):
         store.web_create(owner, "Voz principal")

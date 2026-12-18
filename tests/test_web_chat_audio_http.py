@@ -1,5 +1,6 @@
 """Reprodução de áudio pelo painel HTTPS, inclusive busca por faixa em navegadores móveis."""
 from contextlib import closing
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 import shutil
@@ -10,6 +11,7 @@ import wave
 
 import pytest
 
+from onmyoji_daemon.mcp.eccovox.service import EccoVoxError, EccoVoxService
 from onmyoji_daemon.web_conversations.service import start_web_conversations
 from tests.test_web_chat_attachments_http import transfer
 from tests.test_web_conversations_http import gateway_for, panel, request
@@ -65,3 +67,54 @@ def test_audio_ranges_through_authenticated_lan_panel(tmp_path, monkeypatch):
         status, headers, payload = transfer(browser, url, path, headers={"Range": f"bytes={len(sound)}-"})
         assert status == 416 and headers["Content-Range"] == f"bytes */{len(sound)}"
         assert payload["error"]["code"] == "range_not_satisfiable"
+
+
+def test_draft_transcription_through_authenticated_lan_panel(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI indisponível")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    gateway = gateway_for(tmp_path)
+    gateway.settings = replace(gateway.settings, web_audio=replace(
+        gateway.settings.web_audio, voice_profile="fixture", voice_enabled=False, audio_in_bytes=40_000))
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    certificate, key = tls_certificate(tmp_path)
+    trust = ssl.create_default_context(cafile=str(certificate))
+    browser, _ = new_browser(HTTPSHandler(context=trust))
+    guest, _ = new_browser(HTTPSHandler(context=trust))
+    source = BytesIO()
+    with wave.open(source, "wb") as audio:
+        audio.setparams((1, 2, 16000, 0, "NONE", "PCM"))
+        audio.writeframes(b"\0\x01" * 16000)
+    sound = source.getvalue()
+    recordings = []
+
+    def transcribe(_self, profile, path):
+        recording = Path(path)
+        assert profile == "fixture"
+        assert recording.suffix == ".wav" and recording.read_bytes() == sound
+        recordings.append(recording)
+        if len(recordings) == 2:
+            raise EccoVoxError("timeout", "EccoVox demorou a responder.")
+        return {"text": "Primeira linha.\nSegunda linha."}
+
+    monkeypatch.setattr(EccoVoxService, "transcribe", transcribe)
+    with closing(gateway.database), closing(start_web_conversations(gateway)), panel(
+        php, tmp_path, monkeypatch, tls_context=start._tls_context(certificate, key)
+    ) as (url, process):
+        csrf = csrf_from(sign_in(browser, url, server=process))
+        route = "/api/conversations/transcribe"
+        assert transfer(guest, url, route, method="POST", data=sound)[0] == 401
+        assert transfer(browser, url, route, method="POST", data=sound)[0] == 403
+        assert transfer(browser, url, route, method="POST", data=b"", csrf=csrf)[0] == 415
+        assert transfer(browser, url, route, method="POST", data=b"not an audio", csrf=csrf)[0] == 415
+        assert transfer(browser, url, route, method="POST", data=sound * 2, csrf=csrf)[0] == 413
+        assert not recordings
+
+        status, _, result = transfer(browser, url, route, method="POST", data=sound, csrf=csrf)
+        assert status == 200 and result == {"text": "Primeira linha.\nSegunda linha."}
+        status, _, result = transfer(browser, url, route, method="POST", data=sound, csrf=csrf)
+        assert status == 503 and result == {"error": {"code": "transcription_unavailable"}}
+        assert len(recordings) == 2 and all(not path.parent.exists() for path in recordings)
+        assert request(browser, url, "/api/conversations")[1]["conversations"] == []
