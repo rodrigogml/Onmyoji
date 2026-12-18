@@ -24,7 +24,9 @@ from .network import BrowserProxy
 
 
 VIEWPORT = {"width": 1280, "height": 800}
-SENSITIVE_FIELDS = 'input[type="password"],input[autocomplete="one-time-code"]'
+SENSITIVE_FIELDS = ('input[type="password"],input[autocomplete~="one-time-code" i],'
+                    'input[autocomplete~="current-password" i],input[autocomplete~="new-password" i]')
+_EDITABLE = 'input:not([type="hidden"]),textarea,[contenteditable]:not([contenteditable="false"])'
 _TARGET = """e => {
  if (!e.getClientRects().length || e.closest('[inert]')) return null;
  const label = e.getAttribute('aria-label') || e.labels?.[0]?.innerText ||
@@ -109,6 +111,13 @@ class BrowserSession:
     def clear_frame(self) -> None:
         self.latest = None
         self.sequence += 1
+
+    def remember_secret(self, value: str) -> None:
+        if value:
+            if value in self.redact:
+                self.redact.remove(value)
+            self.redact.append(value)
+            del self.redact[:-24]
 
     async def stop_cast(self) -> None:
         self.clear_frame()
@@ -406,9 +415,7 @@ class BrowserRuntime:
             if action == "inspect":
                 return await self._inspect(session)
             if action == "screenshot":
-                masks = [page.locator(SENSITIVE_FIELDS)]
-                masks.extend(page.get_by_text(value, exact=True) for value in session.redact if value)
-                image = await page.screenshot(type="jpeg", quality=58, mask=masks, timeout=8000)
+                image = await self._masked_image(session, quality=58)
                 return {"image": b64encode(image).decode("ascii")}
             reference = arguments.get("target")
             if not isinstance(reference, str) or reference not in session.targets:
@@ -419,11 +426,29 @@ class BrowserRuntime:
             if action == "click":
                 await handle.click(timeout=6000)
             else:
-                if await handle.evaluate('e => e.matches(\'input[type=password],input[autocomplete=one-time-code]\')'):
-                    raise BrowserError("use_portal_login")
-                await handle.fill(arguments["text"], timeout=6000)
+                text = arguments["text"]
+                if text and (arguments.get("sensitive") or await handle.evaluate('(e, fields) => e.matches(fields)', SENSITIVE_FIELDS)):
+                    session.remember_secret(text)
+                    await session.stop_cast()
+                    check()
+                await handle.fill(text, timeout=6000)
             session.targets.clear()
             return {"status": "ready", "origin": public_url(page.url)}
+
+    @staticmethod
+    async def _masked_image(session: BrowserSession, *, quality: int) -> bytes:
+        masks = []
+        for frame in session.page.frames:
+            masks.append(frame.locator(SENSITIVE_FIELDS))
+            if session.redact:
+                fields = frame.locator(_EDITABLE)
+                hidden = await fields.evaluate_all(
+                    '(elements, values) => elements.flatMap((e, i) => values.includes(e.value ?? e.innerText) ? [i] : [])',
+                    session.redact,
+                )
+                masks.extend(fields.nth(index) for index in hidden)
+                masks.extend(frame.get_by_text(value, exact=len(value) < 4) for value in session.redact)
+        return await session.page.screenshot(type="jpeg", quality=quality, mask=masks, timeout=5000)
 
     async def _inspect(self, session: BrowserSession) -> dict:
         page = session.page
@@ -566,8 +591,7 @@ class BrowserRuntime:
                 check()
                 self._check_origin(page, frame, step, portal)
                 await self._check_field(handle, button, field, step)
-                session.redact.append(secret["value"])
-                session.redact[:] = list(dict.fromkeys(session.redact))[-24:]
+                session.remember_secret(secret["value"])
                 await handle.fill(secret["value"], timeout=3000)
                 filled.append(handle)
             check()
@@ -637,6 +661,11 @@ class BrowserRuntime:
             if action == "pick":
                 return await self._pick(session, payload)
             await self._input(session, payload)
+        elif session.redact:
+            # A transmissão contínua do Chrome não oferece máscaras de DOM.
+            image = await self._masked_image(session, quality=55)
+            session.latest = b64encode(image).decode("ascii") if len(image) <= 512 * 1024 else None
+            session.sequence += 1
         elif session.cast is None:
             generation = session.cast_generation
 

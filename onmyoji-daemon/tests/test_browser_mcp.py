@@ -321,6 +321,9 @@ def test_stdio_delegates_to_gateway_without_trusting_a_project_argument(gateway,
                 await session.initialize()
                 tools = {item.name: item for item in (await session.list_tools()).tools}
                 assert tools["login"].input_schema["required"] == ["portal"]
+                fill = tools["fill"].input_schema
+                assert fill["required"] == ["target", "text"]
+                assert fill["properties"]["sensitive"]["type"] == "boolean"
                 allowed = await session.call_tool("list_portals", {})
                 assert allowed.structured_content == {"public": True, "portals": []}
                 assert not allowed.is_error
@@ -335,6 +338,77 @@ def test_stdio_delegates_to_gateway_without_trusting_a_project_argument(gateway,
         entry, _ = gateway.browser.thread_configuration(conversation, 0)
         parameters = StdioServerParameters(command=entry["command"], args=entry["args"], env=entry["env"])
         asyncio.run(exchange(parameters))
+
+
+def test_browser_submits_external_credentials_without_a_registered_portal(gateway, monkeypatch):
+    pytest.importorskip("playwright")
+    if chrome_executable() is None:
+        pytest.skip("Chrome do Windows não disponível.")
+    from io import BytesIO
+    from urllib.parse import urlsplit
+    from PIL import Image
+    from onmyoji_daemon.mcp.browser.tools import _call
+
+    posted = {}
+
+    async def route(route, origins):
+        assert origins is None
+        path = urlsplit(route.request.url).path
+        if path == "/login":
+            html = ('<form method="post" action="/otp"><label>Usuário <input name="user"></label>'
+                    '<label>Senha <input name="password" type="password"></label><button>Avançar</button></form>')
+        elif path == "/otp":
+            posted.update(parse_qs(route.request.post_data))
+            html = ('<form method="post" action="/done"><label>Código <input name="otp" autocomplete="section-auth one-time-code"></label>'
+                    '<label>Código adicional <input name="extra" style="position:absolute;left:50px;top:100px;width:200px;height:30px" '
+                    'oninput="document.querySelector(\'p\').textContent = \'eco: \' + this.value"></label>'
+                    '<button>Entrar</button></form><p></p>')
+        else:
+            posted.update(parse_qs(route.request.post_data))
+            html = '<h1>Sessão autenticada</h1>'
+        await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
+
+    monkeypatch.setattr(BrowserRuntime, "_route", staticmethod(route))
+    conversation, _ = active_conversation(gateway)
+    gateway.browser.save({"revision": 0, "enabled": True, "portals": {}}, False)
+    with closing(WebConversationsServer(gateway)) as server:
+        server.start()
+        entry, _ = gateway.browser.thread_configuration(conversation, 0)
+        env = entry["env"]
+        port, token = int(env["ONMYOJI_BROWSER_PORT"]), env["ONMYOJI_BROWSER_CAPABILITY"]
+
+        def operate(tool, arguments):
+            return _call(port, token, tool, arguments)
+
+        def target(label):
+            return next(item["target"] for item in operate("inspect", {})["elements"] if item["label"] == label)
+
+        def fill(label, value, **options):
+            return operate("fill", {"target": target(label), "text": value, **options})
+
+        assert operate("list_portals", {}) == {"public": True, "portals": []}
+        assert operate("open_url", {"url": PORTAL + "/login"})["status"] == "ready"
+        assert fill("Usuário", "external-user")["status"] == "ready"
+        assert fill("Senha", "external-password")["status"] == "ready"
+        assert operate("click", {"target": target("Avançar")})["status"] == "ready"
+        assert fill("Código", "189473")["status"] == "ready"
+        with pytest.raises(BrowserError, match="invalid_request"):
+            fill("Código adicional", "254611", sensitive="true")
+        assert fill("Código adicional", "254611", sensitive=True)["status"] == "ready"
+        inspected = operate("inspect", {})["text"]
+        assert "eco: •••" in inspected and "254611" not in inspected
+
+        shot = operate("screenshot", {})["image"]
+        frame = gateway.browser.user_action(OWNER, conversation, {"action": "frame", "viewer": "viewer-for-tests"})
+        for encoded in (shot, frame["frame"]):
+            with Image.open(BytesIO(b64decode(encoded))) as image:
+                red, green, blue = image.getpixel((130, 115))
+                assert red > 220 and green < 40 and blue > 220
+
+        assert operate("click", {"target": target("Entrar")})["status"] == "ready"
+        assert posted == {"user": ["external-user"], "password": ["external-password"],
+                          "otp": ["189473"], "extra": ["254611"]}
+        assert "Sessão autenticada" in operate("inspect", {})["text"]
 
 
 def test_native_chrome_uses_vault_and_totp_and_preserves_live_session(tmp_path, monkeypatch, vault_entry):

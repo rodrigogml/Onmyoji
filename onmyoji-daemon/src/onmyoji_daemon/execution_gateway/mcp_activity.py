@@ -64,11 +64,17 @@ def mcp_activity_details(item: dict[str, Any], *, started: bool) -> dict[str, An
     server = item.get("server")
     if isinstance(server, str) and _IDENTIFIER.fullmatch(server):
         details["server"] = server
+    browser_fill = server == "onmyoji_browser" and tool == "fill"
     if "arguments" in item:
-        details["arguments"] = _preview(item["arguments"])
+        arguments = item["arguments"]
+        if browser_fill:
+            # O tipo de campo só é conhecido pelo navegador. Todo valor inserido pode ser uma credencial.
+            arguments = {key: arguments[key] for key in ("target", "sensitive") if key in arguments} if isinstance(arguments, dict) else {}
+            arguments["text"] = "[oculto]"
+        details["arguments"] = _preview(arguments)
     if not started:
         for key in ("result", "error"):
-            if item.get(key) is not None:
+            if not browser_fill and item.get(key) is not None:
                 details[key] = _preview(item[key])
         duration = item.get("durationMs")
         if type(duration) is int and 0 <= duration < 2**53:

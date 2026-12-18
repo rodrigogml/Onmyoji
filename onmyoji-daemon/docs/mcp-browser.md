@@ -18,6 +18,12 @@ A atualização preserva o estado de ativação e os portais já cadastrados. A 
 
 Os envios de formulários nativos com credenciais exigem HTTPS e POST. Cada etapa vincula a origem dos campos à origem do envio. Depois de uma falha, a página é recarregada para remover os valores inseridos antes de permitir observação ou intervenção manual.
 
+### Entrar com credenciais já fornecidas
+
+Quando o agente já tem um usuário, senha ou código de uso único autorizado para aquele site, ele pode abrir a página, localizar os campos com `inspect`, preenchê-los com `fill` e enviar o formulário com `click`. Isso funciona em páginas acessíveis ao navegador, inclusive quando as credenciais vieram de e-mail, mensagem ou instrução direta. Use `inspect` novamente depois de cada ação para obter as referências atualizadas.
+
+Campos de senha e de código de uso único identificados pelo navegador são mascarados. Use `sensitive: true` em campos comuns que recebam um segredo, como um OTP em caixas separadas. O Log do Trabalho oculta o texto enviado por `fill`. Use `login` para buscar e preencher as credenciais vinculadas ao portal no KeePass.
+
 ## Operar a sessão
 
 - **Com aprovação**, opção inicial de cada portal, apresenta **Autorizar login** na WebUI ou na conversa privada do proprietário no Telegram. O pedido vale para uma tentativa e expira em dois minutos. **Automática** permite que o Gateway faça o login quando o agente solicitar. Uma sessão que ainda está autenticada é reutilizada.

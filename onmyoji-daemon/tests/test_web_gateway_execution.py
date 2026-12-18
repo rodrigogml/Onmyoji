@@ -1608,6 +1608,18 @@ def test_web_mcp_call_persists_named_activity_and_safe_previews(web_gateway):
     assert "details" not in exported
 
 
+@pytest.mark.parametrize("started", [True, False])
+def test_browser_fill_activity_hides_the_value_even_without_a_sensitive_flag(started):
+    from onmyoji_daemon.execution_gateway.mcp_activity import mcp_activity_details
+
+    details = mcp_activity_details({
+        "server": "onmyoji_browser", "tool": "fill", "arguments": {"target": "e4", "text": "SYNTHETIC_VALUE"},
+        "error": {"message": "Falhou ao preencher SYNTHETIC_VALUE"},
+    }, started=started)
+    assert json.loads(details["arguments"]) == {"target": "e4", "text": "[oculto]"}
+    assert "SYNTHETIC_VALUE" not in str(details)
+
+
 def test_web_turn_telemetry_follows_bound_turn_and_uses_authoritative_diff(web_gateway):
     gateway, app = web_gateway
     owner = "f" * 64

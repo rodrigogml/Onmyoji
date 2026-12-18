@@ -18,8 +18,11 @@ DEFINITIONS = {
     "inspect": ("Lê o texto visível e obtém referências aos controles da aba atual.", {}),
     "screenshot": ("Captura a renderização visual da aba em uso.", {}),
     "click": ("Clica numa referência obtida por inspect.", {"target": 64}),
-    "fill": ("Preenche um campo comum. Use login para autenticar um portal cadastrado.", {"target": 64, "text": 4000}),
-    "login": ("Autentica um portal autorizado com o KeePass e retorna apenas o resultado.", {"portal": 64}),
+    "fill": ("Preenche um campo da página, inclusive usuário, senha ou OTP autorizados para o site. "
+             "Use sensitive=true para proteger um segredo em campo comum. Para usar credenciais do KeePass "
+             "vinculadas a um portal, use login.", {"target": 64, "text": 4000}),
+    "login": ("Busca as credenciais vinculadas no KeePass e preenche usuário, senha e TOTP do portal. "
+              "Retorna apenas o resultado da autenticação.", {"portal": 64}),
 }
 
 
@@ -27,8 +30,13 @@ def validate_call(name: str, arguments: dict):
     if not isinstance(name, str) or name not in DEFINITIONS or not isinstance(arguments, dict):
         raise BrowserError("invalid_tool")
     fields = DEFINITIONS[name][1]
-    if arguments.keys() != fields.keys() or any(not isinstance(value, str) or len(value) > fields[key]
-                                                for key, value in arguments.items()):
+    values = arguments
+    if name == "fill" and "sensitive" in arguments:
+        if type(arguments["sensitive"]) is not bool:
+            raise BrowserError("invalid_request")
+        values = {key: value for key, value in arguments.items() if key != "sensitive"}
+    if values.keys() != fields.keys() or any(not isinstance(value, str) or len(value) > fields[key]
+                                             for key, value in values.items()):
         raise BrowserError("invalid_request")
     if "portal" in arguments and not PORTAL_ID.fullmatch(arguments["portal"]):
         raise BrowserError("invalid_portal")
@@ -57,12 +65,16 @@ def create_server(port: int, capability: str):
     from mcp.types import CallToolResult, ImageContent, ListToolsResult, TextContent, Tool
 
     async def list_tools(_context, _params):
-        return ListToolsResult(tools=[
-            Tool(name=name, description=description, input_schema={
+        tools = []
+        for name, (description, fields) in DEFINITIONS.items():
+            properties = {key: {"type": "string", "maxLength": limit} for key, limit in fields.items()}
+            if name == "fill":
+                properties["sensitive"] = {"type": "boolean", "description": "Protege o valor em um campo comum."}
+            tools.append(Tool(name=name, description=description, input_schema={
                 "type": "object", "required": list(fields), "additionalProperties": False,
-                "properties": {key: {"type": "string", "maxLength": limit} for key, limit in fields.items()},
-            }) for name, (description, fields) in DEFINITIONS.items()
-        ])
+                "properties": properties,
+            }))
+        return ListToolsResult(tools=tools)
 
     async def call_tool(_context, params):
         try:
