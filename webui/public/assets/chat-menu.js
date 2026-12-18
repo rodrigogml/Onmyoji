@@ -44,6 +44,7 @@ function bindMenuKeyboard(menu, close) {
 export function bindConversationMenu(chat, actions) {
     const toggle = chat.querySelector('[data-chat-conversation-menu]');
     const menu = chat.querySelector('[data-chat-menu]');
+    const title = chat.querySelector('[data-chat-title]');
     if (!toggle || !menu) return;
 
     const items = bindMenuKeyboard(menu, close);
@@ -93,6 +94,11 @@ export function bindConversationMenu(chat, actions) {
         if (!target || target.disabled) return;
         close(true);
         actions[target.dataset.chatMenuAction]?.();
+    });
+    title?.addEventListener('dblclick', () => {
+        if (toggle.disabled) return;
+        close();
+        actions.rename?.();
     });
     menu.parentElement.addEventListener('focusout', (event) => {
         if (!menu.parentElement.contains(event.relatedTarget)) close();

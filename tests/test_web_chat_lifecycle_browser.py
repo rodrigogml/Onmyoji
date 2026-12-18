@@ -1,6 +1,6 @@
 """Valida opções de ciclo de vida e a prévia de conversas no navegador."""
 
-from contextlib import closing
+from contextlib import ExitStack, closing
 import json
 from pathlib import Path
 import shutil
@@ -17,7 +17,23 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 from tests.web_chromium import run_browser_check
 
 
-BROWSER_ACTIONS = r"""
+POINTER_ACTIONS = r"""
+    const pressElement = async (element, ...counts) => {
+        const point = await evaluate(`(() => {
+            const target = ${element};
+            target.scrollIntoView({block: 'nearest'});
+            const {left, top, width, height} = target.getBoundingClientRect();
+            return {x: left + width / 2, y: top + height / 2};
+        })()`);
+        for (const clickCount of counts) {
+            const mouse = {...point, button: 'left', clickCount};
+            await command('Input.dispatchMouseEvent', {type: 'mousePressed', ...mouse});
+            await command('Input.dispatchMouseEvent', {type: 'mouseReleased', ...mouse});
+        }
+    };
+"""
+
+BROWSER_ACTIONS = POINTER_ACTIONS + r"""
     const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
     const row = name => `Array.from(document.querySelectorAll('[data-chat-thread]')).find(e => e.getClientRects().length && e.querySelector('[data-chat-thread-title]').textContent === ${JSON.stringify(name)})`;
     const pick = async name => {
@@ -94,29 +110,16 @@ BROWSER_ACTIONS = r"""
             'O menu de desktop apontou para a conversa aberta em vez da linha.');
         await click('[data-chat-rename-cancel]');
 
-        const pressTarget = async (...counts) => {
-            const point = await evaluate(`(() => {
-                const title = ${row(target)}.querySelector('[data-chat-thread-title]');
-                title.scrollIntoView({block: 'nearest'});
-                const {left, top, width, height} = title.getBoundingClientRect();
-                return {x: left + width / 2, y: top + height / 2};
-            })()`);
-            for (const clickCount of counts) {
-                const mouse = {...point, button: 'left', clickCount};
-                await command('Input.dispatchMouseEvent', {type: 'mousePressed', ...mouse});
-                await command('Input.dispatchMouseEvent', {type: 'mouseReleased', ...mouse});
-            }
-        };
-        await pressTarget(1);
+        const rowTitle = `${row(target)}.querySelector('[data-chat-thread-title]')`;
+        await pressElement(rowTitle, 1);
         await waitFor(`${row(target)}?.getAttribute('aria-current') === 'true' && !document.querySelector('[data-chat-rename-dialog]').open`,
             'Um clique deve selecionar a conversa sem abrir o diálogo de renomeação.');
         await pick(current);
-        await pressTarget(1, 2);
+        await pressElement(rowTitle, 1, 2);
         await waitFor(`document.querySelector('[data-chat-rename-dialog]').open && document.querySelector('[data-chat-rename-input]').value === ${JSON.stringify(target)}`,
             'O duplo clique deve abrir o diálogo com o título da conversa clicada.');
         await click('[data-chat-rename-cancel]');
         await pick(current);
-
         await resize(320, 568);
         await click('[data-chat-show="threads"]');
         await waitFor(`${catalogue} && !document.querySelector('[data-chat-thread][aria-current]')`,
@@ -430,6 +433,54 @@ DEMO_CHECK = BROWSER_ACTIONS + r"""
     await click('[data-chat-show-archived]');
     if (await evaluate(row('Prévia do portal'))) throw Error('A conversa excluída voltou no arquivo da prévia.');
 """
+
+
+@pytest.mark.parametrize("live", [True, False], ids=["real", "previa"])
+def test_double_click_renames_conversation_from_list_and_title(tmp_path, monkeypatch, live):
+    """A lista e o cabeçalho abrem o diálogo com o título da conversa clicada."""
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    browser, cookies = new_browser()
+    with ExitStack() as resources:
+        if live:
+            owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+            (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+            gateway = gateway_for(tmp_path)
+            resources.enter_context(closing(gateway.database))
+            monkeypatch.setattr(gateway, "_app_client", lambda: SimpleNamespace(
+                request=lambda *_args, **_kwargs: {}, process_epoch="fixture"))
+            gateway.store.web_create(owner, "Conversa secundária")
+            gateway.store.web_create(owner, "Primeira")
+            resources.enter_context(closing(start_web_conversations(gateway)))
+        url, process = resources.enter_context(panel(php, tmp_path, monkeypatch))
+        sign_in(browser, url, server=process)
+        run_browser_check(tmp_path, url, cookies, POINTER_ACTIONS + r"""
+            await command('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
+            await command('Page.navigate', {url: base + '/?section=conversas'});
+            const title = "document.querySelector('[data-chat-title]')";
+            const rowTitle = `Array.from(document.querySelectorAll('[data-chat-thread]:not([aria-current]) [data-chat-thread-title]'))
+                .find(item => item.getClientRects().length)`;
+            const dialog = "document.querySelector('[data-chat-rename-dialog]')";
+            const input = "document.querySelector('[data-chat-rename-input]')";
+            const checkDialog = (name, detail) => waitFor(`${dialog}.open && ${input}.value === ${JSON.stringify(name)}`, detail);
+            await waitFor(`document.querySelector('[data-chat-conversation-menu]:enabled') && ${rowTitle}`, 'O catálogo não abriu com duas conversas.');
+            const target = await evaluate(`${rowTitle}.textContent`);
+            await pressElement(rowTitle, 1, 2);
+            await checkDialog(target, 'O duplo clique na lista deve identificar a conversa da linha.');
+            await evaluate("document.querySelector('[data-chat-rename-cancel]').click()");
+
+            await pressElement(title, 1);
+            if (await evaluate(`${dialog}.open`)) throw Error('Um clique no título não deve abrir o diálogo.');
+            await pressElement(title, 1, 2);
+            await checkDialog(target, 'O duplo clique no título deve identificar a conversa aberta.');
+            await evaluate(`${input}.value = 'Título atualizado'; document.querySelector('[data-chat-rename-save]').click()`);
+            await waitFor(`!${dialog}.open && ${title}.textContent === 'Título atualizado'
+                && document.querySelector('[data-chat-thread][aria-current] [data-chat-thread-title]').textContent === 'Título atualizado'`,
+                'Salvar pelo título deve atualizar o cabeçalho e a lista.');
+        """)
 
 
 @pytest.mark.parametrize("live", [True, False], ids=["real", "previa"])
