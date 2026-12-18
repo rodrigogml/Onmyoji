@@ -323,7 +323,7 @@ export function bindChatAttachments(chat, {
         draftFeedback(thread, 'Transcrevendo áudio…', 'pending');
         controlsChanged();
         try {
-            const { text } = await request('/api/conversations/transcribe', entry.file, 'POST', { timeoutMs: 345000 });
+            const { text } = await request('/api/conversations/draft-transcription/attachments', entry.file, 'POST', { timeoutMs: 345000 });
             if (!canAttach(thread) || !thread.attachmentDraft.includes(entry)) return;
             if (typeof text !== 'string' || !text.trim()) {
                 draftFeedback(thread, 'Nenhuma fala foi reconhecida.');

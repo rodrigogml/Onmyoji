@@ -46,6 +46,8 @@ flowchart LR
 | Anexar e consultar arquivos | `POST /api/conversations/{id}/attachments` prepara um arquivo. `GET` na coleção lista os arquivos enviados e `GET` no recurso individual inicia o download autenticado. |
 | Transcrever uma gravação | `POST /api/conversations/transcribe` recebe a gravação em `application/octet-stream` e devolve o texto pelo STT do perfil EccoVox da Web. A operação usa o mesmo acesso autenticado, com CSRF, e funciona antes da criação de uma conversa. |
 
+O navegador envia a gravação por `POST /api/conversations/draft-transcription/attachments`. O PHP encaminha esse endereço à rota de transcrição do Gateway para que lançadores HTTPS já em execução aceitem o corpo binário pela rota de upload existente.
+
 ## Histórico e saídas
 
 O Gateway mantém uma projeção persistente das conversas Web com mensagens públicas, IDs de anexos, estados e um cursor ordenado. Relacionar o turno do App Server e a saída registrada à mensagem de entrada. Gravar a saída final de modo idempotente e recuperável mesmo quando o navegador estiver fora. O histórico visível tem política de retenção própria da instância. O store atual limpa texto operacional terminal após sete dias. A Web UI consulta a projeção e o Gateway usa a leitura do App Server internamente para reconciliação. [Retenção no store](../../onmyoji-daemon/src/onmyoji_daemon/telegram_persistence.py) · [Notificações do App Server](../../onmyoji-daemon/src/onmyoji_daemon/execution_gateway/execution.py)

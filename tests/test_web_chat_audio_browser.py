@@ -41,6 +41,13 @@ AUDIO_CHECK = r"""
         window.fetch = async (input, options) => {
             const url = new URL(input, location.href);
             if (options?.method === 'POST' && url.pathname === '/api/conversations') createdConversations++;
+            if (options?.method === 'POST' && url.pathname === '/api/conversations/draft-transcription/attachments') {
+                transcriptRequests++;
+                if (window.failTranscript) return new Response('{}', {status:503});
+                const response = await transport(input, options);
+                if (window.holdTranscript) await new Promise(resolve => { window.releaseTranscript = resolve; });
+                return response;
+            }
             if (options?.method === 'POST' && url.pathname.endsWith('/attachments')) {
                 const name = url.searchParams.get('name');
                 const upload = {name, type: options.body.type};
@@ -50,13 +57,6 @@ AUDIO_CHECK = r"""
             if (options?.method === 'POST' && url.pathname.endsWith('/messages')) {
                 sentPayloads.push(JSON.parse(options.body));
                 if (sentPayloads.length === 1 && window.failFirstVoiceSend) return Promise.resolve(new Response('{}', {status:503}));
-            }
-            if (options?.method === 'POST' && url.pathname === '/api/conversations/transcribe') {
-                transcriptRequests++;
-                if (window.failTranscript) return new Response('{}', {status:503});
-                const response = await transport(input, options);
-                if (window.holdTranscript) await new Promise(resolve => { window.releaseTranscript = resolve; });
-                return response;
             }
             return transport(input, options);
         };

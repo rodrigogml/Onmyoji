@@ -69,7 +69,8 @@ def test_audio_ranges_through_authenticated_lan_panel(tmp_path, monkeypatch):
         assert payload["error"]["code"] == "range_not_satisfiable"
 
 
-def test_draft_transcription_through_authenticated_lan_panel(tmp_path, monkeypatch):
+@pytest.mark.parametrize("older_launcher", [False, True])
+def test_draft_transcription_through_authenticated_lan_panel(tmp_path, monkeypatch, older_launcher):
     php = shutil.which("php")
     if not php:
         pytest.skip("PHP CLI indisponível")
@@ -83,6 +84,20 @@ def test_draft_transcription_through_authenticated_lan_panel(tmp_path, monkeypat
     trust = ssl.create_default_context(cafile=str(certificate))
     browser, _ = new_browser(HTTPSHandler(context=trust))
     guest, _ = new_browser(HTTPSHandler(context=trust))
+    direct_route = "/api/conversations/transcribe"
+    route = "/api/conversations/draft-transcription/attachments" if older_launcher else direct_route
+    if older_launcher:
+        original_forward = start._ProxyHandler._forward
+        # O áudio só passa pelo proxy se for tratado como upload binário.
+        monkeypatch.setattr(start, "MAX_BODY_BYTES", 16 * 1024)
+
+        def forward(handler):
+            if handler.path.partition("?")[0] == direct_route:
+                handler.send_error(404)
+                return
+            original_forward(handler)
+
+        monkeypatch.setattr(start._ProxyHandler, "do_POST", forward)
     source = BytesIO()
     with wave.open(source, "wb") as audio:
         audio.setparams((1, 2, 16000, 0, "NONE", "PCM"))
@@ -104,7 +119,9 @@ def test_draft_transcription_through_authenticated_lan_panel(tmp_path, monkeypat
         php, tmp_path, monkeypatch, tls_context=start._tls_context(certificate, key)
     ) as (url, process):
         csrf = csrf_from(sign_in(browser, url, server=process))
-        route = "/api/conversations/transcribe"
+        if older_launcher:
+            assert transfer(browser, url, direct_route, method="POST", data=sound, csrf=csrf)[0] == 404
+        assert transfer(browser, url, route)[0] == 405
         assert transfer(guest, url, route, method="POST", data=sound)[0] == 401
         assert transfer(browser, url, route, method="POST", data=sound)[0] == 403
         assert transfer(browser, url, route, method="POST", data=b"", csrf=csrf)[0] == 415

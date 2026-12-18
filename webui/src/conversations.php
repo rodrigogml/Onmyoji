@@ -163,6 +163,10 @@ function handleWebBrowserPanelRoute(string $root, string $method, bool $secure):
 function handleWebConversations(string $root, string $path, string $method, bool $secure, ?string $queryOverride = null): never
 {
     header('Content-Type: application/json; charset=UTF-8');
+    // A coleção de anexos também é encaminhada por lançadores HTTPS já abertos.
+    if ($path === '/api/conversations/draft-transcription/attachments') {
+        $path = '/api/conversations/transcribe';
+    }
     $usage = $path === '/api/codex/usage';
     $codexSettings = $path === '/api/codex/settings';
     $codexLogin = $path === '/api/codex/login';
