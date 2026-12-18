@@ -128,6 +128,7 @@ import { initializeDaemon } from './daemon-controls.js';
         if (!continueUpdateGuide || navigation || currentSection() !== 'git' || main.querySelector('dialog[open]')) return;
         const dialog = main.querySelector('dialog[data-update-guide-dialog]');
         if (!dialog) return;
+        if (preservingLocalChanges && dialog.dataset.updateGuideStage === 'merge') return;
         const trigger = document.getElementById('update-guide-trigger');
         if (!trigger || trigger.disabled || trigger.dataset.portalShowDialog !== dialog.id) {
             continueUpdateGuide = false;
@@ -1031,6 +1032,13 @@ import { initializeDaemon } from './daemon-controls.js';
             }
             preservingLocalChanges = false;
             running = false;
+            if (closeForProgress && updateGuide && continueUpdateGuide && !navigation && currentDestination() === destination) {
+                const merge = main.querySelector('dialog[data-update-guide-stage="merge"] #update-guide-submit:enabled');
+                if (merge?.form) {
+                    continueUpdateGuide = false;
+                    void submit(merge.form, merge);
+                }
+            }
             schedulePoll();
         }
     }

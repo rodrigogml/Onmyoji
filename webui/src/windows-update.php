@@ -315,25 +315,23 @@ function updateWindowsFinish(string $root, string $python, array $state, ?Closur
     return $state['restart'] ? 'Shikigami atualizado e daemon retomado.' : 'Shikigami atualizado e estado migrado.';
 }
 
-function updatePlanRuntime(string $root, string $branch, string $head, string $target, string $tree, array $impact, bool $forceMerge): ?array
+/** Programa a retomada de um daemon ativo em toda integração e registra a necessidade de migração. */
+function updatePlanRuntime(string $root, string $branch, string $head, string $target, string $tree, bool $migration, bool $forceMerge): ?array
 {
-    if (!$impact['layout'] && !$impact['runtime']) {
-        return null;
-    }
     $restart = true;
     try {
         $restart = updateWindowsCall($root, updateWindowsPython($root), 'inspect') === 'running';
     } catch (RuntimeException) {
         // Preserve a etapa até que o estado local do daemon possa ser verificado.
     }
-    if (!$impact['layout'] && !$restart) {
+    if (!$migration && !$restart) {
         return null;
     }
     if ($restart && PHP_OS_FAMILY === 'Windows') {
         updateRequireServiceControl($root, updateWindowsPython($root));
     }
     return ['version' => 2, 'phase' => 'merge', 'branch' => $branch, 'before' => $head, 'target' => $target,
-        'tree' => $tree, 'head' => $head, 'restart' => $restart, 'migration' => $impact['layout'], 'forceMerge' => $forceMerge];
+        'tree' => $tree, 'head' => $head, 'restart' => $restart, 'migration' => $migration, 'forceMerge' => $forceMerge];
 }
 
 function updateFinishPlannedRuntime(string $root, array $state, ?Closure $progress = null): string

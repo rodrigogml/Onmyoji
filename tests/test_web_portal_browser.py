@@ -2465,14 +2465,20 @@ UPDATE_GUIDE_CHECK = r"""
             && ${phaseMatches('pull', 'waiting')} && ${phaseMatches('daemon', 'waiting')} && ${phaseMatches('reload', 'waiting')};
     })()`,
         'Preservar alterações deve ativar só a primeira etapa.');
+    const {writeFile} = await import('node:fs/promises');
+    await writeFile('instance/tmp/web-ui/update/fixture-fail-pull', '1', 'utf8');
     await evaluate('window.resumePreservation()');
-    await waitForGuide(`document.querySelector('${dialog}[data-update-guide-stage=merge] #update-guide-submit')`,
-        'A preservação não avançou para a confirmação do merge.');
     await waitForGuide(`(() => {
         const preserved = ${phaseMatches('preserve', 'done')};
+        const failed = ${phaseMatches('pull', 'failed')};
         return preserved?.querySelector('.update-progress-check')?.getClientRects().length
-            && getComputedStyle(preserved.querySelector('[data-update-label]')).textDecorationLine.includes('line-through');
-    })()`, 'A etapa concluída de preservação precisa aparecer riscada.');
+            && getComputedStyle(preserved.querySelector('[data-update-label]')).textDecorationLine.includes('line-through')
+            && !document.querySelector('${dialog}') && failed?.querySelector('.update-progress-error')?.getClientRects().length
+            && failed.querySelector('[data-update-detail]').textContent.includes('O upstream mudou durante a revisão de teste.')
+            && ${phaseMatches('daemon', 'waiting')} && ${phaseMatches('reload', 'waiting')} && document.querySelector('${trigger}:enabled');
+    })()`, 'Após concluir a preservação, o merge deve iniciar automaticamente e mostrar a falha sem abrir outro diálogo.');
+
+    await evaluate(`document.querySelector('${trigger}').click()`);
     if (await evaluate(`Boolean(document.querySelector('${dialog} input[name=merge_message]'))`)) {
         throw new Error('A confirmação do merge não deve pedir uma mensagem.');
     }
@@ -2481,25 +2487,10 @@ UPDATE_GUIDE_CHECK = r"""
     await waitFor(`!document.querySelector('${dialog}') && document.activeElement.matches('${trigger}')`,
         'Fechar o assistente não devolveu o foco ao controle de atualização.');
     await evaluate(`document.querySelector('${refresh}').click()`);
-    await waitFor(`document.querySelector('${refresh}:enabled') && !document.querySelector('${dialog}')`,
-        'Uma nova consulta abriu o assistente mesmo depois de fechá-lo.');
-    await evaluate(`document.querySelector('${trigger}').click()`);
+    await waitFor(`!document.querySelector('${progress}:not([hidden])') && document.querySelector('${refresh}:enabled')
+        && !document.querySelector('${dialog}')`, 'Consultar upstream deve limpar a tentativa anterior sem abrir o assistente.');
     await command('Emulation.setDeviceMetricsOverride', {width: 360, height: 640, deviceScaleFactor: 1, mobile: false});
     const confirmMerge = () => evaluate(`document.querySelector('${dialog} #update-guide-submit').click()`);
-
-    const {writeFile} = await import('node:fs/promises');
-    await writeFile('instance/tmp/web-ui/update/fixture-fail-pull', '1', 'utf8');
-    await confirmMerge();
-    await waitForGuide(`(() => {
-        const failed = ${phaseMatches('pull', 'failed')};
-        return failed?.querySelector('.update-progress-error')?.getClientRects().length
-            && failed.querySelector('[data-update-detail]').textContent.includes('O upstream mudou durante a revisão de teste.')
-            && ${phaseMatches('daemon', 'waiting')} && ${phaseMatches('reload', 'waiting')} && document.querySelector('${trigger}:enabled');
-    })()`,
-        'O erro do upstream precisa marcar a etapa que falhou, informar o motivo e liberar uma nova tentativa.');
-    await evaluate(`document.querySelector('${refresh}').click()`);
-    await waitForGuide(`!document.querySelector('${progress}:not([hidden])') && document.querySelector('${refresh}:enabled')`,
-        'Consultar upstream novamente precisa limpar o resultado da tentativa anterior.');
 
     const originalDocument = await evaluate('performance.timeOrigin');
     const originalStylesheet = await evaluate(`document.querySelector('link[href*="assets/app.css"]').href`);
@@ -2532,9 +2523,10 @@ UPDATE_GUIDE_CHECK = r"""
             && countdown?.textContent.trim() && ${phaseMatches('pull', 'done')}
             && ${phaseMatches('reload', 'waiting')} && !document.querySelector('#portal-notifications [data-portal-notification=error]');
     })()`, 'A perda de comunicação antes de receber a fase do daemon deve mostrar a espera no passo de reinício.');
-    await waitForGuide(`performance.timeOrigin > ${originalDocument}
-        && document.querySelector('link[href*="assets/app.css"]').href !== ${JSON.stringify(originalStylesheet)}
-        && sessionStorage.getItem('fixtureReloadStep') === '1' && !document.querySelector('${progress}:not([hidden])')
+    await waitForGuide(`performance.timeOrigin > ${originalDocument} && sessionStorage.getItem('fixtureReloadStep') === '1'`,
+        'A interface só deve recarregar depois de confirmar a etapa do daemon.');
+    await waitForGuide(`document.querySelector('link[href*="assets/app.css"]').href !== ${JSON.stringify(originalStylesheet)}
+        && !document.querySelector('${progress}:not([hidden])')
         && document.querySelector('${guide}[data-update-guide=current]') &&
         !document.querySelector('.kpi-increase') &&
         [...document.querySelectorAll('#portal-view .summary-grid .kpi-card dd')].every(value => value.textContent.trim() === '2026.12.02.10') &&
@@ -2643,13 +2635,15 @@ UPDATE_REVIEW_ERROR_CHECK = r"""
         'A nova consulta não disponibilizou a revisão para preservar as alterações.');
     await evaluate("document.querySelector('#update-guide-trigger').click()");
     await waitFor(`document.querySelector('${guide}[data-update-guide-stage=local]')`, 'O guia não abriu após a nova consulta.');
+    await writeFile('instance/tmp/web-ui/update/fixture-fail-pull', '1', 'utf8');
     await evaluate(`(() => {
         const dialog = document.querySelector('${guide}');
         dialog.querySelector('input[value=stash]').click();
         dialog.querySelector('button[type=submit]').click();
     })()`);
-    await waitFor(`document.querySelector('${guide}[data-update-guide-stage=merge] #update-guide-submit')`,
-        'Preservar com sucesso deveria continuar no mesmo guia com a confirmação do merge.');
+    await waitFor(`!document.querySelector('${guide}')
+        && document.querySelector('[data-update-phase=pull][data-state=failed]')?.textContent.includes('O upstream mudou')`,
+        'Após o stash, a integração deve iniciar sem uma segunda confirmação.');
 """
 
 
@@ -2729,7 +2723,7 @@ def run_update_panel_check(tmp_path: Path, scenario: str, *, include_origin: boo
         try:
             sign_in(client, base, server=server)
             try:
-                run_browser_check(tmp_path, base, cookies, scenario)
+                run_browser_check(tmp_path, base, cookies, scenario, timeout=120)
             except AssertionError as failure:
                 job_file = cache.with_name("job.json")
                 job = job_file.read_text(encoding="utf-8") if job_file.is_file() else "Nenhum trabalho de atualização registrado."

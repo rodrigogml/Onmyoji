@@ -32,6 +32,7 @@ GITIGNORE_BLOCK = (
 )
 BACKEND = """
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -41,7 +42,8 @@ assert len(sys.argv) == 2 and sys.flags.isolated and sys.dont_write_bytecode
 state_path = root / 'tmp' / 'fixture-service.json'
 state = json.loads(state_path.read_text(encoding='utf-8'))
 layout = root / 'onmyoji-daemon' / 'src' / 'onmyoji_daemon' / 'state_layout.py'
-version = layout.read_text(encoding='utf-8').splitlines()[0]
+source = layout.read_text(encoding='utf-8')
+version = source.splitlines()[0]
 state['calls'].append([action, version])
 if action == 'start':
     state.setdefault('settings_at_start', []).append({
@@ -74,6 +76,7 @@ elif action == 'migrate':
 elif action == 'start':
     assert state['service'] == 'stopped'
     state['service'] = 'running'
+    state['daemon_version'] = re.search(r'SETUP_VERSION = "([^"]+)"', source)[1]
 else:
     raise AssertionError(action)
 state_path.write_text(json.dumps(state), encoding='utf-8')
@@ -184,6 +187,7 @@ def update_preview(tmp_path, *, windows_layout, gitignore_policy=False):
     upstream.mkdir()
     shutil.copytree(ROOT / "webui", upstream / "webui")
     (upstream / "webui/windows_update.py").write_text(BACKEND, encoding="utf-8")
+    (upstream / "webui/linux_update.py").write_text(BACKEND, encoding="utf-8")
     (upstream / "webui/daemon_status.py").write_text(DAEMON_BACKEND, encoding="utf-8")
     (upstream / ".gitignore").write_text("/configs/\n/state/\n/tmp/\n", encoding="utf-8")
     (upstream / "identity.txt").write_text("identidade original", encoding="utf-8")
@@ -222,7 +226,7 @@ def update_preview(tmp_path, *, windows_layout, gitignore_policy=False):
     (instance / "tmp").mkdir()
     create_admin(php, instance)
     state_path = instance / "tmp/fixture-service.json"
-    state_path.write_text(json.dumps({"service": "running", "fail": None, "calls": []}), encoding="utf-8")
+    state_path.write_text(json.dumps({"service": "running" if windows_layout else "absent", "fail": None, "calls": []}), encoding="utf-8")
     version = 3 if windows_layout else 2
     write_layout(version, "2026.11.29.9")
     if gitignore_policy:
@@ -345,7 +349,7 @@ def finish_job(web, payload):
 
 def test_update_prefers_upstream_and_restarts_only_after_installing_it(local_preview):
     root, _, _, request, fields, _, edit_state, read_state = local_preview
-    edit_state(daemon_version="2026.11.29.7")
+    edit_state(service="running", daemon_version="2026.11.29.7")
     available = request()
     assert 'data-update-guide="merge"' in available
     assert available.count('class="kpi-increase"') == 2
@@ -375,6 +379,29 @@ def test_update_prefers_upstream_and_restarts_only_after_installing_it(local_pre
     current = request()
     assert 'data-update-guide="current"' in current
     assert 'class="kpi-increase"' not in current
+
+
+def test_version_only_update_waits_for_daemon_before_requesting_reload(local_preview):
+    root, _, target, web, fields, first, edit_state, read_state = local_preview
+    assert git(root, "diff", "--name-only", f"{target}^", target) == "onmyoji-daemon/src/onmyoji_daemon/state_layout.py"
+    edit_state(service="running", fail="start")
+
+    status, reply = web(fields(first, "update:apply"), ajax=True)
+    assert status == 422 and not reply["ok"]
+    git(root, "merge-base", "--is-ancestor", target, "HEAD")
+    job_path = root / "tmp/web-ui/update/job.json"
+    job = json.loads(job_path.read_text(encoding="utf-8"))
+    assert job["status"] == "error" and job["phase"] == "daemon" and not job.get("reload")
+    assert operations(read_state()) == ["stop", "start"]
+    assert read_state()["service"] == "stopped"
+
+    edit_state(fail=None)
+    finish_job(web, fields(web(), "update:resume"))
+    job = json.loads(job_path.read_text(encoding="utf-8"))
+    assert job["status"] == "success" and job["restarted"] and job["reload"]
+    assert operations(read_state()) == ["stop", "start", "start"]
+    state = read_state()
+    assert state["service"] == "running" and state["daemon_version"] == "2026.11.29.9"
 
 
 def test_windows_update_completes_merge_and_restart_in_the_same_remote_job(windows_preview):

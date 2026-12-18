@@ -321,8 +321,8 @@ function applyUpdate(string $root, string $revision, bool $local = false, string
 
         $progress?->__invoke('plan');
         $tree = updatePlanMerge($root, $head, $target);
-        $impact = updateRuntimeImpact($root, $head, $tree);
-        $runtime = updatePlanRuntime($root, $branch, $head, $target, $tree, $impact, $message !== WEBUI_UPDATE_MERGE_MESSAGE);
+        $migration = updateNeedsLayoutMigration($root, $head, $tree);
+        $runtime = updatePlanRuntime($root, $branch, $head, $target, $tree, $migration, $message !== WEBUI_UPDATE_MERGE_MESSAGE);
         try {
             $result = updateApplyMergePlan($root, $branch, $head, $target, $tree, $message, $runtime, $prepared, $progress);
         } catch (RuntimeException $failure) {
@@ -742,31 +742,16 @@ function updateCheckAddedDestinations(string $root, string $names): void
     }
 }
 
-function updateRuntimeImpact(string $root, string $head, string $tree): array
+/** Compara o layout da árvore planejada com o instalado para decidir se o estado precisa ser migrado. */
+function updateNeedsLayoutMigration(string $root, string $head, string $tree): bool
 {
-    $result = updateGit($root, ['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', $head, $tree, '--', 'onmyoji-daemon']);
-    if ($result['code'] !== 0) {
-        throw new RuntimeException('Não foi possível verificar o impacto da atualização no daemon.');
+    $old = updateBlob($root, $head, WEBUI_UPDATE_LAYOUT);
+    $new = updateBlob($root, $tree, WEBUI_UPDATE_LAYOUT);
+    if ($old === $new) {
+        return false;
     }
-
-    $impact = ['layout' => false, 'runtime' => false];
-    foreach (explode("\0", $result['stdout']) as $path) {
-        if ($path === WEBUI_UPDATE_LAYOUT) {
-            $old = updateBlob($root, $head, $path);
-            $new = updateBlob($root, $tree, $path);
-            if ($old === null || $new === null || !preg_match('/^LAYOUT_VERSION[ \t]*=[ \t]*(\d+)/m', $old, $before)
-                || !preg_match('/^LAYOUT_VERSION[ \t]*=[ \t]*(\d+)/m', $new, $after) || $before[1] !== $after[1]) {
-                $impact['layout'] = true;
-                continue;
-            }
-            $versionLine = '/^SETUP_VERSION[ \t]*=[^\r\n]*(?:\r?\n|$)/m';
-            $impact['runtime'] = $impact['runtime'] || preg_replace($versionLine, '', $old) !== preg_replace($versionLine, '', $new);
-        } elseif ($path === 'onmyoji-daemon/pyproject.toml' || str_starts_with($path, 'onmyoji-daemon/src/')
-            || str_starts_with($path, 'onmyoji-daemon/resources/')) {
-            $impact['runtime'] = true;
-        }
-    }
-    return $impact;
+    return $old === null || $new === null || !preg_match('/^LAYOUT_VERSION[ \t]*=[ \t]*(\d+)/m', $old, $before)
+        || !preg_match('/^LAYOUT_VERSION[ \t]*=[ \t]*(\d+)/m', $new, $after) || $before[1] !== $after[1];
 }
 
 function updateSamePath(string $left, string $right): bool

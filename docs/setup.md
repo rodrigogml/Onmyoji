@@ -193,9 +193,9 @@ Configure o SSH pelo menu MCP do terminal ou em **Configurações → MCP: Ferra
 2. Na instância de validação, confirme que `upstream` aponta para o repositório Onmyōji e incorpore `upstream/main` pela tela **Atualização do sistema** ou pelo menu **U. Atualizar Onmyōji** do setup.
 3. Confirme a versão incorporada e valide a funcionalidade na própria instância. Para mudanças na Web UI, sirva o diretório público da instância e confira se a página identifica o Shikigami esperado. [Prévia da Web UI](draft/web-ui.md#iniciar-a-prévia)
 
-Em **Configurações › Atualização do sistema**, **Consultar upstream** verifica a revisão disponível. **Atualizar Shikigami** abre a etapa pendente para preservar alterações locais, integrar a revisão com merge ou confirmar a migração e o reinício do daemon. A publicação de alterações locais usa o `origin` validado do Shikigami. [Atualizar pelo navegador](draft/web-ui.md#atualizar-pelo-navegador)
+Em **Configurações › Atualização do sistema**, **Consultar upstream** verifica a revisão disponível. **Atualizar Shikigami** abre a revisão de alterações locais quando houver algo a preservar. Depois da preservação, o painel integra o upstream automaticamente. Com a árvore limpa desde o início, o painel pede uma confirmação para iniciar. A publicação de alterações locais usa o `origin` validado do Shikigami. [Atualizar pelo navegador](draft/web-ui.md#atualizar-pelo-navegador)
 
-No Windows, a atualização aguarda o encerramento completo do serviço e do supervisor antes de migrar ou iniciar outra instância. Se a espera de parada expirar, o painel verifica novamente o estado real do serviço e avança quando confirma a parada. O registro de recuperação permite retomar uma atualização interrompida.
+Após integrar alterações, o painel reinicia o daemon que estava ativo e recarrega a interface quando a nova execução confirma a versão e a configuração instaladas. Um daemon parado permanece parado. No Windows, a atualização aguarda o encerramento completo do serviço e do supervisor antes de migrar ou iniciar outra instância. Se a espera de parada expirar, o painel verifica novamente o estado real do serviço e avança quando confirma a parada. O registro de recuperação permite retomar uma atualização interrompida.
 
 ## Funções do setup geral
 

@@ -120,7 +120,7 @@ function buildUpdateGuide(array $update, ?array $job, bool $hasNewerVersion, str
     return [
         'stage' => 'merge',
         'dialogTitle' => $hasNewerVersion ? 'Baixar a atualização do Shikigami' : 'Integrar alterações do upstream',
-        'dialogMessage' => 'O painel integra o upstream à branch atual e reinicia o daemon quando necessário.',
+        'dialogMessage' => 'O painel integra o upstream à branch atual. Se o daemon estiver ativo, o painel aguarda o reinício antes de recarregar a interface.',
         'revision' => $update['revision'], 'canRun' => true,
     ] + $guide;
 }
