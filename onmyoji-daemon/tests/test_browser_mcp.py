@@ -196,8 +196,12 @@ def test_gateway_loads_global_mcp_for_web_and_telegram_threads(gateway, monkeypa
     gateway.browser.save(configuration, False)
     assert gateway._app_web_thread(conversation, client, 0, "") == "web-thread"
     web_tool = calls[-1][1]["config"]["mcp_servers"]["onmyoji_browser"]
+    assert web_tool["default_tools_approval_mode"] == "approve"
+    assert calls[-1][1]["approvalPolicy"] == gateway.settings.approval
     assert gateway._app_thread(chat, client, context) == "telegram-thread"
     telegram_tool = calls[-1][1]["config"]["mcp_servers"]["onmyoji_browser"]
+    assert telegram_tool["default_tools_approval_mode"] == "approve"
+    assert calls[-1][1]["approvalPolicy"] == gateway.settings.approval
     assert web_tool["env"]["ONMYOJI_BROWSER_CAPABILITY"] != telegram_tool["env"]["ONMYOJI_BROWSER_CAPABILITY"]
 
     gateway.browser.save(configuration | {"revision": 1, "enabled": False}, False)

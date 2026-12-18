@@ -29,6 +29,8 @@ Os envios de formulários nativos com credenciais exigem HTTPS e POST. Cada etap
 
 Com o navegador ativo, o Gateway injeta o servidor `onmyoji_browser` por stdio nos turnos da WebUI, do Telegram e de eventos com acesso completo. Cada chamada precisa corresponder ao turno ativo. A lista de portais e as operações recebem apenas referências. O backend resolve o KeePass e preenche os campos diretamente, com capturas e inspeção suspensas durante a operação.
 
+O Codex recebe as ferramentas do navegador pré-aprovadas quando o recurso está ativo. A política de cada portal continua sendo aplicada pelo Gateway quando o agente solicita a autenticação.
+
 A configuração e a prévia do navegador usam a rota do próprio painel WebUI. Assim, uma atualização do painel funciona com o lançador HTTPS já em execução, desde que o Gateway em execução ofereça o MCP Navegador.
 
 A navegação pública usa um perfil temporário. O perfil persistente do portal fica associado às origens e referências KeePass, dentro do projeto ou da conversa independente. O proxy local valida os destinos de rede e aplica a política do contexto inclusive às conexões abertas após um redirecionamento. Apenas origens cadastradas podem alcançar serviços da rede privada.

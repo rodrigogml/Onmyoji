@@ -12,6 +12,7 @@ import secrets
 import threading
 import time
 
+from ..codex import DEFAULT_TOOLS_APPROVAL_MODE
 from ..credentials.keepass import CredentialError
 from ..credentials.profile_lock import vault_catalog_revision
 from ..runtime import mcp_runtime_python
@@ -138,6 +139,7 @@ class BrowserService:
             "args": ["-B", "-m", "onmyoji_daemon.mcp.browser.tools"],
             "env": {"PYTHONPATH": python_path, "ONMYOJI_BROWSER_CAPABILITY": capability,
                     "ONMYOJI_BROWSER_PORT": str(port)},
+            "default_tools_approval_mode": DEFAULT_TOOLS_APPROVAL_MODE,
             "tool_timeout_sec": 220,
         }
         # Muda também após reiniciar o Gateway para substituir a conexão antiga.
