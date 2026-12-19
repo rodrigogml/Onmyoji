@@ -3074,15 +3074,25 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
 
     def configure_voice_replies() -> None:
         """Configura áudio do Telegram diretamente, sem um submenu de opção única."""
-        telegram_path = telegram_configuration_path(root)
-        command([sys.executable, str(script), "--onmyoji-root", str(root), "--action", "bootstrap"], quiet=True)
+        from onmyoji_daemon.execution_gateway.media_web import read_setup_voice_reply
+
+        prepared = command([sys.executable, str(script), "--onmyoji-root", str(root), "--action", "bootstrap"], quiet=True)
+        if prepared.returncode != 0:
+            result(False, (prepared.stdout or prepared.stderr).strip())
+            return
         try:
-            settings = tomllib.loads(telegram_path.read_text(encoding="utf-8")); voice = settings.get("voice_reply", {})
-            enabled, profile = bool(voice.get("enabled", False)), str(voice.get("eccovox_profile") or "")
-            name, language, auto_off = str(voice.get("voice") or ""), str(voice.get("language") or ""), int(voice.get("auto_off_minutes") or 15)
-        except (OSError, tomllib.TOMLDecodeError, TypeError, ValueError):
-            enabled, profile, name, language, auto_off = False, "", "", "", 15
-        active = prompt("Habilitar respostas em áudio? [S/n]: ").strip().casefold() not in {"n", "x", "\x1b"}
+            voice, revision = read_setup_voice_reply(root)
+        except (OSError, TypeError, ValueError) as error:
+            result(False, str(error))
+            return
+        profile, name, language, auto_off = (voice[key] for key in ("voice_profile", "voice_name", "voice_language", "voice_auto_off_minutes"))
+        answer = prompt(f"Habilitar respostas em áudio? [{'S/n' if voice['voice_enabled'] else 's/N'}]: ").strip().casefold()
+        if answer in {"x", "\x1b"}:
+            return
+        if answer not in {"", "s", "sim", "n", "não", "nao"}:
+            result(False, "Responda S ou N.")
+            return
+        active = voice["voice_enabled"] if not answer else answer in {"s", "sim"}
         if active:
             try: profiles = sorted(key for key, value in McpConfiguration(root).eccovox()["profiles"].items() if isinstance(value, dict) and value.get("enabled") is True)
             except Exception: profiles = []
@@ -3095,9 +3105,12 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
             language = choose_eccovox_tts_capability(root, profile, "languages", "Idioma das respostas Telegram", language)
             if language is None: return
         raw = prompt(f"Desligar áudio após minutos sem interação [{auto_off}]: ").strip()
+        if raw.casefold() in {"x", "\x1b"}: return
         try: minutes = int(raw) if raw else auto_off
         except ValueError: result(False, "Informe minutos inteiros."); return
-        arguments = [sys.executable, str(script), "--onmyoji-root", str(root), "--action", "set-voice-reply", "--profile", profile, "--voice", name, "--language", language, "--auto-off-minutes", str(minutes)] + (["--enabled"] if active else [])
+        arguments = [sys.executable, str(script), "--onmyoji-root", str(root), "--action", "set-voice-reply",
+                     "--profile", profile, "--voice", name, "--language", language, "--auto-off-minutes", str(minutes),
+                     "--voice-revision", revision] + (["--enabled"] if active else [])
         changed = command(arguments, quiet=True); result(changed.returncode == 0, (changed.stdout or changed.stderr).strip())
         if changed.returncode == 0: offer_restart()
 

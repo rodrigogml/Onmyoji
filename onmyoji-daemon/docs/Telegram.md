@@ -699,11 +699,7 @@ restrito à conversa ativa.
 
 ## Voz
 
-Transcrição e síntese usam diretamente o serviço interno MCP EccoVox. O perfil
-selecionado pelo Gateway fica em `configs/mcp/eccovox.toml`; ao habilitar voz,
-o setup adiciona somente o staging do Telegram às raízes de leitura e escrita
-desse perfil. Assim, a integração não depende de uma skill e continua limitada
-aos arquivos transitórios do workspace.
+Transcrição e síntese usam o perfil compartilhado do MCP EccoVox. Selecione o perfil em **EccoVox › Gateway › Telegram**. Ao confirmar o vínculo, o portal autoriza a leitura e a escrita no staging do Telegram se o perfil precisar desse acesso. O setup do Telegram grava as mesmas preferências de voz do canal. [Configuração do EccoVox](mcp-eccovox.md)
 
 Mensagens de voz (`voice`) recebem uma transcrição automática ou um estado de
 indisponibilidade com motivo e código, preservados junto ao anexo e enviados ao
@@ -717,10 +713,7 @@ agente tanto no início do turno quanto em entradas adicionais:
 
 > [!IMPORTANT]
 > Reenviar áudio não resolve ausência de configuração ou suporte. O agente
-> recebe essa orientação explicitamente. `voice_reply.enabled` controla a
-> síntese das respostas; uma instância com perfil selecionado pode transcrever
-> mensagens mesmo quando responde somente em texto. Arquivos Telegram do tipo
-> `audio` continuam sendo anexos, sem transcrição automática.
+> recebe essa orientação explicitamente. A opção **Permitir respostas sintetizadas** controla a voz na saída. Com um perfil vinculado, os controles de transcrição de mensagens de voz e de arquivos de áudio são independentes da síntese.
 
 Para debug, consulte `state/daemon/services/telegram/gateway-status.json`.
 O evento `voice.transcription_unavailable` em `diagnostics` registra a etapa

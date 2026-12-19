@@ -8,7 +8,7 @@ Abra **Tarefas** logo abaixo de **Conversas**. Para criar, basta informar o tít
 
 A criação rápida mostra uma prévia editável. Aceita datas como **amanhã**, **em 3 dias**, **15 de dezembro**, **2027-01-15**, **tomorrow** e **January 15, 2027**. Recorrências incluem **todo dia**, **toda terça às 9h**, **todo mês dia 15** e **every year on February 29**. O formato numérico com barras pede revisão quando as duas ordens de dia e mês forem possíveis. Datas inexistentes, como dia 31 em um mês de 30 dias, são puladas no cálculo da próxima recorrência.
 
-Use `#Projeto`, `\Pasta\Subpasta`, `@tag` e `+Agente` na criação rápida. Nomes com espaços podem ir entre aspas depois do prefixo. O botão de ditado grava no navegador e usa o perfil EccoVox selecionado em **Áudio**. O texto transcrito passa pela mesma prévia.
+Use `#Projeto`, `\Pasta\Subpasta`, `@tag` e `+Agente` na criação rápida. Nomes com espaços podem ir entre aspas depois do prefixo. O botão de ditado grava no navegador e usa o perfil selecionado em **EccoVox › Gateway › Web**. O texto transcrito passa pela mesma prévia.
 
 ## Execução e conclusão
 

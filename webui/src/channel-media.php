@@ -7,7 +7,7 @@ require_once __DIR__ . '/python-operation.php';
 function channelMediaCall(string $root, array $instance, string $page, string $action, array $input = []): array
 {
     return webPythonOperation($root, $instance, 'onmyoji_daemon.execution_gateway.media_web',
-        'de configuração do canal', $action, 15, ['page' => $page] + $input);
+        'de configuração do canal', $action, $page === 'eccovox' ? 30 : 15, ['page' => $page] + $input);
 }
 
 function channelMediaTelegramRpc(string $root, string $method, array $params = []): array

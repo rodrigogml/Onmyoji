@@ -1,0 +1,64 @@
+.eccovox-tabs {
+    container: eccovox / inline-size;
+}
+
+.eccovox-tabs .cloudflare-tablist {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.eccovox-channels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    grid-column: 1 / -1;
+}
+
+.eccovox-channels [aria-current="page"] {
+    border-color: var(--gold);
+    color: var(--gold);
+}
+
+.eccovox-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+}
+
+.eccovox-fields {
+    display: grid;
+    gap: 0.75rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: 0.55rem;
+}
+
+.eccovox-fields legend,
+.eccovox-fields summary {
+    font-weight: 650;
+}
+
+.eccovox-fields summary {
+    cursor: pointer;
+}
+
+.eccovox-fields[open] > summary {
+    margin-bottom: 0.85rem;
+}
+
+.eccovox-staging-confirm small {
+    display: block;
+    overflow-wrap: anywhere;
+}
+
+.eccovox-staging-confirm[hidden],
+[data-eccovox-capability-status]:empty {
+    display: none;
+}
+
+@container eccovox (max-width: 39rem) {
+    .eccovox-form-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

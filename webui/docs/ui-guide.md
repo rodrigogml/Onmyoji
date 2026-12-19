@@ -42,13 +42,19 @@ Em novos componentes, use as propriedades de `app.css` conforme o papel visual. 
 
 ## Anexos, áudio e canais de comunicação
 
-No grupo **Configurações › Geral**, **Anexos** e **Áudio** aparecem logo após **Skin** e controlam as conversas Web. Em **Configurações › Canais de comunicação › Telegram**, configure o recebimento, o envio, as preferências do bot e o áudio do Telegram. A página também mostra a referência KeePass do bot e permite gerar um PIN de pareamento.
+No grupo **Configurações › Geral**, **Anexos** e **Áudio** controlam os limites de transferência das conversas Web. Em **Configurações › Canais de comunicação › Telegram**, configure o recebimento, o envio e as preferências do bot. A página também mostra a referência KeePass do bot e permite gerar um PIN de pareamento. Os controles de áudio de ambos os canais oferecem um atalho para configurar transcrição e voz no EccoVox.
 
 Configure os limites de entrada e saída separadamente. Cada canal aceita configurar até 50 anexos por mensagem recebida e até 50 por resposta enviada, sujeitos às cotas de tamanho. A cota de armazenamento conta os anexos retidos da conversa. Uma redução de cota afeta novas operações sem remover os arquivos existentes. A seção Telegram mostra os limites por arquivo após considerar a API do bot.
 
 Os limites de áudio se somam aos limites de anexos. Um teto de tamanho igual a zero usa o teto geral do canal. Para limitar a duração, disponibilize `ffprobe` e `ffmpeg` no PATH do daemon. Os controles de transcrição de voz e de arquivos de áudio são independentes da síntese. Na Web, a resposta em texto fica disponível se o áudio não puder ser gerado.
 
 Salve e reinicie o daemon para aplicar as mudanças. Para arquivos locais no Codex CLI, valem as permissões da sessão. Em operações de envio solicitadas pelo CLI ao MCP Telegram, valem os limites do Telegram.
+
+## EccoVox
+
+Abra **Configurações › MCP: Integrações › EccoVox**. Em **Integração**, consulte os vínculos dos canais e configure os limites de processamento compartilhados. Na aba **MCP**, cadastre perfis do runtime, defina suas pastas no Work e use **Testar conexão** para consultar a saúde e as capacidades. O controle de ativação indica quando o perfil pode ser selecionado pelos canais.
+
+Em **Gateway**, selecione **Web** ou **Telegram** e escolha o perfil ativo. Defina a transcrição e as preferências de voz do canal. **Consultar capacidades** carrega as vozes e os idiomas do runtime. Quando o perfil precisar de acesso à pasta temporária do canal, o formulário mostra o caminho e pede uma confirmação. Salve os ajustes do canal e reinicie o daemon para aplicá-los. [Configuração do EccoVox](../../onmyoji-daemon/docs/mcp-eccovox.md)
 
 ## Codex CLI
 

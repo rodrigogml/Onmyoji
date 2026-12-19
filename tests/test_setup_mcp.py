@@ -140,12 +140,22 @@ class McpSetupTests(unittest.TestCase):
         data = {"profiles": {}}
         config.eccovox.return_value = data
 
-        with patch.object(MODULE, "prompt", side_effect=["1", "x"]), patch.object(MODULE, "ask", side_effect=["tsuki", "Voz do Tsuki", "http://127.0.0.1:8870", "C:/Work", "C:/Work", "C:/Work/.onmyoji/eccovox/output"]), patch.object(MODULE.EccoVoxService, "capabilities_at", return_value={}), patch.object(MODULE, "choose_eccovox_capability", side_effect=["pm_alex", "pt-BR"]), patch.object(MODULE, "eccovox_media_roots", return_value=["C:/Work"]), patch.object(MODULE, "eccovox_default_output_directory", return_value="C:/Work/.onmyoji/eccovox/output"):
+        with (
+            patch.object(MODULE, "prompt", side_effect=["1", "x"]),
+            patch.object(MODULE, "ask", side_effect=["tsuki", "Voz do Tsuki", "http://127.0.0.1:8870", "C:/Work", "C:/Work", "C:/Work/.onmyoji/eccovox/output"]),
+            patch.object(MODULE, "flow_choice", return_value="Loopback local"),
+            patch.object(MODULE.EccoVoxService, "capabilities_at", return_value={}),
+            patch.object(MODULE, "choose_eccovox_capability", side_effect=["pm_alex", "pt-BR"]),
+            patch.object(MODULE, "eccovox_media_roots", return_value=["C:/Work"]),
+            patch.object(MODULE, "eccovox_default_output_directory", return_value="C:/Work/.onmyoji/eccovox/output"),
+            patch("onmyoji_daemon.execution_gateway.media_web.save_eccovox_catalog") as save,
+        ):
+            revision = MODULE.profile_catalog_revision(data)
             MODULE.eccovox_menu(config)
 
         self.assertEqual(data["profiles"]["tsuki"]["readable_roots"], ["C:/Work"])
         self.assertEqual(data["profiles"]["tsuki"]["writable_roots"], ["C:/Work"])
-        config.save_eccovox.assert_called_once_with(data)
+        save.assert_called_once_with(config, data, revision)
 
     def test_eccovox_writable_roots_fall_back_to_the_single_workspace_root(self) -> None:
         config = MagicMock()
@@ -153,12 +163,18 @@ class McpSetupTests(unittest.TestCase):
         data = {"profiles": {"tsuki": profile}}
         config.eccovox.return_value = data
 
-        with patch.object(MODULE, "prompt", side_effect=["7", "x"]), patch.object(MODULE, "ask", return_value="C:/Work") as ask, patch.object(MODULE, "eccovox_media_roots", return_value=["C:/Work"]):
+        with (
+            patch.object(MODULE, "prompt", side_effect=["8", "x"]),
+            patch.object(MODULE, "ask", return_value="C:/Work") as ask,
+            patch.object(MODULE, "eccovox_media_roots", return_value=["C:/Work"]),
+            patch("onmyoji_daemon.execution_gateway.media_web.save_eccovox_catalog") as save,
+        ):
+            revision = MODULE.profile_catalog_revision(data)
             MODULE.manage_eccovox_profile(config, "tsuki")
 
         ask.assert_called_once_with("Raízes separadas por ;", "C:/Work", True)
         self.assertEqual(profile["writable_roots"], ["C:/Work"])
-        config.save_eccovox.assert_called_once_with(data)
+        save.assert_called_once_with(config, data, revision)
 
     def test_profile_selection_is_a_flow_step_not_a_new_screen(self) -> None:
         with patch.object(MODULE, "flow_choice", return_value="principal") as choice, patch.object(MODULE, "screen") as screen:

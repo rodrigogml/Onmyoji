@@ -500,10 +500,12 @@ class McpConfiguration:
             raise McpConfigurationError(str(error)) from error
         McpReconciliation(self.root).mark_pending()
 
-    def save_eccovox(self, data: dict[str, Any]) -> None:
-        self._validate_eccovox(data)
-        self._save(self.eccovox_path, self._render_eccovox(data))
-        McpReconciliation(self.root).mark_pending()
+    def save_eccovox(self, data: dict[str, Any], *, expected_revision: str | None = None) -> None:
+        """Publica os limites e perfis EccoVox em uma única revisão."""
+        self.validate_eccovox(data)
+        self._save_profile_catalog(
+            self.eccovox_path, self.eccovox, self._render_eccovox(data), expected_revision, None,
+        )
 
     def save_memory(self, data: dict[str, Any], *, expected_revision: str | None = None) -> None:
         self.validate_memory(data)
@@ -942,13 +944,13 @@ class McpConfiguration:
                 if profile[key] not in credential_fields:
                     raise McpConfigurationError("Campo KeePass BIS10CMD inválido.")
 
-    def _validate_eccovox(self, data: dict[str, Any]) -> None:
+    def validate_eccovox(self, data: dict[str, Any]) -> None:
         if data.get("schema_version") != 1 or not isinstance(data.get("defaults"), dict) or not isinstance(data.get("profiles"), dict):
             raise McpConfigurationError("Estrutura de perfis EccoVox inválida.")
         defaults = data["defaults"]
         for key, maximum in (("request_timeout_seconds", 300), ("max_audio_bytes", 104857600), ("max_text_characters", 100000)):
             value = defaults.get(key)
-            if not isinstance(value, int) or not 1 <= value <= maximum:
+            if type(value) is not int or not 1 <= value <= maximum:
                 raise McpConfigurationError("Limites padrão EccoVox inválidos.")
         for name, profile in data["profiles"].items():
             _profile_name(name)

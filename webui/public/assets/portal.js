@@ -307,6 +307,7 @@ import { initializeDaemon } from './daemon-controls.js';
         if (section === 'skills' && skill) return 'skills:' + skill;
         const vault = document.getElementById('portal-view')?.dataset.portalNfseVault;
         if (section === 'mcp-nfse' && vault) return `${section}:${vault}`;
+        if (section === 'eccovox') return section + ':' + document.getElementById('portal-view').dataset.portalEccovoxChannel;
         const profile = document.getElementById('keepass-profiles')?.dataset.keepassProfile;
         return section === 'keepass' && profile ? section + ':' + profile : section;
     }
@@ -314,6 +315,7 @@ import { initializeDaemon } from './daemon-controls.js';
     function urlDestination(url) {
         if (!url.searchParams.has('section')) return '/';
         const section = portalSection(url);
+        if (section === 'eccovox') return section + ':' + (url.searchParams.get('channel') === 'telegram' ? 'telegram' : 'web');
         if (section === 'agendamentos') {
             const tab = url.searchParams.get('schedules_tab');
             return tab === 'service' ? `${section}:service`

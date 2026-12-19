@@ -12,9 +12,9 @@ O módulo `eccovox` oferece transcrição de áudio e síntese de fala pelo runt
 
 ## Configuração
 
-Use **MCP > EccoVox**. Cada perfil tem nome, descrição de contexto, habilitação, endpoint HTTP local, voz e idioma padrão, pasta padrão de saída e raízes autorizadas de leitura e escrita. As raízes padrão são o Work inteiro; a saída automática fica em `<Work>/.onmyoji/eccovox/output`. O endpoint sugerido é `http://127.0.0.1:8870`; somente endereços de loopback são aceitos.
+Use **Configurações › MCP: Integrações › EccoVox** na WebUI ou **MCP › EccoVox** no setup. Cada perfil tem nome, descrição de contexto, estado, endpoint HTTP, voz e idioma padrão, pasta de saída e raízes autorizadas no Work. A saída automática usa `.onmyoji/eccovox/output` em uma raiz de escrita autorizada. O endpoint sugerido é `http://127.0.0.1:8870`. A opção de rede privada permite selecionar um IP literal de uma LAN ou VPN confiável.
 
-A configuração fica em `configs/mcp/eccovox.toml`. Antes de criar um perfil — e ao alterar voz ou idioma — o setup consulta `GET /v1/capabilities` no runtime e apresenta apenas as opções que ele anuncia. Escolher o padrão deixa o respectivo campo vazio e herda o runtime. Esta integração local não utiliza credenciais de vault.
+A configuração fica em `configs/mcp/eccovox.toml`. A aba **Integração** edita os limites compartilhados de processamento. Na aba **MCP**, perfis novos são salvos inativos, inclusive quando o runtime estiver indisponível. **Testar conexão** consulta saúde e capacidades. A ativação exige que o teste passe. Voz e idioma podem herdar o runtime ou usar opções anunciadas em `GET /v1/capabilities`.
 
 Sem perfil habilitado, nenhuma ferramenta é publicada. Um único perfil é selecionado implicitamente; com vários, `eccovox.list_profiles` apresenta os contextos e as chamadas exigem `profile`.
 
@@ -32,4 +32,6 @@ Na transcrição, os formatos aceitos são WAV, MP3, M4A, MP4, OGG, Opus, WebM e
 
 O serviço confere os caminhos resolvidos contra `readable_roots` e `writable_roots` e aplica os limites configurados de áudio, texto e timeout. A síntese pode substituir o arquivo de saída existente dentro da raiz autorizada.
 
-O [Gateway Telegram](Telegram.md) também usa esse serviço internamente para voz. A configuração do Telegram consulta o mesmo catálogo e pode selecionar voz e idioma próprios; vazios, eles herdam o perfil MCP selecionado. Permissões de envio de fotos e documentos são independentes da integração EccoVox. Ao configurar voz, o setup autoriza o staging do Telegram nas raízes do perfil escolhido.
+O Gateway usa o mesmo catálogo para Web e Telegram. Cada canal pode selecionar um perfil ativo e definir voz e idioma próprios ou herdar os valores do perfil. Os ajustes dos canais ficam em `configs/daemon/services/gateway/media.json` e são carregados no reinício do daemon.
+
+Ao confirmar um vínculo que precisa de acesso à pasta temporária do canal, o painel concede somente a leitura da pasta Web ou a leitura e escrita da pasta Telegram. Troque ou remova os vínculos antes de inativar ou excluir um perfil. Após trocar o vínculo de um canal em uso, reinicie o daemon antes de desativar o perfil anterior. [Configuração de voz do Telegram](Telegram.md#voz)

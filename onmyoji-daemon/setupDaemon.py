@@ -26,7 +26,7 @@ from onmyoji_daemon.instance import identity, instructions_path, telegram_config
 from onmyoji_daemon.mcp.configuration import McpConfiguration
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
 from onmyoji_daemon.config_publication import copy_instance_file, write_instance_text
-from onmyoji_daemon.setup_initial import codex_setup_environment
+from onmyoji_daemon.setup_initial import InitialSetupError, codex_setup_environment
 from onmyoji_daemon.state_layout import codex_home, telegram_state_path
 from onmyoji_daemon.telegram_commands import command_catalog_revision, command_sync_is_current, owner_commands
 
@@ -315,37 +315,19 @@ def save_system(root: Path, data: dict) -> None:
         raise
 
 
-def ensure_eccovox_staging_access(root: Path, profile: str) -> Path:
-    """Autoriza somente o perfil EccoVox a ler e escrever no staging Telegram."""
-    if not profile.strip(): raise ValueError("Informe o perfil EccoVox que fará TTS e STT.")
-    staging = telegram_staging(root).resolve(); staging.mkdir(parents=True, exist_ok=True)
-    mcp = McpConfiguration(root); ecco = mcp.eccovox(); selected = ecco["profiles"].get(profile)
-    if not isinstance(selected, dict) or selected.get("enabled") is not True: raise ValueError(f"O perfil MCP EccoVox {profile!r} não existe ou está desabilitado. Configure-o antes no menu MCP.")
-    for key in ("readable_roots", "writable_roots"):
-        roots = selected.setdefault(key, [])
-        if not isinstance(roots, list): raise ValueError(f"O perfil EccoVox {profile!r} possui {key} inválido.")
-        if all(Path(str(value)).resolve() != staging for value in roots): roots.append(str(staging))
-    try:
-        mcp.save_eccovox(ecco)
-    except Exception:
-        raise
-    return staging
+def save_voice_reply(root: Path, enabled: bool, profile: str, auto_off_minutes: int, voice_name: str | None = None,
+                     language: str | None = None, *, expected_revision: str | None = None) -> Path | None:
+    from onmyoji_daemon.execution_gateway.media_web import save_setup_voice_reply
 
-
-def save_voice_reply(root: Path, enabled: bool, profile: str, auto_off_minutes: int, voice_name: str | None = None, language: str | None = None) -> Path | None:
     if not 1 <= auto_off_minutes <= 1440: raise ValueError("O desligamento automático deve estar entre 1 e 1440 minutos.")
-    staging: Path | None = None
-    if enabled: staging = ensure_eccovox_staging_access(root, profile)
-    data = telegram_data(root); voice = data.setdefault("voice_reply", {})
+    changes = {"voice_enabled": enabled, "voice_profile": profile, "voice_auto_off_minutes": auto_off_minutes}
     if voice_name is not None:
         if len(voice_name.strip()) > 120: raise ValueError("O identificador da voz deve ter no máximo 120 caracteres.")
-        voice["voice"] = voice_name.strip()
+        changes["voice_name"] = voice_name.strip()
     if language is not None:
         if len(language.strip()) > 40: raise ValueError("O identificador do idioma deve ter no máximo 40 caracteres.")
-        voice["language"] = language.strip()
-    voice.update({"enabled": enabled, "eccovox_profile": profile, "auto_off_minutes": auto_off_minutes})
-    telegram = data.get("telegram", {}); save_telegram(root, str(telegram.get("vault_profile") or ""), str(telegram.get("token_entry") or ""), data)
-    return staging
+        changes["voice_language"] = language.strip()
+    return save_setup_voice_reply(root, changes, expected_revision)
 
 
 def save_agent_outbound_media(root: Path, enabled: bool) -> Path | None:
@@ -660,6 +642,7 @@ def main() -> int:
     parser.add_argument("--disabled", action="store_true")
     parser.add_argument("--idle-timeout", type=int)
     parser.add_argument("--auto-off-minutes", type=int)
+    parser.add_argument("--voice-revision")
     parser.add_argument("--voice")
     parser.add_argument("--language")
     parser.add_argument("--share-thoughts", choices=["true", "false"])
@@ -709,7 +692,11 @@ def main() -> int:
         bootstrap(root); save_gateway_execution(root, args.busy_input_policy, args.preparation_workers, args.interrupt_grace_seconds, args.post_turn_results == "true")
         print("Preferências de execução do Gateway salvas; capacidades efetivas dependem dos gates certificados."); return 0
     if args.action == "set-voice-reply":
-        bootstrap(root); staging = save_voice_reply(root, args.enabled, args.profile or "", args.auto_off_minutes or 15, args.voice, args.language)
+        bootstrap(root)
+        staging = save_voice_reply(
+            root, args.enabled, args.profile or "", args.auto_off_minutes or 15, args.voice, args.language,
+            expected_revision=args.voice_revision,
+        )
         print(f"Configuração de resposta por áudio salva. Staging autorizado: {staging}" if staging else "Configuração de resposta por áudio salva."); return 0
     if args.action == "set-agent-outbound-media":
         bootstrap(root); staging = save_agent_outbound_media(root, args.enabled)
@@ -736,7 +723,7 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, InitialSetupError, subprocess.SubprocessError) as error:
         # setupOnmyoji.py exibe esta saída como resultado da ação; traceback não
         # é uma interface operacional e ainda confunde o roteiro do operador.
         print(f"Falha na operação: {error}", file=sys.stderr)

@@ -110,6 +110,7 @@ require __DIR__ . '/../src/mcp-vintem.php';
 require __DIR__ . '/../src/mcp-nfse.php';
 require __DIR__ . '/../src/schedules.php';
 require __DIR__ . '/../src/channel-media.php';
+require __DIR__ . '/../src/eccovox.php';
 if ($emailMonitorEditor) {
     mcpEmailMonitorEditor($root, $method, $_GET['monitor_editor']);
 }
@@ -148,6 +149,7 @@ $sections = [
     'mcp-forward-email' => ['label' => 'Forward Email', 'group' => 'MCP: Integrações', 'icon' => 'forward-email', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-omie' => ['label' => 'Omie', 'group' => 'MCP: Integrações', 'icon' => 'omie', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-notion' => ['label' => 'Notion', 'group' => 'MCP: Integrações', 'icon' => 'notion', 'menu' => 'settings', 'profile_catalog' => true],
+    'eccovox' => ['label' => 'EccoVox', 'group' => 'MCP: Integrações', 'icon' => 'microphone', 'menu' => 'settings'],
     'mcp-mysql' => ['label' => 'MySQL', 'group' => 'MCP: Integrações', 'icon' => 'database', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-aws' => ['label' => 'AWS', 'group' => 'MCP: Integrações', 'icon' => 'cloud', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'vintem', 'menu' => 'settings'],
@@ -171,6 +173,7 @@ if (!is_string($section) || !isset($sections[$section])) {
 }
 $chatLive = $section === 'conversas' && webConversationsConfigured($root);
 $isChannelMedia = in_array($section, ['anexos', 'audio', 'telegram'], true);
+$isEccovox = $section === 'eccovox';
 $chatStartsInList = $section === 'conversas' && (!isset($_GET['section']) || isset($_GET['project']));
 $isPublicationSettings = $section === 'cloudflare';
 $isMcpProfileSection = $sections[$section]['profile_catalog'] ?? false;
@@ -187,7 +190,16 @@ $keepassProfile = $_GET['profile'] ?? '';
 if ($section !== 'keepass' || !is_string($keepassProfile) || preg_match('/\A[A-Za-z0-9_-]{1,1024}\z/', $keepassProfile) !== 1) {
     $keepassProfile = '';
 }
-$returnToSection = '?section=' . $section . ($section === 'cloudflare' ? '&tab=' . $cloudflareTab : '');
+$eccovoxTab = $_GET['tab'] ?? 'integracao';
+if (!in_array($eccovoxTab, ['integracao', 'gateway', 'mcp'], true)) {
+    $eccovoxTab = 'integracao';
+}
+$eccovoxChannel = ($_GET['channel'] ?? '') === 'telegram' ? 'telegram' : 'web';
+$returnToSection = '?section=' . $section . match ($section) {
+    'cloudflare' => '&tab=' . $cloudflareTab,
+    'eccovox' => '&tab=' . $eccovoxTab . '&channel=' . $eccovoxChannel,
+    default => '',
+};
 $memoryTab = ($_GET['tab'] ?? null) === 'memorias' ? 'memorias' : 'configuracoes';
 if ($section === 'mcp-memory' && $memoryTab === 'memorias') {
     $returnToSection .= '&tab=memorias';
@@ -336,6 +348,28 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
                 'fields' => $post['fields'] ?? null,
             ]);
             $success = $result['message'];
+        } elseif ($isEccovox && str_starts_with($action, 'eccovox:')) {
+            $operation = substr($action, strlen('eccovox:'));
+            if (!in_array($operation, ['capabilities', 'test'], true)) {
+                ignore_user_abort(true);
+            }
+            if ($isPortalRequest) {
+                session_write_close();
+            }
+            if ($operation === 'channel') {
+                $result = channelMediaCall($root, readInstance($root), 'eccovox', 'save', [
+                    'block' => $post['block'] ?? null,
+                    'revision' => $revision,
+                    'catalog_revision' => $post['catalog_revision'] ?? null,
+                    'confirm_staging' => $post['confirm_staging'] ?? '',
+                    'staging_path' => $post['staging_path'] ?? null,
+                    'fields' => $post['fields'] ?? null,
+                ]);
+            } else {
+                $result = eccovoxCall($root, readInstance($root), $operation, $post);
+            }
+            $eccovoxOperationResult = $result;
+            $success = $result['message'] ?? 'Capacidades do EccoVox consultadas.';
         } elseif ($section === 'git' && $action === 'update:refresh') {
             $settingsAction = true;
             refreshUpdate($root);
@@ -526,9 +560,9 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $errorCode = $error->reason;
             $revisionConflict = $errorCode === 'stale_revision';
         }
-        if ($isChannelMedia && $error instanceof WebPythonOperationException) {
+        if (($isChannelMedia || $isEccovox) && $error instanceof WebPythonOperationException) {
             $errorCode = $error->reason;
-            $revisionConflict = $errorCode === 'revision_conflict';
+            $revisionConflict = in_array($errorCode, ['revision_conflict', 'stale_revision'], true);
         }
         if ($error instanceof KeePassWebException) {
             $errorCode = $error->reason;
@@ -606,6 +640,13 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
         }
         if ($isChannelMedia && $portalResponse['ok'] && $action !== 'telegram:pair') {
             $portalResponse['fragments'] = ['portal-view'];
+        }
+        if ($isEccovox && $portalResponse['ok'] && isset($eccovoxOperationResult)) {
+            if ($operation === 'capabilities') {
+                $portalResponse['eccovoxCapabilities'] = $eccovoxOperationResult;
+            } elseif ($operation !== 'test') {
+                $portalResponse['fragments'] = ['portal-view'];
+            }
         }
         if ($schedulerTab && str_starts_with($action, 'scheduler:')) {
             $portalResponse['fragments'] = ['portal-view'];
@@ -697,7 +738,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || $isChannelMedia || $isMcpProfileSection
+$enabled = $isPublicationSettings || $isChannelMedia || $isMcpProfileSection || $isEccovox
     || in_array($section, ['visao-geral', 'skin', 'codex', 'developer-instructions', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-browser', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
@@ -718,6 +759,21 @@ switch ($section) {
             $channelMedia = channelMediaCall($root, $instance, $section, 'read');
         } catch (RuntimeException $error) {
             $channelMediaError = $error->getMessage();
+        }
+        break;
+    case 'eccovox':
+        $eccovoxError = $eccovoxGatewayError = null;
+        if ($portalResponse === null || $portalResponse['fragments'] !== []) {
+            try {
+                $eccovoxState = eccovoxCall($root, $instance, 'status');
+            } catch (RuntimeException $error) {
+                $eccovoxError = $error->getMessage();
+            }
+            try {
+                $eccovoxGateway = channelMediaCall($root, $instance, 'eccovox', 'read');
+            } catch (RuntimeException $error) {
+                $eccovoxGatewayError = $error->getMessage();
+            }
         }
         break;
     case 'visao-geral':

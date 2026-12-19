@@ -144,7 +144,8 @@ class Settings:
         return self.root / "state" / "daemon" / "services" / "telegram"
 
     @classmethod
-    def load(cls, root: Path, data_dir: Path, *, verify_vault: bool = True, media_document: dict | None = None) -> "Settings":
+    def load(cls, root: Path, data_dir: Path, *, verify_vault: bool = True, media_document: dict | None = None,
+             allow_uninstalled: bool = False) -> "Settings":
         path = telegram_configuration_path(root)
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -157,7 +158,9 @@ class Settings:
         try:
             platform = tomllib.loads((root / "configs" / "daemon" / "daemon.toml").read_text(encoding="utf-8"))
         except FileNotFoundError as error:
-            raise ValueError("Instale e configure o daemon antes de iniciar o Gateway Telegram.") from error
+            if not allow_uninstalled:
+                raise ValueError("Instale e configure o daemon antes de iniciar o Gateway Telegram.") from error
+            platform = {}
         except tomllib.TOMLDecodeError as error:
             raise ValueError(f"A configuração da plataforma do daemon é inválida: {error}") from error
         app_server, instructions = platform.get("app_server", {}), platform.get("instructions", {})

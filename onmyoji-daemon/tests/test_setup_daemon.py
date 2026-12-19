@@ -129,8 +129,10 @@ def test_voice_setup_authorizes_only_telegram_staging(tmp_path):
     assert complete_system["shikigami"] == {"identity": "Exemplo", "installed": True}
     system = complete_system["codex"]
     assert system["additional_writable_directories"] == []
-    voice = tomllib.loads(target.read_text(encoding="utf-8"))["voice_reply"]
-    assert voice["enabled"] and voice["voice"] == "pm_alex" and voice["language"] == "pt-BR"
+    import json
+    voice = json.loads((configs / "daemon/services/gateway/media.json").read_text(encoding="utf-8"))["telegram_audio"]
+    assert voice["voice_enabled"] and voice["voice_name"] == "pm_alex" and voice["voice_language"] == "pt-BR"
+    assert not tomllib.loads(target.read_text(encoding="utf-8"))["voice_reply"]["enabled"]
 
 
 def test_outbound_media_does_not_require_an_eccovox_profile(tmp_path):

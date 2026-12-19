@@ -232,6 +232,8 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <script src="<?= $escape($versionedAsset('chat-viewport.js')) ?>" type="module"></script>
     <link rel="stylesheet" href="assets/chat-format.css">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('cloudflare.css')) ?>">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('eccovox.css')) ?>">
+    <script src="<?= $escape($versionedAsset('eccovox.js')) ?>" defer></script>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('keepass.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('keepass-vault.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('portal.css')) ?>">

@@ -130,19 +130,19 @@ def test_channel_media_pages_save_web_policy_without_changing_telegram(tmp_path,
             status, _, error = open_panel(browser, url, route, form | {field: "51"}, headers={"Accept": "application/json"})
             assert status == 422 and "entre 1 e 50" in json.loads(error)["message"]["text"]
         audio_page = open_panel(browser, url, "/?section=audio")[2]
-        assert "Áudio das conversas Web" in audio_page
+        assert "Áudio das conversas Web" in audio_page and "Configurar transcrição e voz no EccoVox" in audio_page
+        assert 'name="fields[voice_format]"' not in audio_page
         audio_form = {"csrf": csrf_from(audio_page), "action": "channel-media:web_audio",
                       "revision": re.search(r'name="revision" value="([0-9a-f]{64})"', audio_page)[1],
                       "fields[audio_in_bytes]": "1", "fields[audio_out_bytes]": "2",
-                      "fields[audio_in_seconds]": "0", "fields[audio_out_seconds]": "0",
-                      "fields[voice_format]": "mp3", "fields[voice_speed]": "1", "fields[voice_max_text]": "3000"}
+                      "fields[audio_in_seconds]": "0", "fields[audio_out_seconds]": "0"}
         assert open_panel(browser, url, "/?section=audio", audio_form, headers={"Accept": "application/json"})[0] == 200
         telegram_page = open_panel(browser, url, "/?section=telegram")[2]
         assert "Anexos do Telegram" in telegram_page
         assert 'class="primary-button secondary-button">Gerar PIN de pareamento' in telegram_page
         assert 'class="primary-button secondary-button">Desabilitar recebimento' in telegram_page
         gateway.settings = Settings.load(tmp_path, gateway.settings.data_dir)
-        assert gateway.settings.web_audio.voice_max_text == 3000
+        assert gateway.settings.web_audio.voice_max_text == 3500
         assert gateway.settings.telegram_audio.voice_max_text == 3500
         (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
         with closing(start_web_conversations(gateway)):

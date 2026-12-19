@@ -24,8 +24,14 @@ def valid_base_url(value: object, *, allow_private_network: bool = False) -> boo
     """Aceita loopback ou, quando autorizado, IP literal de rede privada."""
     if not isinstance(value, str):
         return False
-    parsed = parse.urlsplit(value.strip())
-    if parsed.scheme != "http" or not parsed.hostname or not parsed.port or parsed.path not in {"", "/"} or parsed.query or parsed.fragment or parsed.username or parsed.password:
+    if any(ord(char) < 33 or ord(char) == 127 for char in value.strip()):
+        return False
+    try:
+        parsed = parse.urlsplit(value.strip())
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme != "http" or not parsed.hostname or not port or parsed.path not in {"", "/"} or parsed.query or parsed.fragment or parsed.username is not None or parsed.password is not None:
         return False
     if parsed.hostname in {"127.0.0.1", "localhost", "::1"}:
         return True
@@ -68,6 +74,12 @@ class EccoVoxService:
         """Consulta o catálogo público anunciado pelo runtime do perfil."""
         config = self._profile(profile_name)
         return self.capabilities_at(config["base_url"], config["timeout"], config["allow_private_network"])
+
+    def health_at(self, base_url: str, timeout: int, *, allow_private_network: bool = False) -> dict[str, Any]:
+        """Consulta o estado de um endpoint candidato sem depender da ativação de um perfil."""
+        if not valid_base_url(base_url, allow_private_network=allow_private_network):
+            raise EccoVoxError("invalid_config", "Endpoint EccoVox inválido.")
+        return self._json({"base_url": base_url.rstrip("/"), "timeout": timeout}, "/v1/health", None, None)
 
     @classmethod
     def capabilities_at(cls, base_url: str, timeout: int = 15, allow_private_network: bool = False) -> dict[str, Any]:
@@ -250,14 +262,17 @@ class EccoVoxService:
         if content_type: headers["Content-Type"] = content_type
         query = request.Request(config["base_url"] + endpoint, data=body, headers=headers, method="POST" if body is not None else "GET")
         try:
-            with request.build_opener(_NoRedirect).open(query, timeout=config["timeout"]) as response:
+            with request.build_opener(request.ProxyHandler({}), _NoRedirect).open(query, timeout=config["timeout"]) as response:
                 if endpoint == "/v1/audio/speech":
                     maximum = config["max_audio_bytes"]
                     audio = response.read(maximum + 1)
                     if len(audio) > maximum:
                         raise EccoVoxError("audio_too_large", "A fala gerada excede o limite do perfil.")
                     return audio, response.headers.get_content_type()
-                return response.read(), response.headers.get_content_type()
+                metadata = response.read(1024 * 1024 + 1)
+                if len(metadata) > 1024 * 1024:
+                    raise EccoVoxError("runtime_error", "A resposta do EccoVox excedeu o limite de metadados.")
+                return metadata, response.headers.get_content_type()
         except error.HTTPError as exc:
             if endpoint == "/v1/audio/transcriptions" and exc.code in {404, 405, 501}:
                 raise EccoVoxError("transcription_unsupported", "O runtime EccoVox não oferece suporte à transcrição de áudio.", http_status=exc.code) from exc

@@ -138,7 +138,7 @@ class TasksService:
         settings = self.gateway.settings
         profile = channel_audio(settings, "web").voice_profile
         if not profile:
-            raise TasksError("Configure um perfil EccoVox nos ajustes de Áudio para usar o ditado.", "dictation_unavailable")
+            raise TasksError("Selecione um perfil em EccoVox › Gateway › Web para usar o ditado.", "dictation_unavailable")
         # A mesma raiz autorizada pelo perfil Web é usada na preparação das notas de voz.
         staging = web_execution_staging(settings.project, uuid4().hex).parent
         reject_links(staging)

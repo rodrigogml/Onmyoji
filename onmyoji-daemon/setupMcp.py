@@ -42,6 +42,8 @@ from onmyoji_daemon.mcp.btg import BtgError, BtgService
 from onmyoji_daemon.mcp.reconciliation import McpReconciliationError
 from onmyoji_daemon.mcp.eccovox import EccoVoxError, EccoVoxService
 from onmyoji_daemon.mcp.eccovox.service import valid_base_url
+from onmyoji_daemon.mcp.eccovox.settings import capability_choices
+from onmyoji_daemon.setup_initial import InitialSetupError
 from onmyoji_daemon.mcp.forward_email import ForwardEmailError, ForwardEmailService
 from onmyoji_daemon.mcp.notion import NotionError, NotionService
 from onmyoji_daemon.mcp.aws import AwsError, AwsService
@@ -125,14 +127,7 @@ def eccovox_capability_options(capabilities: dict, key: str) -> list[tuple[str, 
         raise EccoVoxError("runtime_unavailable", "A síntese de voz não está disponível no EccoVox.")
     if not isinstance(values, list):
         raise EccoVoxError("runtime_error", "EccoVox retornou capacidades inválidas.")
-    options: list[tuple[str, str]] = []
-    for value in values:
-        if not isinstance(value, dict) or not isinstance(value.get("id"), str) or not value["id"].strip():
-            continue
-        identifier = value["id"].strip()
-        label = str(value.get("label") or identifier).strip() or identifier
-        options.append((identifier, f"{label} ({identifier})"))
-    return options
+    return [(item["value"], f"{item['label']} ({item['value']})") for item in capability_choices(capabilities, key)]
 
 
 def choose_eccovox_capability(capabilities: dict, key: str, title: str, current: str = "") -> str | None:
@@ -1997,9 +1992,12 @@ def btg_menu(config: McpConfiguration) -> None:
 
 
 def manage_eccovox_profile(config: McpConfiguration, name: str) -> None:
+    from onmyoji_daemon.execution_gateway.media_web import save_eccovox_catalog
+
     while True:
         data = config.eccovox(); profile = data["profiles"].get(name)
         if not isinstance(profile, dict): return
+        revision = profile_catalog_revision(data)
         profile_screen("MCP · Perfil EccoVox", name, profile)
         item("1.", "Alterar descrição")
         item("2.", "Alterar endpoint", "Loopback ou IP privado autorizado")
@@ -2061,15 +2059,17 @@ def manage_eccovox_profile(config: McpConfiguration, name: str) -> None:
             confirmation = ask("Digite REMOVER para confirmar", required=True)
             if confirmation is None or confirmation.casefold() != "remover": result(False, "Perfil EccoVox não removido."); continue
             del data["profiles"][name]
-            try: config.save_eccovox(data); result(True, "Perfil EccoVox removido.")
-            except McpConfigurationError as error: result(False, f"Perfil EccoVox não removido: {error}"); continue
+            try: save_eccovox_catalog(config, data, revision); result(True, "Perfil EccoVox removido.")
+            except (ValueError, InitialSetupError, McpReconciliationError) as error: result(False, f"Perfil EccoVox não removido: {error}"); continue
             return
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele."); continue
-        try: config.save_eccovox(data); result(True, "Perfil EccoVox atualizado.")
-        except (McpConfigurationError, ValueError) as error: result(False, str(error))
+        try: save_eccovox_catalog(config, data, revision); result(True, "Perfil EccoVox atualizado.")
+        except (ValueError, InitialSetupError, McpReconciliationError) as error: result(False, str(error))
 
 
 def eccovox_menu(config: McpConfiguration) -> None:
+    from onmyoji_daemon.execution_gateway.media_web import save_eccovox_catalog
+
     while True:
         data = config.eccovox(); names = sorted(data["profiles"])
         screen("MCP · EccoVox", "Perfis locais para transcrição e síntese de voz")
@@ -2079,6 +2079,7 @@ def eccovox_menu(config: McpConfiguration) -> None:
         choice = prompt("Opção: ").strip().casefold()
         if choice in {"x", "\x1b"}: return
         if choice == "1":
+            revision = profile_catalog_revision(data)
             name = ask_new_profile_name("Nome do perfil", data["profiles"])
             if not name or name in data["profiles"]: result(False, "Nome inválido ou perfil já existente."); continue
             description = ask("Descrição de quando utilizar este perfil", required=True)
@@ -2102,8 +2103,8 @@ def eccovox_menu(config: McpConfiguration) -> None:
             output = ask("Pasta padrão de saída", eccovox_default_output_directory(config), True)
             if not all((readable, writable)) or output is None: result(False, "Perfil EccoVox não foi criado."); continue
             data["profiles"][name] = {"enabled": True, "description": description, "base_url": endpoint, "allow_private_network": allow_private_network, "voice": voice, "language": language, "default_output_directory": eccovox_default_output_directory(config, output), "readable_roots": eccovox_media_roots(config, readable), "writable_roots": eccovox_media_roots(config, writable)}
-            try: config.save_eccovox(data); result(True, "Perfil EccoVox salvo no MCP.")
-            except (McpConfigurationError, ValueError) as error: result(False, str(error))
+            try: save_eccovox_catalog(config, data, revision); result(True, "Perfil EccoVox salvo no MCP.")
+            except (ValueError, InitialSetupError, McpReconciliationError) as error: result(False, str(error))
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil EccoVox", names, manage_eccovox_profile)
         else:
             alert("Opção inválida. Escolha uma das alternativas ou cancele.")
