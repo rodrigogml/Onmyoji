@@ -460,6 +460,7 @@ function initialize(root) {
     pickTarget.addEventListener('change', () => {
         pick = targets.find((target) => target.key === pickTarget.value);
         showPickHelp();
+        viewer.syncControls();
     });
     previewDialog.addEventListener('close', () => { pick = undefined; });
     find('load-vaults').addEventListener('click', async () => {

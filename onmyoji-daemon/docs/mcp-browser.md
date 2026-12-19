@@ -31,6 +31,12 @@ Campos de senha e de código de uso único identificados pelo navegador são mas
 - Uma conversa por vez usa cada perfil persistente. Se outra conversa precisar do mesmo perfil, ela recebe o estado de sessão ocupada. Encerrar a sessão da WebUI ou deixá-la ociosa libera o navegador após o prazo de inatividade.
 - Ao salvar alterações ou desativar o navegador, o Gateway invalida os vínculos de transporte e encerra as sessões abertas. O catálogo do Codex é atualizado quando a conversa retoma a execução.
 
+### Usar no celular ou tablet
+
+Depois de **Assumir controle**, toque no campo da página remota e toque em **Teclado**. O botão abre o teclado do dispositivo em um campo da WebUI que encaminha a digitação para a aba do agente. A imagem e a barra de comandos se ajustam à área visível acima do teclado.
+
+Use **Ampliar** para ocupar a largura disponível da janela e **Restaurar** para voltar ao tamanho do painel. Faça uma pinça sobre a imagem para ajustar o zoom. Arraste a imagem ampliada com um dedo para ver outras partes da página.
+
 ## Integração e limites
 
 Com o navegador ativo, o Gateway injeta o servidor `onmyoji_browser` por stdio nos turnos da WebUI, do Telegram e de eventos com acesso completo. Cada chamada precisa corresponder ao turno ativo. A lista de portais e as operações recebem apenas referências. O backend resolve o KeePass e preenche os campos diretamente, com capturas e inspeção suspensas durante a operação.

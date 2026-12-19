@@ -21,9 +21,103 @@
 .browser-approval p { margin: 0 auto 0 0; }
 .browser-dialog { width: min(960px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); }
 .browser-dialog .portal-dialog-body { padding-inline: clamp(.75rem, 2vw, 1.4rem); }
-.browser-viewport img { display: block; width: 100%; height: auto; max-height: 66dvh; max-width: min(100%, 105.6dvh); margin-inline: auto; }
-.browser-viewport img[hidden], .browser-approval[hidden] { display: none; }
 .browser-viewport p { margin-block: .35rem; overflow-wrap: anywhere; }
+.browser-viewport [hidden], .browser-approval[hidden] { display: none; }
+.browser-view-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
+    padding-block: .35rem;
+    border-block-end: 1px solid var(--border);
+}
+.browser-view-toolbar button { padding-inline: .7rem; }
+.browser-view-toolbar button[aria-pressed="true"] { border-color: var(--gold); }
+[data-browser-view-typing] {
+    flex: 1 1 4rem;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: .45rem .6rem;
+    font-size: max(1rem, 16px);
+    resize: none;
+}
+.browser-view-surface {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    place-items: center;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+.browser-view-surface img {
+    display: block;
+    width: min(100%, calc(66dvh * var(--browser-view-aspect, 1.6)));
+    height: auto;
+}
+.browser-view-surface img:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+
+.browser-dialog:is(.browser-dialog-expanded, .browser-dialog-keyboard)[open] {
+    position: fixed;
+    display: flex;
+    flex-direction: column;
+    inset: var(--browser-view-top, 0px) auto auto var(--browser-view-left, 0px);
+    width: var(--browser-view-width, 100vw);
+    height: var(--browser-view-height, 100dvh);
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    overflow: hidden;
+}
+.browser-dialog.browser-dialog-expanded { border: 0; border-radius: 0; }
+.browser-dialog.browser-dialog-keyboard:not(.browser-dialog-expanded) {
+    top: calc(var(--browser-view-top, 0px) + .25rem);
+    left: calc(var(--browser-view-left, 0px) + var(--browser-view-width, 100vw) / 2);
+    width: min(960px, calc(var(--browser-view-width, 100vw) - .5rem));
+    height: calc(var(--browser-view-height, 100dvh) - .5rem);
+    translate: -50% 0;
+}
+.browser-dialog:is(.browser-dialog-expanded, .browser-dialog-keyboard) > .portal-dialog-body,
+.browser-dialog:is(.browser-dialog-expanded, .browser-dialog-keyboard) .browser-viewport {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+.browser-dialog:is(.browser-dialog-expanded, .browser-dialog-keyboard) > .portal-dialog-body {
+    overflow: auto;
+    scrollbar-gutter: auto;
+}
+.browser-dialog:is(.browser-dialog-expanded, .browser-dialog-keyboard) .browser-viewport { flex: 1 0 auto; }
+.browser-dialog:is(.browser-dialog-expanded, .browser-dialog-keyboard) :is(.panel-header, .form-footer) {
+    flex-shrink: 0;
+    padding-block: .4rem;
+}
+.browser-dialog:is(.browser-dialog-expanded, .browser-dialog-keyboard) .panel-header { min-height: 0; }
+.browser-dialog.browser-dialog-keyboard .panel-header { display: none; }
+.browser-dialog:is(.browser-dialog-expanded, .browser-dialog-keyboard) .form-footer { gap: .4rem; padding-inline: .4rem; }
+.browser-dialog:is(.browser-dialog-expanded, .browser-dialog-keyboard) .form-footer button { padding-inline: .7rem; }
+.browser-dialog:is(.browser-dialog-expanded, .browser-dialog-keyboard) .browser-view-surface {
+    flex: 1;
+    container-type: size;
+    min-height: 2rem;
+}
+.browser-dialog:is(.browser-dialog-expanded, .browser-dialog-keyboard) .browser-view-surface img {
+    width: min(100cqw, calc(100cqh * var(--browser-view-aspect, 1.6)));
+}
+.browser-dialog.browser-dialog-expanded > .portal-dialog-body { padding-inline: 0; }
+.browser-dialog.browser-dialog-expanded .portal-dialog-body > :is(.form-field, [data-browser-pick-help]) { margin-inline: .75rem; }
+.browser-dialog.browser-dialog-expanded :is(.browser-view-toolbar, [data-browser-view-status]) { padding-inline: .75rem; }
+.browser-dialog.browser-dialog-keyboard [data-browser-view-status] {
+    flex-shrink: 0;
+    margin-block: .25rem;
+    overflow: hidden;
+    font-size: .875rem;
+    line-height: 1.25;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 @media (max-width: 600px) {
     .browser-target { grid-template-columns: 1fr; }
 }
