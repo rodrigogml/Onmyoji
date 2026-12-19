@@ -386,8 +386,26 @@ def test_browser_submits_external_credentials_without_a_registered_portal(gatewa
         def fill(label, value, **options):
             return operate("fill", {"target": target(label), "text": value, **options})
 
+        def viewer(action):
+            return gateway.browser.user_action(OWNER, conversation, {"action": action, "viewer": "viewer-for-tests"})
+
+        def wait_for_frame():
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                result = viewer("frame")
+                if result.get("frame"):
+                    assert b64decode(result["frame"]).startswith(b"\xff\xd8")
+                    return
+                time.sleep(0.1)
+            pytest.fail("O visualizador não recebeu a captura da aba aberta.")
+
         assert operate("list_portals", {}) == {"public": True, "portals": []}
         assert operate("open_url", {"url": PORTAL + "/login"})["status"] == "ready"
+        wait_for_frame()
+        assert viewer("close") == {"status": "closed"}
+        wait_for_frame()
+        assert viewer("take")["controlling"] is True
+        assert viewer("release")["controlling"] is False
         assert fill("Usuário", "external-user")["status"] == "ready"
         assert fill("Senha", "external-password")["status"] == "ready"
         assert operate("click", {"target": target("Avançar")})["status"] == "ready"
@@ -399,7 +417,7 @@ def test_browser_submits_external_credentials_without_a_registered_portal(gatewa
         assert "eco: •••" in inspected and "254611" not in inspected
 
         shot = operate("screenshot", {})["image"]
-        frame = gateway.browser.user_action(OWNER, conversation, {"action": "frame", "viewer": "viewer-for-tests"})
+        frame = viewer("frame")
         for encoded in (shot, frame["frame"]):
             with Image.open(BytesIO(b64decode(encoded))) as image:
                 red, green, blue = image.getpixel((130, 115))

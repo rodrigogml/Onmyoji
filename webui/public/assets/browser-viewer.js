@@ -7,6 +7,7 @@ const messages = {
     authenticated: 'Autenticação concluída.',
     authentication_in_progress: 'Autenticação em andamento.',
     browser_busy: 'O perfil do portal está em uso em outra conversa.',
+    browser_capture_failed: 'A captura da aba falhou. A visualização tentará novamente.',
     browser_disabled: 'O navegador está desabilitado.',
     browser_app_server_required: 'O App Server do Codex precisa estar disponível para ativar o navegador.',
     browser_download_failed: 'O download do Chromium falhou. Confira a conexão do daemon e tente novamente.',

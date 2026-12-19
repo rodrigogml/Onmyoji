@@ -28,6 +28,7 @@ Campos de senha e de código de uso único identificados pelo navegador são mas
 
 - **Com aprovação**, opção inicial de cada portal, apresenta **Autorizar login** na WebUI ou na conversa privada do proprietário no Telegram. O pedido vale para uma tentativa e expira em dois minutos. **Automática** permite que o Gateway faça o login quando o agente solicitar. Uma sessão que ainda está autenticada é reutilizada.
 - **Ver navegador** mostra a aba atual. **Assumir controle** pausa as ações do agente nessa sessão e encaminha mouse e teclado para a aba. **Devolver ao agente** retoma a automação. Fechar o painel durante o controle manual mantém a sessão pausada.
+- Fechar a última visualização interrompe a captura de imagem. Enquanto a sessão do navegador estiver ativa, **Ver navegador** retoma a captura da mesma aba.
 - Uma conversa por vez usa cada perfil persistente. Se outra conversa precisar do mesmo perfil, ela recebe o estado de sessão ocupada. Encerrar a sessão da WebUI ou deixá-la ociosa libera o navegador após o prazo de inatividade.
 - Ao salvar alterações ou desativar o navegador, o Gateway invalida os vínculos de transporte e encerra as sessões abertas. O catálogo do Codex é atualizado quando a conversa retoma a execução.
 

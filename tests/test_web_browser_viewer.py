@@ -1,6 +1,6 @@
 """Exercita o controle por toque, a digitação e a área visível do navegador remoto."""
 
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from contextlib import closing
 from io import BytesIO
 import json
@@ -10,9 +10,11 @@ import shutil
 from PIL import Image
 import pytest
 
+from onmyoji_daemon.mcp.browser.dependencies import chrome_executable
+from onmyoji_daemon.mcp.browser.runtime import BrowserRuntime
 from onmyoji_daemon.web_conversations.service import start_web_conversations
-from tests.test_web_conversations_http import gateway_for, panel
-from tests.web_admin_http import create_admin, new_browser, sign_in
+from tests.test_web_conversations_http import gateway_for, panel, request
+from tests.web_admin_http import create_admin, csrf_from, new_browser, sign_in
 from tests.web_chromium import run_browser_check
 
 
@@ -192,3 +194,69 @@ def test_browser_takeover_supports_mobile_keyboard_and_pinch(tmp_path, monkeypat
         {"kind": "key", "key": "Backspace"},
         {"kind": "key", "key": "Enter"},
     ]
+
+
+def test_browser_view_recovers_masked_frame_when_login_iframe_detaches(tmp_path, monkeypatch):
+    playwright = pytest.importorskip("playwright.async_api")
+    php = shutil.which("php")
+    if not php or chrome_executable() is None:
+        pytest.skip("PHP CLI e Chrome são necessários para capturar a aba.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    configuration = gateway.browser.configuration
+    current = configuration.load()
+    configuration.save(current | {"enabled": True}, current)
+    runtime = gateway.browser.runtime
+    login_url = "https://portal.example.test/login"
+    iframe_url = "https://identity.example.test/challenge"
+
+    async def intercept(route, _origins):
+        html = '<input aria-label="Desafio">'
+        if route.request.url == login_url:
+            html = ('<input aria-label="Código" style="position:absolute;left:50px;top:100px;width:200px;height:28px">'
+                    f'<iframe src="{iframe_url}"></iframe>')
+        await route.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
+
+    monkeypatch.setattr(BrowserRuntime, "_route", staticmethod(intercept))
+    with closing(gateway.database), closing(start_web_conversations(gateway)):
+        target = gateway.store.web_create(owner, "Navegador com formulário")["id"]
+        grant, _ = gateway.browser._effective("web:" + target, owner)
+        lane = grant.lane
+        check = lambda: None
+        runtime.submit(runtime.navigate, lane, ("public", None, lane), None, login_url, check)
+        page = runtime.selected[lane].page
+
+        async def wait_for_iframe():
+            await page.frame_locator("iframe").locator("input").wait_for()
+
+        runtime.submit(wait_for_iframe)
+        fields = runtime.submit(runtime.tool, lane, "inspect", {}, check)["elements"]
+        field = next(item["target"] for item in fields if item["label"] == "Código")
+        runtime.submit(runtime.tool, lane, "fill", {"target": field, "text": "fixture-secret", "sensitive": True}, check)
+
+        evaluate_all = playwright.Locator.evaluate_all
+        evaluated_frames = 0
+
+        async def detach_during_mask(locator, *args, **kwargs):
+            nonlocal evaluated_frames
+            evaluated_frames += 1
+            if evaluated_frames == 2:
+                # O portal substitui o iframe enquanto a captura examina o formulário.
+                await page.locator("iframe").evaluate("(iframe) => iframe.remove()")
+            return await evaluate_all(locator, *args, **kwargs)
+
+        monkeypatch.setattr(playwright.Locator, "evaluate_all", detach_during_mask)
+        browser, _ = new_browser()
+        with panel(php, tmp_path, monkeypatch) as (url, process):
+            csrf = csrf_from(sign_in(browser, url, server=process))
+            endpoint = f"/?browser-api=conversation&conversation={target}"
+            viewer = {"action": "frame", "viewer": "masked-frame-viewer"}
+            status, reply = request(browser, url, endpoint, viewer, csrf=csrf)
+            assert status == 200, reply
+            assert reply["status"] == "ready"
+            with Image.open(BytesIO(b64decode(reply["frame"]))) as image:
+                red, green, blue = image.getpixel((130, 115))
+                assert red > 220 and green < 40 and blue > 220

@@ -101,7 +101,7 @@ class BrowserSession:
     control: str | None = None
     private: bool = False
     suspended: bool = False
-    cast: Any = None
+    casting: bool = False
     cast_generation: int = 0
     latest: str | None = None
     sequence: int = 0
@@ -122,10 +122,11 @@ class BrowserSession:
     async def stop_cast(self) -> None:
         self.clear_frame()
         self.cast_generation += 1
-        cast, self.cast = self.cast, None
-        if cast is not None:
+        if self.casting:
+            self.casting = False
             with suppress(Exception):
-                await cast.dispose()
+                async with asyncio.timeout(2):
+                    await self.page.screencast.stop()
 
     async def close(self) -> None:
         await self.stop_cast()
@@ -191,7 +192,7 @@ class BrowserRuntime:
                     continue
                 async with session.lock:
                     session.viewers = {key: expires for key, expires in session.viewers.items() if expires > now}
-                    if not session.viewers and session.cast is not None:
+                    if not session.viewers and session.casting:
                         await session.stop_cast()
                     if not session.viewers and now - session.last_used > 300:
                         await self._remove(session)
@@ -437,6 +438,23 @@ class BrowserRuntime:
 
     @staticmethod
     async def _masked_image(session: BrowserSession, *, quality: int) -> bytes:
+        from playwright.async_api import Error as PlaywrightError
+
+        try:
+            async with asyncio.timeout(5):
+                for _ in range(2):
+                    try:
+                        return await BrowserRuntime._capture_masked_image(session, quality=quality)
+                    except PlaywrightError:
+                        # A navegação pode substituir um frame durante a montagem das máscaras.
+                        if session.page.is_closed():
+                            break
+        except TimeoutError:
+            raise BrowserError("browser_timeout", 503) from None
+        raise BrowserError("browser_capture_failed", 503)
+
+    @staticmethod
+    async def _capture_masked_image(session: BrowserSession, *, quality: int) -> bytes:
         masks = []
         for frame in session.page.frames:
             masks.append(frame.locator(SENSITIVE_FIELDS))
@@ -666,7 +684,7 @@ class BrowserRuntime:
             image = await self._masked_image(session, quality=55)
             session.latest = b64encode(image).decode("ascii") if len(image) <= 512 * 1024 else None
             session.sequence += 1
-        elif session.cast is None:
+        elif not session.casting:
             generation = session.cast_generation
 
             async def frame(data):
@@ -675,7 +693,15 @@ class BrowserRuntime:
                     session.latest = b64encode(data["data"]).decode("ascii")
                     session.sequence += 1
 
-            session.cast = await session.page.screencast.start(on_frame=frame, quality=55, size=VIEWPORT)
+            session.casting = True
+            try:
+                await session.page.screencast.start(on_frame=frame, quality=55, size=VIEWPORT)
+            except asyncio.CancelledError:
+                await session.stop_cast()
+                raise
+            except Exception:
+                await session.stop_cast()
+                raise BrowserError("browser_capture_failed", 503) from None
         return {"status": "paused" if session.suspended else "ready", "controlling": session.control == identifier,
                 "sequence": session.sequence, "origin": public_url(session.page.url),
                 "frame": session.latest if action == "frame" and payload.get("after") != session.sequence else None}
