@@ -4,6 +4,12 @@ A integração executa o cliente Java BISCMD contra a fachada EJB remota do BIS1
 
 Cada perfil define contexto de uso, JAR, diretório de trabalho, host, porta, locale e duas referências KeePass. Um único perfil habilitado é implícito; com vários, `bis10cmd.list_profiles` informa nome e contexto.
 
+## Configurar no painel
+
+Em **Configurações › MCP: Integrações › BIS10CMD**, selecione uma [instalação autorizada](../../webui/docs/ui-guide.md#autorizar-um-cliente-java) com a pasta `libs` no diretório de trabalho. Ajuste **Idioma e região** se o servidor usar outro valor além de `pt-BR`.
+
+Em **KeePass · JNDI / WildFly**, configure o acesso ao servidor. Em **KeePass · BIS10**, selecione a conta da aplicação. Cada referência tem seu próprio cofre, caminho e mapeamento de usuário e senha. É possível usar dois cofres distintos. **Testar conexão** executa `ping` com ambas as credenciais, sem exibir os dados da sessão ou criar lançamentos.
+
 ## Ferramentas
 
 | Ferramenta | Comportamento |

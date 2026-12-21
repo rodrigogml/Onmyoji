@@ -91,6 +91,15 @@ def _validate_inutilize(args: list[str]) -> None:
 class Bis2CmdService:
     def __init__(self, onmyoji_root: Path, credentials: KeePassCredentialResolver | None = None): self.root = onmyoji_root.resolve(); self.path = self.root / "configs" / "mcp" / "bis2cmd.toml"; self.credentials = credentials or KeePassCredentialResolver(self.root)
     def test_connection(self, profile_name: str) -> dict[str, Any]: self.invoke(profile_name, "companies_list", {"args": []}); return {"profile": profile_name, "authenticated": True}
+
+    def check_profile_connection(self, profile: Mapping[str, Any], defaults: Mapping[str, Any]) -> None:
+        """Consulta empresas com o perfil candidato sem publicar o perfil ou expor a saída do cliente."""
+        self._require_runtime(profile)
+        try:
+            self._execute(profile, defaults, COMMANDS["companies_list"], [])
+        except (ValueError, OSError, LookupError, TypeError):
+            raise Bis2CmdError("connection_failed", "Não foi possível confirmar a conexão BIS2CMD. Verifique o Java, o servidor e a credencial WildFly.") from None
+
     def invoke(self, profile_name: str, operation: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         command = COMMANDS.get(operation)
         if not command: raise Bis2CmdError("unsupported_operation", "Operação BIS2CMD não suportada.")
@@ -98,6 +107,9 @@ class Bis2CmdService:
         args = arguments.get("args", [])
         if not isinstance(args, list) or not all(isinstance(item, str) for item in args): raise Bis2CmdError("invalid_request", "args deve ser uma lista de strings.")
         validate_args(command, args); profile, defaults = self._profile(profile_name); self._validate_file_paths(profile, operation, args)
+        return self._execute(profile, defaults, command, args)
+
+    def _execute(self, profile: Mapping[str, Any], defaults: Mapping[str, Any], command: str, args: list[str]) -> dict[str, Any]:
         try:
             user = self.credentials.resolve(profile["credential_profile"], profile["credential_entry_path"], profile["username_field"]); password = self.credentials.resolve(profile["credential_profile"], profile["credential_entry_path"], profile["password_field"])
         except CredentialError as error: raise Bis2CmdError("credential_" + error.code, "Não foi possível obter a credencial BIS2CMD.") from error
@@ -126,8 +138,22 @@ class Bis2CmdService:
         profile, defaults = document.get("profiles", {}).get(name), document.get("defaults", {})
         if document.get("schema_version") != 1 or not isinstance(profile, dict) or not isinstance(defaults, dict): raise Bis2CmdError("profile_not_found", "Perfil BIS2CMD não encontrado.")
         if profile.get("enabled") is not True: raise Bis2CmdError("profile_disabled", "Perfil BIS2CMD desabilitado.")
-        if not Path(profile["jar_path"]).is_file() or not Path(profile["working_dir"]).is_dir(): raise Bis2CmdError("runtime_not_found", "JAR ou diretório de trabalho BIS2CMD não encontrado.")
+        self._require_runtime(profile)
         return profile, defaults
+
+    @staticmethod
+    def runtime_available(profile: Mapping[str, Any]) -> bool:
+        """Verifica os caminhos locais da instalação sem executar Java nem abrir o cofre."""
+        try:
+            return Path(profile["jar_path"]).is_file() and Path(profile["working_dir"]).is_dir()
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+    @classmethod
+    def _require_runtime(cls, profile: Mapping[str, Any]) -> None:
+        if not cls.runtime_available(profile):
+            raise Bis2CmdError("runtime_not_found", "JAR ou diretório de trabalho BIS2CMD não encontrado.")
+
     @staticmethod
     def _validate_file_paths(profile: Mapping[str, Any], operation: str, args: list[str]) -> None:
         specification = {

@@ -2,9 +2,9 @@
     const customizeSelector = '[data-keepass-entry-customize]';
     const customPaths = new WeakMap();
 
-    function updatePath(form) {
-        const customize = form.querySelector(customizeSelector);
-        const path = form.elements.namedItem('credential_entry_path');
+    function updatePath(customize) {
+        const form = customize.form;
+        const path = form.elements.namedItem(customize.getAttribute('aria-controls'));
         path.disabled = !customize.checked;
         if (!customize.checked) {
             const profile = form.elements.namedItem(path.dataset.keepassEntryName ?? 'name').value.trim();
@@ -14,23 +14,23 @@
     }
 
     document.addEventListener('input', ({target}) => {
-        if (target.matches('[data-keepass-entry-profile]')) updatePath(target.form);
+        if (target.matches('[data-keepass-entry-profile]')) target.form.querySelectorAll(customizeSelector).forEach(updatePath);
     });
 
     document.addEventListener('change', ({target}) => {
         if (!target.matches(customizeSelector)) return;
-        const form = target.form;
-        const path = form.elements.namedItem('credential_entry_path');
-        if (target.checked && customPaths.has(form)) path.value = customPaths.get(form);
-        else if (!target.checked) customPaths.set(form, path.value);
-        updatePath(form);
+        const path = target.form.elements.namedItem(target.getAttribute('aria-controls'));
+        if (target.checked && customPaths.has(target)) path.value = customPaths.get(target);
+        else if (!target.checked) customPaths.set(target, path.value);
+        updatePath(target);
         if (target.checked) path.focus();
     });
 
     document.addEventListener('reset', ({target}) => {
-        if (!target.querySelector(customizeSelector)) return;
-        customPaths.delete(target);
-        queueMicrotask(() => updatePath(target));
+        for (const customize of target.querySelectorAll(customizeSelector)) {
+            customPaths.delete(customize);
+            queueMicrotask(() => updatePath(customize));
+        }
     });
     document.documentElement.dataset.keepassEntryPathReady = '1';
 })();

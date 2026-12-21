@@ -152,6 +152,8 @@ $sections = [
     'eccovox' => ['label' => 'EccoVox', 'group' => 'MCP: Integrações', 'icon' => 'microphone', 'menu' => 'settings'],
     'mcp-mysql' => ['label' => 'MySQL', 'group' => 'MCP: Integrações', 'icon' => 'database', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-aws' => ['label' => 'AWS', 'group' => 'MCP: Integrações', 'icon' => 'cloud', 'menu' => 'settings', 'profile_catalog' => true],
+    'mcp-bis2cmd' => ['label' => 'BIS2CMD', 'group' => 'MCP: Integrações', 'icon' => 'server', 'menu' => 'settings', 'profile_catalog' => true],
+    'mcp-bis10cmd' => ['label' => 'BIS10CMD', 'group' => 'MCP: Integrações', 'icon' => 'server', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'vintem', 'menu' => 'settings'],
     'mcp-nfse' => ['label' => 'NFS-e Nacional', 'group' => 'MCP: Integrações', 'icon' => 'file', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
@@ -873,6 +875,8 @@ switch ($section) {
     case 'mcp-notion':
     case 'mcp-mysql':
     case 'mcp-aws':
+    case 'mcp-bis2cmd':
+    case 'mcp-bis10cmd':
         $mcpProfileState = [];
         $mcpProfileError = null;
         try {

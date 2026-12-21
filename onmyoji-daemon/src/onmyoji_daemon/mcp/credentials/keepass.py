@@ -25,6 +25,9 @@ import xml.etree.ElementTree as ET
 from ...config_publication import apply_shared_file_mode
 
 
+KEEPASS_FIELDS = {"username": "UserName", "password": "Password", "url": "URL", "notes": "Notes"}
+
+
 class CredentialError(ValueError):
     """Erro sanitizado de resolução de credencial, sem dados sensíveis."""
 
@@ -676,7 +679,7 @@ class KeePassCredentialResolver:
         if field == "totp":
             arguments += ["--totp", database_path, entry_path]
         else:
-            attribute = {"username": "UserName", "password": "Password", "url": "URL", "notes": "Notes"}[field]
+            attribute = KEEPASS_FIELDS[field]
             arguments += ["--show-protected", "-a", attribute, database_path, entry_path]
         try:
             result = subprocess.run(arguments, input=password + "\n", text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=timeout)

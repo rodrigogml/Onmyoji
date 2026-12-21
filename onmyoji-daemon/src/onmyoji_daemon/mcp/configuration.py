@@ -44,6 +44,14 @@ class ProfileCatalogConflict(McpConfigurationError):
     """O catálogo de perfis mudou desde que foi consultado."""
 
 
+class ProfileCatalogError(ValueError):
+    """Falha operacional do catálogo com mensagem segura para o painel."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 def empty_credentials() -> dict[str, Any]:
     return {"schema_version": 1, "defaults": {"timeout_seconds": 30}, "vaults": {}, "profiles": {}}
 
@@ -92,6 +100,26 @@ def empty_bis2cmd() -> dict[str, Any]:
 
 def empty_bis10cmd() -> dict[str, Any]:
     return {"schema_version": 1, "defaults": {"java_path": "java", "timeout_seconds": 180, "encoding": "utf-8"}, "profiles": {}}
+
+
+def _validate_bis_installations(data: dict[str, Any]) -> None:
+    installations = data.get("web_installations", [])
+    if not isinstance(installations, list) or any(
+        not isinstance(item, dict) or not all(isinstance(item.get(key), str) and item[key].strip()
+                                              for key in ("jar_path", "working_dir"))
+        for item in installations
+    ):
+        raise McpConfigurationError("Lista de instalações Java da WebUI inválida.")
+
+
+def _bis_header(data: dict[str, Any]) -> list[str]:
+    defaults = data["defaults"]
+    lines = ["schema_version = 1", "", "[defaults]", f"java_path = {_quote(defaults['java_path'])}",
+             f"timeout_seconds = {defaults['timeout_seconds']}", f"encoding = {_quote(defaults['encoding'])}"]
+    for item in data.get("web_installations", []):
+        lines.extend(["", "[[web_installations]]", f"jar_path = {_quote(item['jar_path'])}",
+                      f"working_dir = {_quote(item['working_dir'])}"])
+    return lines
 
 
 def empty_eccovox() -> dict[str, Any]:
@@ -452,11 +480,13 @@ class McpConfiguration:
                         host_key.restore(self.root)
                     raise
 
-    def save_bis2cmd(self, data: dict[str, Any]) -> None:
-        self._validate_bis2cmd(data); self._save(self.bis2cmd_path, self._render_bis2cmd(data)); McpReconciliation(self.root).mark_pending()
+    def save_bis2cmd(self, data: dict[str, Any], *, expected_revision: str | None = None) -> None:
+        self.validate_bis2cmd(data)
+        self._save_profile_catalog(self.bis2cmd_path, self.bis2cmd, self._render_bis2cmd(data), expected_revision, None)
 
-    def save_bis10cmd(self, data: dict[str, Any]) -> None:
-        self._validate_bis10cmd(data); self._save(self.bis10cmd_path, self._render_bis10cmd(data)); McpReconciliation(self.root).mark_pending()
+    def save_bis10cmd(self, data: dict[str, Any], *, expected_revision: str | None = None) -> None:
+        self.validate_bis10cmd(data)
+        self._save_profile_catalog(self.bis10cmd_path, self.bis10cmd, self._render_bis10cmd(data), expected_revision, None)
 
     def save_google(self, data: dict[str, Any]) -> None:
         try: validate_google(data)
@@ -911,7 +941,8 @@ class McpConfiguration:
                 roots = profile.get(key)
                 if not isinstance(roots, list) or not all(isinstance(value, str) and value.strip() for value in roots): raise McpConfigurationError("Raízes de arquivos SSH inválidas.")
 
-    def _validate_bis2cmd(self, data: dict[str, Any]) -> None:
+    def validate_bis2cmd(self, data: dict[str, Any]) -> None:
+        _validate_bis_installations(data)
         if data.get("schema_version") != 1 or not isinstance(data.get("defaults"), dict) or not isinstance(data.get("profiles"), dict): raise McpConfigurationError("Estrutura de perfis BIS2CMD inválida.")
         defaults = data["defaults"]
         if not isinstance(defaults.get("java_path"), str) or not defaults["java_path"] or not isinstance(defaults.get("timeout_seconds"), int) or defaults["timeout_seconds"] <= 0 or not isinstance(defaults.get("encoding"), str) or not defaults["encoding"]: raise McpConfigurationError("Configuração operacional BIS2CMD inválida.")
@@ -924,7 +955,8 @@ class McpConfiguration:
                 roots = profile.get(key)
                 if not isinstance(roots, list) or not all(isinstance(value, str) and value.strip() for value in roots): raise McpConfigurationError("Raízes de arquivos BIS2CMD inválidas.")
 
-    def _validate_bis10cmd(self, data: dict[str, Any]) -> None:
+    def validate_bis10cmd(self, data: dict[str, Any]) -> None:
+        _validate_bis_installations(data)
         if data.get("schema_version") != 1 or not isinstance(data.get("defaults"), dict) or not isinstance(data.get("profiles"), dict):
             raise McpConfigurationError("Estrutura de perfis BIS10CMD inválida.")
         defaults = data["defaults"]
@@ -1067,15 +1099,14 @@ class McpConfiguration:
 
     @staticmethod
     def _render_bis2cmd(data: dict[str, Any]) -> str:
-        defaults = data["defaults"]; lines = ["schema_version = 1", "", "[defaults]", f"java_path = {_quote(defaults['java_path'])}", f"timeout_seconds = {defaults['timeout_seconds']}", f"encoding = {_quote(defaults['encoding'])}"]
+        lines = _bis_header(data)
         for name, profile in sorted(data["profiles"].items()):
             lines += ["", f"[profiles.{name}]", f"enabled = {'true' if profile['enabled'] else 'false'}", f"description = {_quote(profile['description'])}", f"jar_path = {_quote(profile['jar_path'])}", f"working_dir = {_quote(profile['working_dir'])}", f"host = {_quote(profile['host'])}", f"port = {profile['port']}", f"java_options = {_quote(profile.get('java_options', ''))}", f"credential_profile = {_quote(profile['credential_profile'])}", f"credential_entry_path = {_quote(profile['credential_entry_path'])}", f"username_field = {_quote(profile['username_field'])}", f"password_field = {_quote(profile['password_field'])}", f"readable_roots = {_array(profile['readable_roots'])}", f"writable_roots = {_array(profile['writable_roots'])}"]
         return "\n".join(lines) + "\n"
 
     @staticmethod
     def _render_bis10cmd(data: dict[str, Any]) -> str:
-        defaults = data["defaults"]
-        lines = ["schema_version = 1", "", "[defaults]", f"java_path = {_quote(defaults['java_path'])}", f"timeout_seconds = {defaults['timeout_seconds']}", f"encoding = {_quote(defaults['encoding'])}"]
+        lines = _bis_header(data)
         for name, profile in sorted(data["profiles"].items()):
             lines += ["", f"[profiles.{name}]", f"enabled = {'true' if profile['enabled'] else 'false'}", f"description = {_quote(profile['description'])}", f"jar_path = {_quote(profile['jar_path'])}", f"working_dir = {_quote(profile['working_dir'])}", f"host = {_quote(profile['host'])}", f"port = {profile['port']}", f"locale = {_quote(profile['locale'])}", f"jndi_credential_profile = {_quote(profile['jndi_credential_profile'])}", f"jndi_credential_entry_path = {_quote(profile['jndi_credential_entry_path'])}", f"jndi_username_field = {_quote(profile['jndi_username_field'])}", f"jndi_password_field = {_quote(profile['jndi_password_field'])}", f"bis_credential_profile = {_quote(profile['bis_credential_profile'])}", f"bis_credential_entry_path = {_quote(profile['bis_credential_entry_path'])}", f"bis_username_field = {_quote(profile['bis_username_field'])}", f"bis_password_field = {_quote(profile['bis_password_field'])}"]
         return "\n".join(lines) + "\n"

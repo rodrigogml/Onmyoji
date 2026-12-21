@@ -145,6 +145,14 @@ class Bis10CmdService:
         self.invoke(profile_name, "ping", {})
         return {"profile": profile_name, "authenticated": True}
 
+    def check_profile_connection(self, profile: Mapping[str, Any], defaults: Mapping[str, Any]) -> None:
+        """Valida as duas credenciais com ping, sem publicar o perfil ou expor a saída do cliente."""
+        self._require_runtime(profile)
+        try:
+            self._execute(profile, defaults, self._commands("ping", None, [], {}))
+        except (ValueError, OSError, LookupError, TypeError):
+            raise Bis10CmdError("connection_failed", "Não foi possível confirmar a conexão BIS10CMD. Verifique o Java, o servidor e as credenciais JNDI e BIS10.") from None
+
     def invoke(self, profile_name: str, operation: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(arguments, Mapping):
             raise Bis10CmdError("invalid_request", "Os parâmetros devem ser um objeto.")
@@ -483,7 +491,20 @@ class Bis10CmdService:
             raise Bis10CmdError("profile_not_found", "Perfil BIS10CMD não encontrado.")
         if profile.get("enabled") is not True:
             raise Bis10CmdError("profile_disabled", "Perfil BIS10CMD desabilitado.")
-        working_dir = Path(profile["working_dir"])
-        if require_runtime and (not Path(profile["jar_path"]).is_file() or not working_dir.is_dir() or not (working_dir / "libs").is_dir()):
-            raise Bis10CmdError("runtime_not_found", "JAR, diretório de trabalho ou bibliotecas do BIS10CMD não encontrados.")
+        if require_runtime:
+            self._require_runtime(profile)
         return profile, defaults
+
+    @staticmethod
+    def runtime_available(profile: Mapping[str, Any]) -> bool:
+        """Verifica o JAR e a pasta de bibliotecas sem executar Java nem abrir os cofres."""
+        try:
+            working_dir = Path(profile["working_dir"])
+            return Path(profile["jar_path"]).is_file() and working_dir.is_dir() and (working_dir / "libs").is_dir()
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+    @classmethod
+    def _require_runtime(cls, profile: Mapping[str, Any]) -> None:
+        if not cls.runtime_available(profile):
+            raise Bis10CmdError("runtime_not_found", "JAR, diretório de trabalho ou bibliotecas do BIS10CMD não encontrados.")

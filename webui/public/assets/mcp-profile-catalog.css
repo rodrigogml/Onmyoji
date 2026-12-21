@@ -16,6 +16,32 @@
     gap: 0.5rem;
 }
 
+.mcp-profile-section {
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding-block-start: 0.85rem;
+    border-block-start: 1px solid var(--border);
+}
+
+.mcp-profile-section summary {
+    color: var(--gold);
+    font-weight: 620;
+    cursor: pointer;
+}
+
+.mcp-profile-section summary small {
+    display: block;
+    margin-block-start: 0.25rem;
+    overflow-wrap: anywhere;
+}
+
+.mcp-profile-section-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.85rem;
+    margin-block-start: 0.85rem;
+}
+
 [data-mcp-profile-status] {
     overflow-wrap: anywhere;
 }
@@ -61,6 +87,10 @@
 }
 
 @container mcp-profile-catalog (max-width: 30rem) {
+    #mcp-bis2cmd-profiles .catalog-row-actions {
+        gap: 0.25rem;
+    }
+
     [data-mcp-profile-editor] > .form-fields {
         gap: 0.8rem;
     }

@@ -1,7 +1,7 @@
 (() => {
     const editors = 'form[data-mcp-profile-editor]';
     const fieldSelector = '[data-mcp-profile-field]';
-    const referenceFields = ['name', 'credential_profile', 'credential_entry_path', 'customize_credential_entry_path'];
+    const referenceSelector = '[data-mcp-profile-reference]';
     const requests = new WeakMap();
 
     function setBusy(button, busy) {
@@ -9,15 +9,37 @@
         button.setAttribute('aria-busy', String(busy));
     }
 
-    function clearInspection(form) {
-        requests.get(form)?.abort();
-        requests.delete(form);
-        setBusy(form.querySelector('[data-mcp-profile-inspect]'), false);
-        form.elements.credential_ticket.value = '';
-        form.elements.replace_credentials.checked = false;
-        form.elements.replace_credentials.disabled = true;
-        form.querySelector('[data-mcp-profile-replace]').hidden = true;
-        form.querySelector('[data-mcp-profile-status]').textContent = '';
+    function clearInspection(group) {
+        requests.get(group)?.abort();
+        requests.delete(group);
+        setBusy(group.querySelector('[data-mcp-profile-inspect]'), false);
+        group.querySelector('[data-mcp-profile-status]').textContent = '';
+        if (group.matches(referenceSelector)) return;
+        group.elements.credential_ticket.value = '';
+        group.elements.replace_credentials.checked = false;
+        group.elements.replace_credentials.disabled = true;
+        group.querySelector('[data-mcp-profile-replace]').hidden = true;
+    }
+
+    function updateSummary(group) {
+        const summary = group.querySelector('summary small');
+        const installation = group.querySelector('select[name="installation_id"]')?.selectedOptions[0];
+        if (installation) {
+            summary.textContent = installation.textContent;
+        } else {
+            const vault = group.querySelector('select[name$="credential_profile"]').value;
+            const entry = group.querySelector('[data-keepass-entry-prefix]').value;
+            summary.textContent = [vault, entry].filter(Boolean).join(' · ');
+        }
+    }
+
+    function clearReferences(form) {
+        const groups = form.querySelectorAll(referenceSelector);
+        if (!groups.length) clearInspection(form);
+        for (const group of groups) {
+            clearInspection(group);
+            updateSummary(group);
+        }
     }
 
     function writableField(select) {
@@ -25,7 +47,7 @@
     }
 
     function updateSecretFields(form) {
-        for (const select of form.querySelectorAll(fieldSelector)) {
+        for (const select of form.querySelectorAll('[data-mcp-profile-writable]')) {
             const name = select.dataset.mcpProfileField;
             const input = form.elements.namedItem(name);
             const writable = writableField(select);
@@ -36,37 +58,61 @@
     }
 
     document.addEventListener('input', ({target}) => {
-        if (!target.form?.matches(editors) || !(referenceFields.includes(target.name) || target.matches(fieldSelector))) return;
-        clearInspection(target.form);
-        if (target.matches(fieldSelector)) updateSecretFields(target.form);
+        if (!target.form?.matches(editors)) return;
+        if (target.name === 'name') return clearReferences(target.form);
+        if (!target.matches('select[name$="credential_profile"], [data-keepass-entry-customize], [data-keepass-entry-prefix], ' + fieldSelector)) return;
+        const group = target.closest(referenceSelector);
+        clearInspection(group ?? target.form);
+        if (group) updateSummary(group);
+        if (target.matches('[data-mcp-profile-writable]')) updateSecretFields(target.form);
     });
+
+    document.addEventListener('change', ({target}) => {
+        if (!target.form?.matches(editors)) return;
+        if (target.matches('[data-keepass-entry-customize], select[name="installation_id"]')) {
+            const group = target.closest('.mcp-profile-section');
+            if (group) updateSummary(group);
+        }
+    });
+
+    document.addEventListener('invalid', ({target}) => {
+        const group = target.closest('.mcp-profile-section');
+        if (group) group.open = true;
+    }, true);
 
     document.addEventListener('reset', ({target}) => {
         if (!target.matches(editors)) return;
-        clearInspection(target);
-        queueMicrotask(() => updateSecretFields(target));
+        queueMicrotask(() => {
+            clearReferences(target);
+            updateSecretFields(target);
+            const installation = target.elements.installation_id;
+            if (installation) updateSummary(installation.closest('.mcp-profile-section'));
+        });
     });
 
     document.addEventListener('click', async ({target}) => {
         const button = target.closest('[data-mcp-profile-inspect]');
         if (!button) return;
         const form = button.form;
-        const {name, credential_profile: vault, credential_entry_path: entry,
-            customize_credential_entry_path: customize, revision, action, csrf} = form.elements;
+        const group = button.closest(referenceSelector) ?? form;
+        const {name, revision, action, csrf} = form.elements;
+        const vault = group.querySelector('select[name$="credential_profile"]');
+        const entry = group.querySelector('[data-keepass-entry-prefix]');
+        const customize = group.querySelector('[data-keepass-entry-customize]');
         if (!name.reportValidity() || !vault.reportValidity() || (customize.checked && !entry.reportValidity())) return;
 
-        clearInspection(form);
+        clearInspection(group);
         const controller = new AbortController();
-        requests.set(form, controller);
+        requests.set(group, controller);
         setBusy(button, true);
-        const status = form.querySelector('[data-mcp-profile-status]');
+        const status = group.querySelector('[data-mcp-profile-status]');
         status.textContent = 'Consultando entrada KeePass…';
         const [section, operation] = action.value.split(':');
-        const selects = [...form.querySelectorAll(fieldSelector)];
+        const selects = [...group.querySelectorAll(fieldSelector)];
         const body = new URLSearchParams({action: section + ':inspect', editor_action: operation,
-            csrf: csrf.value, revision: revision.value, name: name.value.trim(), credential_profile: vault.value,
-            credential_entry_path: entry.value.trim(),
-            customize_credential_entry_path: customize.checked ? '1' : '0'});
+            csrf: csrf.value, revision: revision.value, name: name.value.trim(), [vault.name]: vault.value,
+            [entry.name]: entry.value.trim(), [customize.name]: customize.checked ? '1' : '0'});
+        if (button.dataset.mcpProfileInspect) body.set('credential_kind', button.dataset.mcpProfileInspect);
         for (const select of selects) body.set(select.name, select.value);
         try {
             const response = await fetch(form.getAttribute('action'), {
@@ -83,6 +129,7 @@
                 empty: 'Os campos da credencial estão vazios.', missing: 'A entrada ainda não existe.'};
             status.textContent = messages[reported.state];
             if (reported.shared.length) status.textContent += ' Entrada compartilhada com ' + reported.shared.join(', ') + '.';
+            if (group !== form) return;
             form.elements.credential_ticket.value = reported.ticket;
             const replace = selects.some(select => writableField(select) && reported.present.includes(select.value));
             form.querySelector('[data-mcp-profile-replace]').hidden = !replace;
@@ -90,8 +137,8 @@
         } catch {
             if (!controller.signal.aborted) status.textContent = 'Não foi possível consultar a entrada KeePass.';
         } finally {
-            if (requests.get(form) === controller) {
-                requests.delete(form);
+            if (requests.get(group) === controller) {
+                requests.delete(group);
                 setBusy(button, false);
             }
         }

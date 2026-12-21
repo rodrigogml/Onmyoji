@@ -13,27 +13,20 @@ from typing import Callable
 
 from ..instance import identity
 from .aws import AwsError, AwsService
-from .configuration import McpConfiguration, McpConfigurationError, ProfileCatalogConflict, profile_catalog_revision
+from .configuration import McpConfiguration, McpConfigurationError, ProfileCatalogConflict, ProfileCatalogError, profile_catalog_revision
 from .credentials import CredentialError, KeePassCredentialResolver
+from .credentials.keepass import KEEPASS_FIELDS
 from .forward_email import ForwardEmailError, ForwardEmailService
 from .mysql import MySQLError, MySQLService
 from .notion import NotionError, NotionService
 from .omie import OmieError, OmieService
 from .reconciliation import McpReconciliationError
 from .todoist import TodoistError, TodoistService
+from .web_bis_profiles import BIS_CATALOGS, BisCatalog, bis_action, bis_status
 
 
 ACTIONS = ("status", "inspect", "create", "edit", "test", "enable", "disable", "remove")
-KEEPASS_FIELDS = {"username": "UserName", "password": "Password", "url": "URL", "notes": "Notes"}
 REFERENCE_FIELDS = ("credential_profile", "credential_entry_path")
-
-
-class ProfileCatalogError(ValueError):
-    """Falha operacional do catálogo com mensagem segura para o painel."""
-
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code = code
 
 
 @dataclass(frozen=True)
@@ -77,6 +70,7 @@ AWS_FIELDS = (
     CredentialField("secret_access_key", "secret_access_key_field", "Secret Access Key", "password", tuple(KEEPASS_FIELDS), tuple(KEEPASS_FIELDS)),
 )
 CATALOGS = {
+    **BIS_CATALOGS,
     "todoist": ProfileCatalog("Todoist", "Todoist", ":Token", McpConfiguration.todoist, McpConfiguration.validate_todoist,
                               McpConfiguration.save_todoist, TodoistService, TOKEN),
     "forward-email": ProfileCatalog("Forward Email", "ForwardEmail", ":Token", McpConfiguration.forward_email,
@@ -184,15 +178,21 @@ def _credential_candidates(catalog: ProfileCatalog, profile: dict, form: dict, u
     return values
 
 
-def dispatch(config: McpConfiguration, catalog: ProfileCatalog, action: str, form: dict) -> dict:
+def _actions(catalog: ProfileCatalog | BisCatalog) -> tuple[str, ...]:
+    return (*ACTIONS, "rename") if catalog is CATALOGS["bis2cmd"] else ACTIONS
+
+
+def dispatch(config: McpConfiguration, catalog: ProfileCatalog | BisCatalog, action: str, form: dict) -> dict:
     """Aplica as operações administrativas à revisão vigente, inclusive para perfis inativos."""
-    if action not in ACTIONS or not isinstance(form, dict) or any(not isinstance(value, str) for value in form.values()):
+    if action not in _actions(catalog) or not isinstance(form, dict) or any(not isinstance(value, str) for value in form.values()):
         raise ProfileCatalogError("invalid_form", "Operação de perfil MCP inválida.")
     document = catalog.load(config)
     catalog.validate(config, document)
     profiles = document["profiles"]
     revision = profile_catalog_revision(document)
     if action == "status":
+        if isinstance(catalog, BisCatalog):
+            return bis_status(config, catalog, document, revision)
         return _status(config, catalog, profiles, revision, config.vault_profile_names())
     if form.get("revision") != revision:
         raise ProfileCatalogConflict("O catálogo de perfis mudou. Reabra a página e revise a configuração.")
@@ -206,6 +206,8 @@ def dispatch(config: McpConfiguration, catalog: ProfileCatalog, action: str, for
             raise ProfileCatalogError("profile_exists", f"Já existe um perfil {catalog.label} com esse nome.")
     elif previous is None:
         raise ProfileCatalogError("profile_unavailable", "O perfil deixou de estar disponível. Atualize a página.")
+    if isinstance(catalog, BisCatalog):
+        return bis_action(config, catalog, document, revision, action, name, form)
     if action == "remove":
         if form.get("confirm") != "1":
             raise ProfileCatalogError("confirmation_required", "Confirme a remoção do perfil.")
@@ -280,7 +282,7 @@ def _credential_action(config: McpConfiguration, catalog: ProfileCatalog, docume
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", required=True, type=Path)
-    parser.add_argument("operation", choices=[f"{key}:{action}" for key in CATALOGS for action in ACTIONS])
+    parser.add_argument("operation", choices=[f"{key}:{action}" for key, catalog in CATALOGS.items() for action in _actions(catalog)])
     arguments = parser.parse_args()
     key, action = arguments.operation.split(":")
     catalog = CATALOGS[key]

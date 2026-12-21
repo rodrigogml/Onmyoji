@@ -4,9 +4,13 @@ A integração executa o cliente Java BISCMD contra as fachadas EJB remotas do B
 
 Cada perfil define contexto de uso, JAR, diretório de trabalho, host e porta do WildFly, entrada KeePass e raízes locais permitidas para importação e exportação. Um único perfil habilitado é implícito; com vários, `bis2cmd.list_profiles` informa nome e contexto.
 
-No setup, a opção **Renomear perfil** move somente a chave do perfil e preserva
-os demais campos. A entrada KeePass é independente do nome do perfil: ajuste-a
-separadamente em **Alterar entrada e credenciais** quando necessário.
+## Configurar no painel
+
+Em **Configurações › MCP: Integrações › BIS2CMD**, selecione uma [instalação autorizada](../../webui/docs/ui-guide.md#autorizar-um-cliente-java) e a entrada WildFly. Em **Pastas autorizadas**, informe uma pasta por linha. Deixar a lista de importação ou exportação vazia bloqueia o acesso local nessa direção.
+
+**Testar conexão** consulta a lista de empresas e informa somente o resultado da autenticação. A WebUI preserva as opções Java do perfil e os padrões de execução da instância.
+
+No terminal e no painel, **Renomear perfil** muda apenas a chave do perfil. O nome anterior deixa de identificá-lo nas chamadas MCP. A entrada KeePass permanece no mesmo caminho e pode ser alterada separadamente.
 
 ## Ferramentas
 

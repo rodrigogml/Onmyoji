@@ -56,6 +56,23 @@ Abra **Configurações › MCP: Integrações › EccoVox**. Em **Integração**
 
 Em **Gateway**, selecione **Web** ou **Telegram** e escolha o perfil ativo. Defina a transcrição e as preferências de voz do canal. **Consultar capacidades** carrega as vozes e os idiomas do runtime. Quando o perfil precisar de acesso à pasta temporária do canal, o formulário mostra o caminho e pede uma confirmação. Salve os ajustes do canal e reinicie o daemon para aplicá-los. [Configuração do EccoVox](../../onmyoji-daemon/docs/mcp-eccovox.md)
 
+## BIS2CMD e BIS10CMD
+
+Em **Configurações › MCP: Integrações**, abra **BIS2CMD** ou **BIS10CMD**. Cada tela usa o catálogo da respectiva integração. Em telas estreitas, as ações ficam abaixo dos dados do perfil, à direita. O interruptor indica se o perfil está ativo.
+
+1. Selecione **Adicionar perfil** e informe nome, contexto de uso, host e porta do WildFly. Em **Cliente Java**, escolha o par de JAR e diretório de trabalho.
+2. Selecione o cofre, a entrada e os campos de usuário e senha. **Verificar entrada** indica quais credenciais estão disponíveis sem devolver os valores. O [BIS2CMD](../../onmyoji-daemon/docs/mcp-bis2cmd.md) usa uma referência WildFly. O [BIS10CMD](../../onmyoji-daemon/docs/mcp-bis10cmd.md) verifica JNDI e BIS10 separadamente.
+3. Use **Salvar como inativo**. Se a entrada ainda não existe, crie-a no KeePass antes de testar. **Testar conexão** mantém o estado atual. A ativação e as alterações de conexão de um perfil ativo só são gravadas se a autenticação passar.
+
+O painel e o terminal conferem a revisão do catálogo ao salvar. Se outra edição tiver sido publicada, reabra o perfil e confira os valores. Para remover um perfil, digite `REMOVER`. As entradas KeePass e os arquivos do cliente permanecem intactos.
+
+### Autorizar um cliente Java
+
+O seletor inclui os pares de JAR e diretório dos perfis existentes nessa integração. Para preparar o primeiro perfil ou disponibilizar outra instalação, abra o menu do MCP correspondente no terminal e escolha **3. Instalações para a WebUI**. Informe o JAR e a pasta, confira os caminhos e confirme. O setup grava a lista adicional em `[[web_installations]]` no TOML do próprio MCP.
+
+> [!IMPORTANT]
+> Autorize somente instalações de confiança. O cliente Java recebe as credenciais ao executar. O navegador não permite enviar JARs ou editar opções da JVM. Retirar uma instalação da lista adicional mantém os perfis que já a usam. Ela continua disponível enquanto algum perfil fizer referência ao par.
+
 ## Codex CLI
 
 A tela usa os componentes compartilhados de cabeçalho e painel. Os formulários, os dados da instância e as confirmações compõem o corpo de cada painel.

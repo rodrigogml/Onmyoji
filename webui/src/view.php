@@ -68,6 +68,7 @@ $icon = static function (string $name): string {
         'archive' => '<rect x="3" y="4" width="18" height="4.5" rx="1"/><path d="M5 8.5v11h14v-11M10 13h4"/>',
         'restore' => '<path d="M4 11a8 8 0 1 1 1.6 6M4 5v6h6"/>',
         'edit' => '<path d="m15 5 4 4M4 20l1.1-5 10-10a2.8 2.8 0 0 1 4 4l-10 10L4 20Z"/>',
+        'rename' => '<path d="M10 4h4m-2 0v16m-2 0h4M8 7H3v10h5m8-10h5v10h-5"/>',
         'signature' => '<path d="M3 17c4.5-3 8.5-8.2 7-11-1.8-3.3-5.7 2-4.8 7.3.8 4.3 4.8 4 7-.7 1.5 4.4 4.2 2.9 6.8.8M4 21h16"/>',
         'image' => '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="9" r="1.35"/><path d="m4 17 4.8-4.8 3.2 3.2 4.1-4.1 4.4 4.4"/>',
         'test' => '<path d="M9 3h6m-5 0v7l-4.7 7.4A2.3 2.3 0 0 0 7.2 21h9.6a2.3 2.3 0 0 0 1.9-3.6L14 10V3M8 14h8m-5 4h.1"/>',

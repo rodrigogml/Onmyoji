@@ -183,6 +183,8 @@ BTG Empresas, EccoVox, AWS, MySQL, BIS2CMD, BIS10CMD, Google e Spotify são conf
 
 Administre os perfis Todoist, Forward Email, Omie e Notion pelo menu MCP do terminal ou em **Configurações › MCP: Integrações** na WebUI. [Todoist](../onmyoji-daemon/docs/mcp-todoist.md) · [Forward Email](../onmyoji-daemon/docs/mcp-forward-email.md) · [Omie](../onmyoji-daemon/docs/mcp-omie.md) · [Notion](../onmyoji-daemon/docs/mcp-notion.md)
 
+As telas **BIS2CMD** e **BIS10CMD** também ficam em **Configurações › MCP: Integrações**. Se ainda não houver um perfil para o cliente Java instalado, autorize o JAR e a pasta no menu do MCP pelo terminal em **3. Instalações para a WebUI**. [Perfis BIS no painel](../webui/docs/ui-guide.md#bis2cmd-e-bis10cmd)
+
 Para Cloudflare, cadastre os recursos em **Configurações → Cloudflare → Contas e Zonas** e publique a seleção na guia **MCP**. [Operações Cloudflare](../onmyoji-daemon/docs/mcp-cloudflare.md)
 
 Configure o SSH pelo menu MCP do terminal ou em **Configurações → MCP: Ferramentas → SSH** no painel. [Perfis e autenticação SSH](../onmyoji-daemon/docs/mcp-ssh.md#configurar-no-painel)

@@ -51,6 +51,7 @@ from onmyoji_daemon.mcp.mysql import MySQLError, MySQLService
 from onmyoji_daemon.mcp.ssh import SshError, SshService, fetch_host_key
 from onmyoji_daemon.mcp.ssh.service import KnownHostsUpdate, prepare_host_key
 from onmyoji_daemon.mcp.bis2cmd import Bis2CmdError, Bis2CmdService
+from onmyoji_daemon.mcp.bis10cmd import Bis10CmdError, Bis10CmdService
 from onmyoji_daemon.mcp.google import GoogleError, GoogleService
 from onmyoji_daemon.mcp.google.oauth import authorize as authorize_google
 from onmyoji_daemon.mcp.spotify import SpotifyError, SpotifyService
@@ -1548,6 +1549,53 @@ def ssh_menu(config: McpConfiguration) -> None:
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
 
+def bis_web_installations(data: dict, label: str, service: type, save) -> None:
+    """Autoriza o par JAR/pasta antes do primeiro perfil, sem executar o cliente nem acessar cofres."""
+    revision = profile_catalog_revision(data)
+    installations = data.get("web_installations", [])
+    note("A WebUI também oferece os clientes usados pelos perfis existentes desta integração.")
+    add = "Autorizar uma instalação"
+    choices = [add, *(f"Retirar da lista adicional · {pair['jar_path']} · {pair['working_dir']}" for pair in installations)]
+    choice = flow_choice(f"Instalações {label} para a WebUI", choices, add) if installations else add
+    if choice is None:
+        return
+    if choice == add:
+        jar = ask(f"Arquivo JAR {label}", required=True)
+        if not jar:
+            return
+        working = ask("Diretório de trabalho", str(Path(jar).parent), required=True)
+        if not working:
+            return
+        try:
+            pair = {"jar_path": str(Path(jar).expanduser().resolve()), "working_dir": str(Path(working).expanduser().resolve())}
+        except (OSError, ValueError, RuntimeError):
+            result(False, "Não foi possível localizar o JAR e o diretório de trabalho.")
+            return
+        if Path(jar).suffix.lower() != ".jar" or not service.runtime_available(pair):
+            hint = " e a pasta libs" if service is Bis10CmdService else ""
+            result(False, f"Verifique o JAR, o diretório de trabalho{hint} do {label}.")
+            return
+        if pair in installations:
+            note("Esta instalação já está na lista adicional.")
+            return
+        note(f"Cliente: {pair['jar_path']}")
+        note(f"Diretório: {pair['working_dir']}")
+        note("O cliente receberá as credenciais durante a execução. Autorize apenas uma instalação de confiança.")
+        if prompt("Autorizar esta instalação na WebUI? [s/N]: ").strip().casefold() not in {"s", "sim"}:
+            return
+        data["web_installations"] = [*installations, pair]
+    else:
+        if prompt("Retirar da lista adicional sem alterar os perfis? [s/N]: ").strip().casefold() not in {"s", "sim"}:
+            return
+        installations.pop(choices.index(choice) - 1)
+    try:
+        save(data, expected_revision=revision)
+    except (McpConfigurationError, McpReconciliationError, OSError):
+        result(False, "Não foi possível atualizar as instalações. Reabra o menu e confira a configuração.")
+        return
+    result(True, f"Lista de instalações adicionais {label} atualizada.")
+
+
 def bis2cmd_credentials(config: McpConfiguration, vault: str, entry: str, username_field: str = "username", password_field: str = "password") -> tuple[str, dict[str, str]] | None:
     note("Use entrada dedicada ao BIS2CMD: usuário WildFly em username e senha em password.")
     return configure_vault_entry_fields(config, vault, entry, "BIS2CMD", [("username_field", "Usuário WildFly", username_field), ("password_field", "Senha WildFly", password_field)])
@@ -1556,6 +1604,7 @@ def bis2cmd_credentials(config: McpConfiguration, vault: str, entry: str, userna
 def manage_bis2cmd_profile(config: McpConfiguration, name: str) -> None:
     while True:
         data = config.bis2cmd(); profile = data["profiles"].get(name)
+        revision = profile_catalog_revision(data)
         if not isinstance(profile, dict): return
         profile_screen("MCP · Perfil BIS2CMD", name, profile)
         item("1.", "Alterar perfil de vault"); item("2.", "Alterar entrada e credenciais"); item("3.", "Alterar descrição"); item("4.", "Alterar JAR e diretório de trabalho")
@@ -1597,8 +1646,8 @@ def manage_bis2cmd_profile(config: McpConfiguration, name: str) -> None:
             confirmation = ask("Digite REMOVER para confirmar", required=True)
             if confirmation is None or confirmation.casefold() != "remover": result(False, "Perfil BIS2CMD não removido."); continue
             del data["profiles"][name]
-            try: config.save_bis2cmd(data); result(True, "Perfil BIS2CMD removido. A entrada KeePass foi preservada.")
-            except McpConfigurationError as error: result(False, f"Perfil BIS2CMD não removido: {error}"); continue
+            try: config.save_bis2cmd(data, expected_revision=revision); result(True, "Perfil BIS2CMD removido. A entrada KeePass foi preservada.")
+            except (McpConfigurationError, McpReconciliationError) as error: result(False, f"Perfil BIS2CMD não removido: {error}"); continue
             return
         elif action == "12":
             replacement = ask("Novo nome do perfil", name, True)
@@ -1610,18 +1659,21 @@ def manage_bis2cmd_profile(config: McpConfiguration, name: str) -> None:
             if prompt(f"Renomear o perfil BIS2CMD '{name}' para '{replacement}'? [s/N]: ").strip().casefold() not in {"s", "sim"}:
                 result(False, "Perfil BIS2CMD não renomeado."); continue
             data["profiles"][replacement] = data["profiles"].pop(name)
-            try: config.save_bis2cmd(data); result(True, "Perfil BIS2CMD renomeado. A entrada KeePass foi preservada.")
-            except McpConfigurationError as error: result(False, f"Perfil BIS2CMD não renomeado: {error}"); continue
+            try: config.save_bis2cmd(data, expected_revision=revision); result(True, "Perfil BIS2CMD renomeado. A entrada KeePass foi preservada.")
+            except (McpConfigurationError, McpReconciliationError) as error: result(False, f"Perfil BIS2CMD não renomeado: {error}"); continue
             return
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele."); continue
-        try: config.save_bis2cmd(data); result(True, "Perfil BIS2CMD atualizado.")
-        except McpConfigurationError as error: result(False, str(error))
+        try: config.save_bis2cmd(data, expected_revision=revision); result(True, "Perfil BIS2CMD atualizado.")
+        except (McpConfigurationError, McpReconciliationError) as error: result(False, str(error))
 
 
 def bis2cmd_menu(config: McpConfiguration) -> None:
     while True:
         data = config.bis2cmd(); names = sorted(data["profiles"]); status = "ATIVA" if config.bis2cmd_tool_available() else "inativa"
-        screen("MCP · BIS2CMD", f"Cliente BIS2 por EJB remoto · {status}"); item("1.", "Criar perfil"); item("2.", "Gerenciar perfil", f"{len(names)} configurado(s)"); item("X.", "Voltar")
+        revision = profile_catalog_revision(data)
+        screen("MCP · BIS2CMD", f"Cliente BIS2 por EJB remoto · {status}")
+        item("1.", "Criar perfil"); item("2.", "Gerenciar perfil", f"{len(names)} configurado(s)")
+        item("3.", "Instalações para a WebUI"); item("X.", "Voltar")
         choice = prompt("Opção: ").strip().casefold()
         if choice in {"x", "\x1b"}: return
         if choice == "1":
@@ -1634,9 +1686,10 @@ def bis2cmd_menu(config: McpConfiguration) -> None:
             description = ask("Descrição de quando utilizar este perfil", required=True); jar = ask("Arquivo JAR BIS2CMD", required=True); working = ask("Diretório de trabalho", required=True); host = ask("Host WildFly", "127.0.0.1", True); port = ask("Porta", "8080", True); readable = ask("Raízes de importação separadas por ; (opcional)"); writable = ask("Raízes de exportação separadas por ; (opcional)")
             if not description or not jar or not working or not host or not port or not port.isdigit() or readable is None or writable is None: result(False, "Perfil BIS2CMD inválido."); continue
             data["profiles"][name] = {"enabled": True, "description": description, "jar_path": jar, "working_dir": working, "host": host, "port": int(port), "java_options": "", "credential_profile": vault, "credential_entry_path": credential[0], **credential[1], "readable_roots": [item.strip() for item in readable.split(";") if item.strip()], "writable_roots": [item.strip() for item in writable.split(";") if item.strip()]}
-            try: config.save_bis2cmd(data); result(True, "Perfil BIS2CMD atualizado.")
-            except McpConfigurationError as error: result(False, str(error))
+            try: config.save_bis2cmd(data, expected_revision=revision); result(True, "Perfil BIS2CMD atualizado.")
+            except (McpConfigurationError, McpReconciliationError) as error: result(False, str(error))
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil BIS2CMD", names, manage_bis2cmd_profile)
+        elif choice == "3": bis_web_installations(data, "BIS2CMD", Bis2CmdService, config.save_bis2cmd)
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
 
@@ -1647,10 +1700,9 @@ def bis10cmd_credentials(config: McpConfiguration, vault: str, entry: str, kind:
 
 
 def manage_bis10cmd_profile(config: McpConfiguration, name: str) -> None:
-    from onmyoji_daemon.mcp.bis10cmd import Bis10CmdError, Bis10CmdService
-
     while True:
         data = config.bis10cmd(); profile = data["profiles"].get(name)
+        revision = profile_catalog_revision(data)
         if not isinstance(profile, dict): return
         profile_screen("MCP · Perfil BIS10CMD", name, profile)
         item("1.", "Alterar vault JNDI"); item("2.", "Alterar entrada JNDI"); item("3.", "Alterar vault BIS10"); item("4.", "Alterar entrada BIS10")
@@ -1690,18 +1742,21 @@ def manage_bis10cmd_profile(config: McpConfiguration, name: str) -> None:
             confirmation = ask("Digite REMOVER para confirmar", required=True)
             if confirmation is None or confirmation.casefold() != "remover": result(False, "Perfil BIS10CMD não removido."); continue
             del data["profiles"][name]
-            try: config.save_bis10cmd(data); result(True, "Perfil BIS10CMD removido. As entradas KeePass foram preservadas.")
-            except McpConfigurationError as error: result(False, f"Perfil BIS10CMD não removido: {error}"); continue
+            try: config.save_bis10cmd(data, expected_revision=revision); result(True, "Perfil BIS10CMD removido. As entradas KeePass foram preservadas.")
+            except (McpConfigurationError, McpReconciliationError) as error: result(False, f"Perfil BIS10CMD não removido: {error}"); continue
             return
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele."); continue
-        try: config.save_bis10cmd(data); result(True, "Perfil BIS10CMD atualizado.")
-        except McpConfigurationError as error: result(False, str(error))
+        try: config.save_bis10cmd(data, expected_revision=revision); result(True, "Perfil BIS10CMD atualizado.")
+        except (McpConfigurationError, McpReconciliationError) as error: result(False, str(error))
 
 
 def bis10cmd_menu(config: McpConfiguration) -> None:
     while True:
         data = config.bis10cmd(); names = sorted(data["profiles"]); status = "ATIVA" if config.bis10cmd_tool_available() else "inativa"
-        screen("MCP · BIS10CMD", f"Cliente BIS10 por EJB remoto · {status}"); item("1.", "Criar perfil"); item("2.", "Gerenciar perfil", f"{len(names)} configurado(s)"); item("X.", "Voltar")
+        revision = profile_catalog_revision(data)
+        screen("MCP · BIS10CMD", f"Cliente BIS10 por EJB remoto · {status}")
+        item("1.", "Criar perfil"); item("2.", "Gerenciar perfil", f"{len(names)} configurado(s)")
+        item("3.", "Instalações para a WebUI"); item("X.", "Voltar")
         choice = prompt("Opção: ").strip().casefold()
         if choice in {"x", "\x1b"}: return
         if choice == "1":
@@ -1722,9 +1777,10 @@ def bis10cmd_menu(config: McpConfiguration) -> None:
             description = ask("Descrição de quando utilizar este perfil", required=True); jar = ask("Arquivo JAR BIS10CMD", "C:/opt/BIS10CMD/BISCMD-10.0.jar", True); working = ask("Diretório de trabalho", "C:/opt/BIS10CMD", True); host = ask("Host WildFly", "127.0.0.1", True); port = ask("Porta", "8080", True); locale = ask("Locale", "pt-BR", True)
             if not description or not jar or not working or not host or not port or not port.isdigit() or not locale: result(False, "Perfil BIS10CMD inválido."); continue
             data["profiles"][name] = {"enabled": True, "description": description, "jar_path": jar, "working_dir": working, "host": host, "port": int(port), "locale": locale, "jndi_credential_profile": jndi_vault, "jndi_credential_entry_path": jndi_credential[0], **jndi_credential[1], "bis_credential_profile": bis_vault, "bis_credential_entry_path": bis_credential[0], **bis_credential[1]}
-            try: config.save_bis10cmd(data); result(True, "Perfil BIS10CMD atualizado.")
-            except McpConfigurationError as error: result(False, str(error))
+            try: config.save_bis10cmd(data, expected_revision=revision); result(True, "Perfil BIS10CMD atualizado.")
+            except (McpConfigurationError, McpReconciliationError) as error: result(False, str(error))
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil BIS10CMD", names, manage_bis10cmd_profile)
+        elif choice == "3": bis_web_installations(data, "BIS10CMD", Bis10CmdService, config.save_bis10cmd)
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
 

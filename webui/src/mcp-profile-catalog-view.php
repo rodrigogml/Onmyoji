@@ -7,6 +7,8 @@ $catalogLabel = $sections[$section]['label'];
 $catalogIcon = $sections[$section]['icon'];
 $profiles = $mcpProfileState['profiles'] ?? [];
 $vaults = $mcpProfileState['vaults'] ?? [];
+$isBis = in_array($section, MCP_BIS_SECTIONS, true);
+$needsInstallation = $isBis && empty($mcpProfileState['installations']);
 $fields = static function (string $action, ?string $name = null) use ($escape, $csrf, $section, $mcpProfileState): void { ?>
     <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
     <input type="hidden" name="action" value="<?= $escape($section . ':' . $action) ?>">
@@ -23,20 +25,20 @@ $iconButton = static function (string $symbol, string $label, string $id, ?strin
 <?php };
 
 $dialog = static function (string $id, string $title, string $submit, string $pending, callable $renderFields,
-    bool $remove = false) use ($escape, $catalogUrl, $section, $vaults): void { ?>
+    string $mode = 'editor') use ($escape, $catalogUrl, $section, $vaults): void { ?>
     <dialog id="<?= $escape($id) ?>" data-portal-dialog data-portal-fit-viewport aria-labelledby="<?= $escape($id . '-title') ?>"
             data-portal-fallback-focus="<?= $escape($section . ($vaults === [] ? '-configure-vault' : '-add-button')) ?>">
         <header class="panel-header"><h2 id="<?= $escape($id . '-title') ?>"><?= $escape($title) ?></h2></header>
         <div class="portal-dialog-body">
             <form id="<?= $escape($id . '-form') ?>" method="post" action="<?= $escape($catalogUrl) ?>" autocomplete="off"
                   data-portal-form data-portal-refresh-dialog data-portal-pending="<?= $escape($pending) ?>"
-                  <?= $remove ? '' : 'data-portal-guard-unsaved data-mcp-profile-editor' ?>>
+                  <?= $mode !== 'remove' ? 'data-portal-guard-unsaved' : '' ?> <?= $mode === 'editor' ? 'data-mcp-profile-editor' : '' ?>>
                 <div class="form-fields"><?php $renderFields(); ?></div>
             </form>
         </div>
         <footer class="form-footer">
             <button type="button" class="primary-button secondary-button" data-portal-close-dialog>Cancelar</button>
-            <button type="submit" form="<?= $escape($id . '-form') ?>" class="primary-button<?= $remove ? ' danger-button' : '' ?>"
+            <button type="submit" form="<?= $escape($id . '-form') ?>" class="primary-button<?= $mode === 'remove' ? ' danger-button' : '' ?>"
                     data-portal-busy-button="keep-label"><span data-portal-busy-label aria-hidden="true"></span><?= $escape($submit) ?></button>
         </footer>
     </dialog>
@@ -49,13 +51,17 @@ $renderRoots = static function (string $field, string $label, array $roots, stri
     </label>
 <?php };
 
-$editor = static function (?array $profile = null) use ($dialog, $fields, $renderRoots, $escape, $section, $vaults, $mcpProfileState): void {
+$editor = static function (?array $profile = null) use ($dialog, $fields, $renderRoots, $escape, $section, $vaults, $mcpProfileState, $isBis): void {
     $name = $profile['name'] ?? null;
     $id = $section . ($name === null ? '-add' : '-editor-' . $name);
+    $shownName = $name ?? $mcpProfileState['suggested_name'];
+    if ($isBis) {
+        require __DIR__ . '/mcp-bis-editor.php';
+        return;
+    }
     $entryId = $id . '-entry';
     $prefix = $mcpProfileState['entry_prefix'];
     $suffix = $mcpProfileState['entry_suffix'];
-    $shownName = $name ?? $mcpProfileState['suggested_name'];
     $defaultEntry = $shownName === '' ? '' : $prefix . $shownName . $suffix;
     $entry = $profile['credential_entry_path'] ?? $defaultEntry;
     $custom = $entry !== $defaultEntry;
@@ -194,26 +200,50 @@ $editor = static function (?array $profile = null) use ($dialog, $fields, $rende
         <?php });
 };
 
+$profileDetails = static function (array $profile) use ($section, $isBis): array {
+    $details = [$profile['description']];
+    if ($isBis) {
+        $host = $profile['host'];
+        if (str_contains($host, ':') && !str_starts_with($host, '[')) {
+            $host = '[' . $host . ']';
+        }
+        $details[] = $host . ':' . $profile['port'] . ($section === 'mcp-bis10cmd' ? ' · ' . $profile['locale'] : '');
+    }
+    if ($section === 'mcp-bis10cmd') {
+        $details[] = 'JNDI · ' . $profile['jndi_credential_profile'] . ($profile['jndi_vault_missing'] ? ' (indisponível)' : '')
+            . ' · BIS10 · ' . $profile['bis_credential_profile'] . ($profile['bis_vault_missing'] ? ' (indisponível)' : '');
+    } else {
+        $details[] = ($profile['vault_missing'] ? 'Perfil KeePass indisponível · ' : 'KeePass · ') . $profile['credential_profile'];
+    }
+    return $details;
+};
+
 $renderContentPanel($section . '-profiles', $catalogIcon, 'Perfis ' . $catalogLabel, static function () use (
-    $profiles, $vaults, $catalogUrl, $catalogLabel, $section, $mcpProfileError, $renderCatalogTable, $fields, $iconButton, $dialog, $editor, $escape, $sectionUrl
+    $profiles, $vaults, $catalogUrl, $catalogLabel, $section, $mcpProfileError, $renderCatalogTable, $fields, $iconButton, $dialog,
+    $editor, $escape, $sectionUrl, $profileDetails, $isBis, $needsInstallation
 ): void {
     if ($mcpProfileError !== null) : ?>
         <div class="form-fields"><p role="alert"><?= $escape($mcpProfileError) ?></p></div>
         <footer class="form-footer"><a class="primary-button secondary-button" href="<?= $escape($catalogUrl) ?>">Tentar novamente</a></footer>
         <?php return;
     endif;
-    if ($profiles === []) : ?>
+    if ($needsInstallation) : ?>
+        <div class="form-fields"><p>Antes de adicionar perfis, autorize o cliente Java no setup do <?= $escape($catalogLabel) ?>
+            pelo terminal em <strong>3. Instalações para a WebUI</strong>.</p></div>
+    <?php elseif ($profiles === []) : ?>
         <div class="form-fields"><p>Adicione um perfil para vincular <?= $escape($catalogLabel) ?> ao MCP.</p></div>
     <?php else :
         $rows = array_map(static fn (array $profile): array => [
             'id' => $section . '-profile-' . $profile['name'], 'label' => $profile['name'], 'profile' => $profile,
-            'details' => [$profile['description'], ($profile['vault_missing'] ? 'Perfil KeePass indisponível · ' : 'KeePass · ')
-                . $profile['credential_profile']],
+            'details' => $profileDetails($profile),
         ], $profiles);
         $renderCatalogTable($section . '-profiles-title', 'Perfil', $rows, static function (array $row) use ($catalogUrl, $fields, $iconButton, $escape, $section): void {
             $name = $row['label'];
             $enabled = $row['profile']['enabled'];
-            $iconButton('edit', 'Editar · ' . $name, $section . '-edit-' . $name, $section . '-editor-' . $name); ?>
+            $iconButton('edit', 'Editar · ' . $name, $section . '-edit-' . $name, $section . '-editor-' . $name);
+            if ($section === 'mcp-bis2cmd') {
+                $iconButton('rename', 'Renomear · ' . $name, $section . '-rename-' . $name, $section . '-renaming-' . $name);
+            } ?>
             <form method="post" action="<?= $escape($catalogUrl) ?>" data-portal-form data-portal-pending="Testando conexão…">
                 <?php $fields('test', $name); $iconButton('test', 'Testar conexão · ' . $name, $section . '-test-' . $name); ?>
             </form>
@@ -233,18 +263,38 @@ $renderContentPanel($section . '-profiles', $catalogIcon, 'Perfis ' . $catalogLa
                href="<?= $escape($sectionUrl('keepass')) ?>">Configurar cofre KeePass</a>
         <?php else : ?>
             <button type="button" id="<?= $escape($section . '-add-button') ?>" class="primary-button"
-                    data-portal-show-dialog="<?= $escape($section . '-add') ?>" aria-haspopup="dialog">Adicionar perfil</button>
+                    <?= $needsInstallation ? 'disabled' : 'data-portal-show-dialog="' . $escape($section . '-add') . '" aria-haspopup="dialog"' ?>>Adicionar perfil</button>
         <?php endif; ?>
     </footer>
-    <?php if ($vaults !== []) { $editor(); }
+    <?php if ($vaults !== [] && !$needsInstallation) { $editor(); }
     foreach ($profiles as $profile) {
         $editor($profile);
         $name = $profile['name'];
+        if ($section === 'mcp-bis2cmd') {
+            $dialog($section . '-renaming-' . $name, 'Renomear perfil · ' . $name, 'Renomear perfil', 'Renomeando perfil…',
+                static function () use ($fields, $name, $escape): void {
+                    $fields('rename', $name); ?>
+                    <input type="hidden" name="confirm" value="1">
+                    <label class="form-field"><span>Novo nome do perfil</span>
+                        <input type="text" name="new_name" value="<?= $escape($name) ?>" maxlength="64" pattern="[A-Za-z0-9_\-]+"
+                               autocomplete="off" autocapitalize="none" spellcheck="false" required>
+                        <small class="form-field-hint">O caminho da entrada KeePass será mantido.</small>
+                    </label>
+                <?php }, mode: 'rename');
+        }
         $dialog($section . '-delete-' . $name, 'Remover perfil · ' . $name, 'Confirmar remoção', 'Removendo perfil…',
-            static function () use ($fields, $name): void {
-                $fields('remove', $name); ?>
-                <input type="hidden" name="confirm" value="1">
-                <p>A entrada KeePass e os dados da conta serão preservados.</p>
-            <?php }, remove: true);
+            static function () use ($fields, $name, $isBis, $section): void {
+                $fields('remove', $name);
+                if ($isBis) : ?>
+                    <label class="form-field"><span>Digite REMOVER para confirmar</span>
+                        <input type="text" name="confirm" pattern="REMOVER" autocomplete="off" spellcheck="false" required>
+                        <small class="form-field-hint"><?= $section === 'mcp-bis10cmd'
+                            ? 'As duas entradas KeePass serão preservadas.' : 'A entrada KeePass será preservada.' ?></small>
+                    </label>
+                <?php else : ?>
+                    <input type="hidden" name="confirm" value="1">
+                    <p>A entrada KeePass e os dados da conta serão preservados.</p>
+                <?php endif;
+            }, mode: 'remove');
     }
 }, classes: 'catalog-panel mcp-profile-catalog');

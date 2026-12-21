@@ -366,9 +366,10 @@ def test_bis2cmd_removal_is_case_insensitive(monkeypatch, capsys):
     module = setup_module(); config = mock_configuration()
     profile = {"enabled": True, "description": "BIS2 de teste.", "jar_path": "BISCMD.jar", "working_dir": "biscmd", "host": "localhost", "port": 8080, "java_options": "", "credential_profile": "vault", "credential_entry_path": "APIs/BIS2CMD/erp", "username_field": "username", "password_field": "password", "readable_roots": [], "writable_roots": []}
     config.bis2cmd.return_value = {"profiles": {"erp": profile}}
+    revision = module.profile_catalog_revision(config.bis2cmd.return_value)
     answers = iter(["11", "ReMoVeR"]); monkeypatch.setattr(module, "prompt", lambda _label: next(answers))
     module.manage_bis2cmd_profile(config, "erp")
-    config.save_bis2cmd.assert_called_once_with({"profiles": {}})
+    config.save_bis2cmd.assert_called_once_with({"profiles": {}}, expected_revision=revision)
     assert "Perfil BIS2CMD removido" in capsys.readouterr().out
 
 
@@ -376,11 +377,12 @@ def test_bis2cmd_profile_rename_preserves_its_configuration(monkeypatch, capsys)
     module = setup_module(); config = mock_configuration()
     profile = {"enabled": True, "description": "BIS2 de teste.", "jar_path": "BISCMD.jar", "working_dir": "biscmd", "host": "localhost", "port": 8080, "java_options": "", "credential_profile": "vault", "credential_entry_path": "APIs/BIS2CMD/default", "username_field": "username", "password_field": "password", "readable_roots": [], "writable_roots": []}
     config.bis2cmd.return_value = {"profiles": {"default": profile}}
+    revision = module.profile_catalog_revision(config.bis2cmd.return_value)
     answers = iter(["12", "barinella", "s"]); monkeypatch.setattr(module, "prompt", lambda _label: next(answers))
 
     module.manage_bis2cmd_profile(config, "default")
 
-    config.save_bis2cmd.assert_called_once_with({"profiles": {"barinella": profile}})
+    config.save_bis2cmd.assert_called_once_with({"profiles": {"barinella": profile}}, expected_revision=revision)
     assert "Perfil BIS2CMD renomeado" in capsys.readouterr().out
 
 
@@ -388,10 +390,44 @@ def test_bis10cmd_removal_is_case_insensitive(monkeypatch, capsys):
     module = setup_module(); config = mock_configuration()
     profile = {"enabled": True, "description": "BIS10.", "jar_path": "BISCMD.jar", "working_dir": "BIS10CMD", "host": "localhost", "port": 8080, "locale": "pt-BR", "jndi_credential_profile": "jndi", "jndi_credential_entry_path": "JNDI", "jndi_username_field": "username", "jndi_password_field": "password", "bis_credential_profile": "bis", "bis_credential_entry_path": "BIS10", "bis_username_field": "username", "bis_password_field": "password"}
     config.bis10cmd.return_value = {"profiles": {"erp": profile}}
+    revision = module.profile_catalog_revision(config.bis10cmd.return_value)
     answers = iter(["11", "ReMoVeR"]); monkeypatch.setattr(module, "prompt", lambda _label: next(answers))
     module.manage_bis10cmd_profile(config, "erp")
-    config.save_bis10cmd.assert_called_once_with({"profiles": {}})
+    config.save_bis10cmd.assert_called_once_with({"profiles": {}}, expected_revision=revision)
     assert "Perfil BIS10CMD removido" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("client", ["bis2cmd", "bis10cmd"])
+def test_bis_authorizes_client_before_first_web_profile(client, tmp_path, monkeypatch):
+    module = setup_module()
+    config = module.McpConfiguration(tmp_path)
+    load = getattr(config, client)
+    menu = getattr(module, client + "_menu")
+    jar = tmp_path / "BISCMD.jar"
+    jar.touch()
+    (tmp_path / "libs").mkdir()
+    answers = iter(["3", str(jar), "", "s", "x"])
+    monkeypatch.setattr(module, "prompt", lambda _label: next(answers))
+    menu(config)
+    document = load()
+    assert document["profiles"] == {}
+    assert document["web_installations"] == [{"jar_path": str(jar.resolve()), "working_dir": str(tmp_path.resolve())}]
+    answers = iter(["3", "s", "x"])
+    monkeypatch.setattr(module, "flow_choice", lambda _label, choices, _default: choices[1])
+    menu(config)
+    assert "web_installations" not in load()
+    assert not config.credentials()["profiles"]
+
+
+@pytest.mark.parametrize("answers", [["x"], ["BISCMD.jar", "x"], ["BISCMD.jar", "", "n"], ["ausente.jar", ""]])
+def test_bis_installation_can_be_cancelled_or_refused(answers, tmp_path, monkeypatch):
+    module = setup_module()
+    (tmp_path / "BISCMD.jar").touch()
+    replies = iter([str(tmp_path / a) if a.endswith(".jar") else a for a in answers])
+    monkeypatch.setattr(module, "prompt", lambda _label: next(replies))
+    config = module.McpConfiguration(tmp_path)
+    module.bis_web_installations(config.bis2cmd(), "BIS2CMD", module.Bis2CmdService, config.save_bis2cmd)
+    assert not config.bis2cmd_path.exists()
 
 
 def test_btg_diagnosis_stays_in_profile_menu(monkeypatch, capsys):
