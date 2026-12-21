@@ -58,7 +58,7 @@ from onmyoji_daemon.mcp.spotify import SpotifyError, SpotifyService
 from onmyoji_daemon.mcp.spotify.oauth import authorize as authorize_spotify
 from onmyoji_daemon.mcp.memory import MemoryError, MemoryService
 from onmyoji_daemon.mcp.memory.store import instruction_revision
-from onmyoji_daemon.mcp.data_tables import DataTablesError, SchemaCatalog
+from onmyoji_daemon.mcp.data_tables.administration import SchemaAdministration
 from onmyoji_daemon.mcp.btg.configuration import BtgConfigurationError, DEFAULT_SCOPES, MONITOR_DEFAULTS, validate_profile as validate_btg_profile
 from onmyoji_daemon.mcp.runtime import McpRuntimeError, ensure_mcp_runtime
 from onmyoji_daemon.mcp.email.setup import email_menu
@@ -2409,53 +2409,67 @@ def memory_menu(config: McpConfiguration) -> None:
 
 
 def data_tables_menu(config: McpConfiguration) -> None:
-    """Instala schemas versionados sem expor migrations ao agente MCP."""
+    """Revisa as mesmas migrações que o painel antes de pedir autorização para aplicá-las."""
     while True:
-        catalog = SchemaCatalog(config.root)
-        try: schemas = catalog.discover()
-        except DataTablesError as error: result(False, str(error)); return
-        state = config.data_tables(); enabled = [identifier for identifier, value in state["schemas"].items() if value.get("enabled")]
+        try:
+            admin = SchemaAdministration(config)
+            status = admin.status()
+        except (ValueError, RuntimeError, OSError) as error:
+            result(False, str(error))
+            return
+        schemas = {entry["id"]: entry for entry in status["schemas"]}
+        enabled = sum(entry["enabled"] for entry in schemas.values())
         screen("MCP · Tabelas de dados", "Schemas versionados pelas skills do Shikigami")
         item("1.", "Schemas disponíveis", f"{len(schemas)} encontrado(s)")
         item("2.", "Instalar ou atualizar schema")
-        item("3.", "Habilitar ou desabilitar schema", f"{len(enabled)} habilitado(s)")
+        item("3.", "Habilitar ou desabilitar schema", f"{enabled} habilitado(s)")
         item("4.", "Validar integridade")
-        item("5.", "Permitir autoria de schemas", "Habilitada" if state["schema_authoring_enabled"] else "Desabilitada")
+        item("5.", "Permitir autoria de schemas", "Habilitada" if status["schema_authoring_enabled"] else "Desabilitada")
         item("X.", "Voltar")
         choice = prompt("Opção: ").strip().casefold()
-        if choice in {"x", "\x1b"}: return
-        if choice not in {"1", "2", "3", "4", "5"}: alert("Opção inválida. Escolha uma das alternativas ou cancele."); continue
-        if choice == "5":
-            state["schema_authoring_enabled"] = not state["schema_authoring_enabled"]
-            try: config.save_data_tables(state); result(True, "Autoria de schemas habilitada." if state["schema_authoring_enabled"] else "Autoria de schemas desabilitada.")
-            except McpConfigurationError as error: result(False, str(error))
+        if choice in {"x", "\x1b"}:
+            return
+        if choice not in {"1", "2", "3", "4", "5"}:
+            alert("Opção inválida. Escolha uma das alternativas ou cancele.")
             continue
-        if not schemas: result(False, "Nenhum schema encontrado em shikigami-skills/*/schemas/*/schema.toml."); continue
-        names = sorted(schemas)
-        if choice == "1":
-            for identifier in names:
-                plan = catalog.plan(schemas[identifier]); item("·", identifier, f"instaladas: {len(plan['installed'])}; pendentes: {len(plan['pending'])}")
-            continue
-        identifier = select("MCP · Tabelas de dados · Schema", names)
-        if not identifier: continue
-        if choice == "2":
-            try:
-                plan = catalog.plan(schemas[identifier])
-                if not plan["pending"]: result(True, "Schema já está atualizado."); continue
-                confirmation = ask(f"Digite APLICAR para instalar migrations {plan['pending']}")
-                if confirmation is None or confirmation.casefold() != "aplicar": result(False, "Migrations não aplicadas."); continue
-                catalog.apply(identifier); result(True, "Schema atualizado com sucesso.")
-            except DataTablesError as error: result(False, str(error))
-        elif choice == "3":
-            try:
-                if catalog.plan(schemas[identifier])["pending"]: result(False, "Instale todas as migrations antes de habilitar o schema."); continue
-                entry = state["schemas"].setdefault(identifier, {"enabled": False}); entry["enabled"] = not entry["enabled"]
-                config.save_data_tables(state); result(True, "Schema habilitado." if entry["enabled"] else "Schema desabilitado.")
-            except (DataTablesError, McpConfigurationError) as error: result(False, str(error))
-        else:
-            try:
-                plan = catalog.plan(schemas[identifier]); result(True, "Schema íntegro." if not plan["pending"] else f"Schema íntegro, com migrations pendentes: {plan['pending']}.")
-            except DataTablesError as error: result(False, str(error))
+        try:
+            if choice == "5":
+                result(True, admin.set_authoring(not status["schema_authoring_enabled"]))
+                continue
+            if not schemas:
+                result(False, "Nenhum schema encontrado em shikigami-skills/*/schemas/*/schema.toml.")
+                continue
+            if choice == "1":
+                for identifier, entry in schemas.items():
+                    summary = f"{len(entry['installed'])} instalada(s) · {len(entry['pending'])} pendente(s)"
+                    item("·", identifier, entry["error"] or summary)
+                continue
+            identifier = select("MCP · Tabelas de dados · Schema", list(schemas))
+            if not identifier:
+                continue
+            entry = schemas[identifier]
+            revision = entry["plan_revision"]
+            if choice == "2":
+                if entry["error"]:
+                    result(False, entry["error"])
+                    continue
+                if not entry["pending"]:
+                    result(True, "Schema já atualizado.")
+                    continue
+                for migration in entry["migrations"]:
+                    if not migration["installed"]:
+                        item("·", migration["filename"], " · ".join(migration["operations"]))
+                confirmation = ask("Digite APLICAR para instalar as migrações [vazio = cancelar]")
+                if not confirmation or confirmation.casefold() != "aplicar":
+                    result(False, "Migrações não aplicadas.")
+                    continue
+                result(True, admin.apply(identifier, revision))
+            elif choice == "3":
+                result(True, admin.set_enabled(identifier, revision, not entry["enabled"]))
+            else:
+                result(True, admin.validate(identifier, revision))
+        except (ValueError, RuntimeError, OSError) as error:
+            result(False, str(error))
 
 
 def choose_mercado_modules(current: list[str]) -> list[str] | None:

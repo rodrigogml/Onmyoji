@@ -419,7 +419,9 @@ class McpConfiguration:
         return self._load(self.memory_path, empty_memory())
 
     def data_tables(self) -> dict[str, Any]:
-        return self._load(self.data_tables_path, empty_data_tables())
+        data = self._load(self.data_tables_path, empty_data_tables())
+        self._validate_data_tables(data)
+        return data
 
     def mercado(self) -> dict[str, Any]:
         return load_mercado(self.root)
@@ -561,12 +563,19 @@ class McpConfiguration:
             mark_pending()
             self._save(self.memory_path, self._render_memory(data))
 
-    def save_data_tables(self, data: dict[str, Any]) -> None:
+    def save_data_tables(self, data: dict[str, Any], *, expected_revision: str | None = None,
+                         check_plan: Callable[[], None] | None = None) -> None:
+        """Confere a revisão e o plano de ativação sob a mesma trava do setup e do painel."""
         data = copy.deepcopy(data)
         data.setdefault("schema_authoring_enabled", False)
         self._validate_data_tables(data)
-        self._save(self.data_tables_path, self._render_data_tables(data))
-        McpReconciliation(self.root).mark_pending()
+        with McpReconciliation(self.root).configuration_update() as mark_pending:
+            if expected_revision is not None and profile_catalog_revision(self.data_tables()) != expected_revision:
+                raise ProfileCatalogConflict("As configurações das tabelas mudaram. Reabra o catálogo antes de continuar.")
+            if check_plan is not None:
+                check_plan()
+            mark_pending()
+            self._save(self.data_tables_path, self._render_data_tables(data))
 
     def update_btg_profile(self, name: str, updater) -> None:
         """Atualiza um perfil sob a mesma trava usada pelo menu e pelo callback."""

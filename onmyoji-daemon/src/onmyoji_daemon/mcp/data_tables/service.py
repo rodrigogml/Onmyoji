@@ -19,9 +19,13 @@ class DataTablesService:
 
     def schemas(self) -> dict[str, object]:
         result = []
-        for identifier, schema in self.catalog.discover().items():
+        schemas, _ = self.catalog.inspect_sources()
+        for identifier, schema in schemas.items():
             if identifier not in self.enabled: continue
-            plan = self.catalog.plan(schema)
+            try:
+                plan = self.catalog.plan(schema)
+            except DataTablesError:
+                continue
             if plan["pending"]: continue
             result.append({"id": identifier, "title": schema.title, "description": schema.description, "tables": sorted(self.catalog.definition(schema))})
         return {"schemas": result}

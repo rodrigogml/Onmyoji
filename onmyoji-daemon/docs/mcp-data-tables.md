@@ -14,17 +14,26 @@ shikigami-skills/<skill>/schemas/<schema>/
     └── 0002-descricao-em-kebab-case.toml
 ```
 
-O Setup descobre somente `shikigami-skills/*/schemas/*/schema.toml`. O descritor contém `schema_format = 1`, `id`, `title` e `description`. O diretório deve ter o mesmo nome do `id`.
+O catálogo descobre somente `shikigami-skills/*/schemas/*/schema.toml`. O descritor contém `schema_format = 1`, `id`, `title` e `description`. O diretório deve ter o mesmo nome do `id`. O identificador precisa ser único entre todas as skills. Uma fonte inválida ou duplicada fica sinalizada no catálogo e as demais continuam disponíveis.
 
 Cada migration usa o nome `NNNN-descricao.toml`, começa em `0001`, não possui lacunas e repete `schema_id` e `migration_version`. A versão do nome e do conteúdo deve coincidir. Uma migration já aplicada não pode ser alterada, removida ou renomeada: o Setup registra seu nome e SHA-256 no SQLite e bloqueia divergências.
 
-Na primeira versão, migrations só aceitam `create_table`, `add_column` e `create_index`. Não há remoção, renomeação nem reconstrução automática de tabelas.
+As migrações aceitam apenas `create_table`, `add_column` e `create_index`. O valor padrão deve ser compatível com o tipo e as restrições da coluna. Para exigir unicidade em uma coluna adicionada, declare um índice único em outra operação. Não há remoção, renomeação nem reconstrução automática de tabelas.
 
 ## Instalação e armazenamento
 
-O operador instala e atualiza schemas em `MCP > Tabelas de dados`. O Setup mostra migrations pendentes e exige a palavra `APLICAR`. O agente MCP não possui ferramenta equivalente.
+O operador instala e atualiza schemas em **Configurações › MCP: Ferramentas › Tabelas de dados** na [WebUI](../../webui/docs/ui-guide.md#tabelas-de-dados) ou em **MCP > Tabelas de dados** no setup local. As duas interfaces mostram as migrações pendentes e exigem a palavra `APLICAR`. A interface administrativa aceita o identificador e a revisão do plano. As operações vêm exclusivamente dos arquivos da skill. O agente MCP não possui ferramenta equivalente.
 
-Os bancos ficam em `state/mcp/data-tables/<schema>.sqlite3`. A configuração local `configs/mcp/data-tables.toml` define quais schemas instalados estão habilitados. Sem schema habilitado, nenhuma ferramenta `data_tables.*` é publicada.
+O plano vincula a confirmação à skill, à definição, ao conteúdo dos arquivos de migração e ao histórico instalado. A aplicação confere novamente esses dados sob a trava de escrita do SQLite. Se houver divergência, o operador deve revisar o plano atual. As migrações pendentes são executadas em uma única transação. Uma falha reverte o lote.
+
+Os bancos ficam em `state/mcp/data-tables/<schema>.sqlite3`. A configuração local `configs/mcp/data-tables.toml` define quais schemas estão habilitados. Instalar um schema novo mantém a ativação desligada. Uma atualização preserva a configuração atual. A WebUI e o setup conferem a revisão do TOML ao alterar a ativação ou a autoria, evitando sobrescrever escolhas feitas em outra sessão.
+
+### Integridade e publicação
+
+Abrir o catálogo consulta o histórico e a estrutura das tabelas, colunas e índices declarados em modo de leitura. **Validar integridade** executa também `PRAGMA integrity_check` quando o banco existe. Antes da instalação, a validação informa se a definição é válida sem criar um banco. Se houver estruturas em um banco sem histórico de migrações, a instalação é bloqueada para preservar esses dados. O painel não lista registros.
+
+> [!IMPORTANT]
+> Só os schemas ativos, íntegros e sem migrações pendentes ficam disponíveis ao MCP. Quando faltar a definição de um schema já configurado, restaure a skill e os arquivos originais antes de atualizar. A inativação continua disponível e preserva o banco. Sem schemas disponíveis, nenhuma ferramenta `data_tables.*` é publicada.
 
 O Onmyōji não materializa skills próprias no workspace. A opção independente **Permitir autoria de schemas** publica o workflow MCP `data-tables-schema-authoring`, lido sob demanda com `workflows.read`, para orientar exclusivamente a criação ou evolução de schemas deste serviço. Ela não é necessária para consultar ou operar schemas já instalados.
 

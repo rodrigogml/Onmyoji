@@ -122,6 +122,7 @@ $icon = static function (string $name): string {
         'pdf' => '<path d="M4 9V4a2 2 0 0 1 2-2h8l5 5v2m-5-7v5h5M3 20v-7h2a2 2 0 0 1 0 4H3m7 3v-7h1a3.5 3.5 0 0 1 0 7h-1Zm8 0v-7h4m-4 3.5h3"/>',
         'ocr' => '<path d="M3 8V4a1 1 0 0 1 1-1h4m8 0h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m8 0h4a1 1 0 0 0 1-1v-4M8 7v2m0-2h8v2m-4-2v10m-2 0h4M2 12h6m8 0h6"/>',
         'excel' => '<path d="M9 3h11a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H9m5-18v18m0-13h7m-7 4h7m-7 4h7"/><rect x="2" y="6" width="12" height="12" rx="1.5"/><path d="m6 9 4 6m0-6-4 6"/>',
+        'data-tables' => '<rect x="2.5" y="3.5" width="19" height="17" rx="2"/><path d="M2.5 9h19m-19 5.75h19M9 9v11.5M15 9v11.5"/>',
         'folder' => '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>',
         'folder-search' => '<path d="M12 18.5H5.5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2H9l2 2h7.5a2 2 0 0 1 2 2v2"/><circle cx="16.5" cy="15" r="3.5"/><path d="m19 17.5 2.5 2.5"/>',
         'clock' => '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l2.8 2"/>',

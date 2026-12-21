@@ -14,14 +14,19 @@ class DataTablesToolRegistry:
     def __init__(self, configuration: McpConfiguration): self.configuration = configuration
 
     def _enabled(self) -> set[str]:
-        catalog = SchemaCatalog(self.configuration.root); configured = self.configuration.data_tables()["schemas"]
+        configured = self.configuration.data_tables()["schemas"]
+        enabled = {key for key, state in configured.items() if state["enabled"]}
+        if not enabled:
+            return set()
+        catalog = SchemaCatalog(self.configuration.root)
+        schemas, _ = catalog.inspect_sources()
         result: set[str] = set()
-        for identifier, state in configured.items():
-            if state.get("enabled") is not True: continue
+        for identifier in enabled.intersection(schemas):
             try:
-                schema = catalog.get(identifier)
-                if not catalog.plan(schema)["pending"]: result.add(identifier)
-            except DataTablesError: continue
+                if not catalog.plan(schemas[identifier])["pending"]:
+                    result.add(identifier)
+            except DataTablesError:
+                continue
         return result
 
     def definitions(self) -> list[dict[str, Any]]:

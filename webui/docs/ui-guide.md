@@ -77,6 +77,20 @@ Abra **Configurações › MCP: Ferramentas** e escolha **PDF**, **OCR** ou **Ex
 
 Se alguém alterar o catálogo pelo terminal ou por outra aba, reabra a tela antes de salvar. Após mudar a publicação dos perfis, reabra a sessão MCP para atualizar as ferramentas disponíveis.
 
+## Tabelas de dados
+
+Abra **Configurações › MCP: Ferramentas › Tabelas de dados**. A aba **Schemas** lista as definições encontradas nas skills da instância. Cada linha identifica a skill de origem e as versões aplicadas e pendentes. Os botões ficam à direita, abaixo dos dados em telas estreitas.
+
+1. Abra **Detalhes** para conferir as tabelas declaradas e o histórico de migrações. O painel exibe a estrutura e preserva a privacidade dos registros.
+2. Use **Instalar** ou **Atualizar**. Revise as operações pendentes, digite `APLICAR` e selecione **Aplicar migrações**. Se a definição, o histórico ou as configurações mudarem durante a revisão, confira o plano atualizado antes de confirmar novamente.
+3. Use **Validar integridade** para conferir a definição e, quando já instalado, o banco SQLite. A validação não aplica migrações.
+4. Ative o schema pelo interruptor. Esse passo é separado da instalação. Inativar um schema preserva os registros.
+
+> [!NOTE]
+> Uma atualização preserva a escolha de ativação. Se um schema ativo tiver migrações pendentes ou apresentar erro, o catálogo sinaliza a suspensão do uso pelo MCP. Aplique as pendências ou corrija a fonte indicada e valide novamente. Se necessário, você pode inativar o schema mesmo com a fonte ausente.
+
+Na aba **Autoria**, **Permitir autoria de schemas** disponibiliza ao agente o workflow de criação e evolução das definições quando você solicitar esse trabalho. A opção funciona mesmo com o catálogo vazio. A instalação continua exigindo sua confirmação. Consulte a [estrutura dos schemas nas skills](../../onmyoji-daemon/docs/mcp-data-tables.md#fonte-versionada).
+
 ## BIS2CMD e BIS10CMD
 
 Em **Configurações › MCP: Integrações**, abra **BIS2CMD** ou **BIS10CMD**. Cada tela usa o catálogo da respectiva integração. Em telas estreitas, as ações ficam abaixo dos dados do perfil, à direita. O interruptor indica se o perfil está ativo.

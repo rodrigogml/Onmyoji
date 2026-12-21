@@ -25,7 +25,7 @@ $dialog = static function (string $id, string $title, string $submit, string $pe
         <div class="portal-dialog-body">
             <form id="<?= $escape($id . '-form') ?>" method="post" action="<?= $escape($url ?? $catalogUrl) ?>" autocomplete="off"
                   data-portal-form data-portal-refresh-dialog data-portal-pending="<?= $escape($pending) ?>"
-                  <?= !in_array($mode, ['remove', 'install'], true) ? 'data-portal-guard-unsaved' : '' ?> <?= $mode === 'editor' ? 'data-mcp-profile-editor' : '' ?>>
+                  <?= !in_array($mode, ['remove', 'install', 'apply'], true) ? 'data-portal-guard-unsaved' : '' ?> <?= $mode === 'editor' ? 'data-mcp-profile-editor' : '' ?>>
                 <div class="form-fields"><?php $renderFields(); ?></div>
             </form>
         </div>

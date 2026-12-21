@@ -191,6 +191,8 @@ Configure o SSH pelo menu MCP do terminal ou em **Configurações → MCP: Ferra
 
 Em **Configurações › MCP: Ferramentas**, as telas de [PDF, OCR e Excel](../webui/docs/ui-guide.md#pdf-ocr-e-excel) permitem gerenciar perfis, ajustar limites e retenção, diagnosticar o ambiente e preparar bibliotecas Python.
 
+No mesmo grupo, [Tabelas de dados](../webui/docs/ui-guide.md#tabelas-de-dados) permite revisar e instalar migrações das skills, validar a integridade e configurar a ativação dos schemas e a permissão de autoria.
+
 ## Validação em uma instância Shikigami
 
 1. Desenvolva e valide as alterações da base no repositório Onmyōji. Integre-as à `main` do Onmyōji e publique essa branch no `origin` da base. Use essa publicação como referência para distribuir a mesma versão às instâncias.
