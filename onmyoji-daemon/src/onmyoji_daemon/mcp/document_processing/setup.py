@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import copy
-from pathlib import Path
 
-from .configuration import profile_defaults, validate_configuration
+from ..configuration import profile_catalog_revision
+from .configuration import profile_defaults
 
 
 LABELS = {"description": "Descrição", "readable_roots": "Diretórios de entrada", "writable_roots": "Diretórios de saída",
@@ -23,11 +23,6 @@ def _configured_item(ui, key, label, values):
             render(key, label, text)
         else:
             print(" " * max(41, 11 + len(label)) + ui.Ui.text(text, ui.Ui.slate))
-
-
-def _create_directories(profile):
-    for value in [*profile["readable_roots"], *profile["writable_roots"], profile["work_directory"]]:
-        Path(value).mkdir(parents=True, exist_ok=True)
 
 
 def _limits_summary(defaults):
@@ -59,6 +54,7 @@ def _diagnostics(config, ui, profile=None):
 def _edit(config, ui, namespace, name):
     while True:
         data = getattr(config, namespace)(); profile = data["profiles"].get(name)
+        revision = profile_catalog_revision(data)
         if profile is None:
             return
         ui.screen(f"MCP · Perfil {namespace.upper()}", name)
@@ -79,7 +75,8 @@ def _edit(config, ui, namespace, name):
             if action == "r":
                 if (ui.ask("Digite REMOVER para confirmar", required=True) or "").casefold() != "remover":
                     continue
-                del data["profiles"][name]; getattr(config, "save_" + namespace)(data)
+                del data["profiles"][name]
+                getattr(config, "save_" + namespace)(data, expected_revision=revision)
                 ui.result(True, "Perfil removido; documentos e resultados preservados."); return
             if action == "h":
                 profile["enabled"] = not profile["enabled"]
@@ -103,19 +100,21 @@ def _edit(config, ui, namespace, name):
                         updated[field] = [part.strip() for part in value.split(";") if part.strip()] if isinstance(profile.get(field), list) else int(value) if field == "dpi" else value
                 else:
                     data["profiles"][name] = updated
-                    validate_configuration(config.root, namespace, data); _create_directories(updated)
-                    getattr(config, "save_" + namespace)(data); ui.result(True, "Perfil atualizado.")
+                    getattr(config, "save_" + namespace)(data, expected_revision=revision, prepare_profile=name)
+                    ui.result(True, "Perfil atualizado.")
                 continue
             else:
                 ui.result(False, "Opção inválida."); continue
-            getattr(config, "save_" + namespace)(data); ui.result(True, "Perfil atualizado.")
-        except (ValueError, OSError) as error:
+            getattr(config, "save_" + namespace)(data, expected_revision=revision, prepare_profile=name if profile["enabled"] else None)
+            ui.result(True, "Perfil atualizado.")
+        except (ValueError, OSError, RuntimeError) as error:
             ui.result(False, str(error))
 
 def document_menu(config, ui, namespace):
     """Cria perfis com caminhos efetivos em Enter e opções de edição associadas."""
     while True:
         data = getattr(config, namespace)()
+        revision = profile_catalog_revision(data)
         ui.screen("MCP · " + namespace.upper(), "Documentos locais e processamento isolado")
         ui.render_item("1.", "Criar perfil")
         ui.render_item("2.", "Gerenciar perfil", f"{len(data['profiles'])} configurado(s)")
@@ -148,8 +147,8 @@ def document_menu(config, ui, namespace):
                     if languages is None: continue
                     profile["languages"] = [part.strip() for part in languages.split(";") if part.strip()]
                 data["profiles"][name] = profile
-                validate_configuration(config.root, namespace, data); _create_directories(profile)
-                getattr(config, "save_" + namespace)(data); ui.result(True, "Perfil criado. Use diagnóstico para conferir os componentes instalados.")
+                getattr(config, "save_" + namespace)(data, expected_revision=revision, prepare_profile=name)
+                ui.result(True, "Perfil criado. Use diagnóstico para conferir os componentes instalados.")
                 if ui.prompt("Preparar componentes básicos agora? [S/n]: ").strip().casefold() in {"", "s", "sim"}:
                     from ..ocr.runtime import install_runtime
                     install_runtime(config.root, "base")
@@ -164,7 +163,8 @@ def document_menu(config, ui, namespace):
                 value = ui.ask(key, str(data["defaults"][key]), True)
                 if value is None: continue
                 data["defaults"][key] = int(value)
-                getattr(config, "save_" + namespace)(data); ui.result(True, "Limites atualizados.")
+                getattr(config, "save_" + namespace)(data, expected_revision=revision)
+                ui.result(True, "Limites atualizados.")
             else:
                 ui.result(False, "Opção inválida.")
         except (ValueError, OSError, RuntimeError) as error:

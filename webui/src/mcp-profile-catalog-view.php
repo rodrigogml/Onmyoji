@@ -9,47 +9,9 @@ $profiles = $mcpProfileState['profiles'] ?? [];
 $vaults = $mcpProfileState['vaults'] ?? [];
 $isBis = in_array($section, MCP_BIS_SECTIONS, true);
 $needsInstallation = $isBis && empty($mcpProfileState['installations']);
-$fields = static function (string $action, ?string $name = null) use ($escape, $csrf, $section, $mcpProfileState): void { ?>
-    <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
-    <input type="hidden" name="action" value="<?= $escape($section . ':' . $action) ?>">
-    <input type="hidden" name="revision" value="<?= $escape($mcpProfileState['revision']) ?>">
-    <?php if ($name !== null) : ?><input type="hidden" name="name" value="<?= $escape($name) ?>"><?php endif; ?>
-<?php };
-
-$iconButton = static function (string $symbol, string $label, string $id, ?string $dialog = null) use ($escape, $icon): void { ?>
-    <button class="primary-button catalog-icon-button <?= $symbol === 'delete' ? 'danger-button' : 'secondary-button' ?>"
-            id="<?= $escape($id) ?>" type="<?= $dialog === null ? 'submit' : 'button' ?>"
-            aria-label="<?= $escape($label) ?>" title="<?= $escape($label) ?>"
-            <?php if ($dialog !== null) : ?>data-portal-show-dialog="<?= $escape($dialog) ?>" aria-haspopup="dialog"
-            <?php else : ?>data-portal-busy-button<?php endif; ?>><?= $icon($symbol) ?></button>
-<?php };
-
-$dialog = static function (string $id, string $title, string $submit, string $pending, callable $renderFields,
-    string $mode = 'editor') use ($escape, $catalogUrl, $section, $vaults): void { ?>
-    <dialog id="<?= $escape($id) ?>" data-portal-dialog data-portal-fit-viewport aria-labelledby="<?= $escape($id . '-title') ?>"
-            data-portal-fallback-focus="<?= $escape($section . ($vaults === [] ? '-configure-vault' : '-add-button')) ?>">
-        <header class="panel-header"><h2 id="<?= $escape($id . '-title') ?>"><?= $escape($title) ?></h2></header>
-        <div class="portal-dialog-body">
-            <form id="<?= $escape($id . '-form') ?>" method="post" action="<?= $escape($catalogUrl) ?>" autocomplete="off"
-                  data-portal-form data-portal-refresh-dialog data-portal-pending="<?= $escape($pending) ?>"
-                  <?= $mode !== 'remove' ? 'data-portal-guard-unsaved' : '' ?> <?= $mode === 'editor' ? 'data-mcp-profile-editor' : '' ?>>
-                <div class="form-fields"><?php $renderFields(); ?></div>
-            </form>
-        </div>
-        <footer class="form-footer">
-            <button type="button" class="primary-button secondary-button" data-portal-close-dialog>Cancelar</button>
-            <button type="submit" form="<?= $escape($id . '-form') ?>" class="primary-button<?= $mode === 'remove' ? ' danger-button' : '' ?>"
-                    data-portal-busy-button="keep-label"><span data-portal-busy-label aria-hidden="true"></span><?= $escape($submit) ?></button>
-        </footer>
-    </dialog>
-<?php };
-
-$renderRoots = static function (string $field, string $label, array $roots, string $hint) use ($escape): void { ?>
-    <label class="form-field"><span><?= $escape($label) ?></span>
-        <textarea name="<?= $escape($field) ?>" rows="3" maxlength="4096"><?= $escape(implode("\n", $roots)) ?></textarea>
-        <small class="form-field-hint"><?= $escape($hint) ?></small>
-    </label>
-<?php };
+$catalogRevision = $mcpProfileState['revision'] ?? '';
+$catalogFallback = $section . ($vaults === [] ? '-configure-vault' : '-add-button');
+require __DIR__ . '/mcp-profile-controls.php';
 
 $editor = static function (?array $profile = null) use ($dialog, $fields, $renderRoots, $escape, $section, $vaults, $mcpProfileState, $isBis): void {
     $name = $profile['name'] ?? null;
@@ -219,7 +181,7 @@ $profileDetails = static function (array $profile) use ($section, $isBis): array
 };
 
 $renderContentPanel($section . '-profiles', $catalogIcon, 'Perfis ' . $catalogLabel, static function () use (
-    $profiles, $vaults, $catalogUrl, $catalogLabel, $section, $mcpProfileError, $renderCatalogTable, $fields, $iconButton, $dialog,
+    $profiles, $vaults, $catalogUrl, $catalogLabel, $section, $mcpProfileError, $renderCatalogTable, $fields, $iconButton, $activationSwitch, $dialog,
     $editor, $escape, $sectionUrl, $profileDetails, $isBis, $needsInstallation
 ): void {
     if ($mcpProfileError !== null) : ?>
@@ -237,7 +199,7 @@ $renderContentPanel($section . '-profiles', $catalogIcon, 'Perfis ' . $catalogLa
             'id' => $section . '-profile-' . $profile['name'], 'label' => $profile['name'], 'profile' => $profile,
             'details' => $profileDetails($profile),
         ], $profiles);
-        $renderCatalogTable($section . '-profiles-title', 'Perfil', $rows, static function (array $row) use ($catalogUrl, $fields, $iconButton, $escape, $section): void {
+        $renderCatalogTable($section . '-profiles-title', 'Perfil', $rows, static function (array $row) use ($catalogUrl, $fields, $iconButton, $activationSwitch, $escape, $section): void {
             $name = $row['label'];
             $enabled = $row['profile']['enabled'];
             $iconButton('edit', 'Editar · ' . $name, $section . '-edit-' . $name, $section . '-editor-' . $name);
@@ -247,13 +209,7 @@ $renderContentPanel($section . '-profiles', $catalogIcon, 'Perfis ' . $catalogLa
             <form method="post" action="<?= $escape($catalogUrl) ?>" data-portal-form data-portal-pending="Testando conexão…">
                 <?php $fields('test', $name); $iconButton('test', 'Testar conexão · ' . $name, $section . '-test-' . $name); ?>
             </form>
-            <form method="post" action="<?= $escape($catalogUrl) ?>" data-portal-form data-portal-pending="Atualizando perfil…">
-                <?php $fields($enabled ? 'disable' : 'enable', $name); ?>
-                <button id="<?= $escape($section . '-active-' . $name) ?>" class="primary-button secondary-button catalog-icon-button activation-switch"
-                        type="submit" role="switch" aria-checked="<?= $enabled ? 'true' : 'false' ?>"
-                        aria-label="<?= $escape('Ativação do perfil ' . $name) ?>" title="<?= $enabled ? 'Inativar perfil' : 'Ativar perfil' ?>"
-                        data-portal-busy-button><span class="activation-switch-icon" aria-hidden="true"></span></button>
-            </form>
+            <?php $activationSwitch($name, $enabled); ?>
             <?php $iconButton('delete', 'Remover · ' . $name, $section . '-remove-' . $name, $section . '-delete-' . $name);
         }, mobileCards: true);
     endif; ?>

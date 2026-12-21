@@ -189,6 +189,8 @@ Para Cloudflare, cadastre os recursos em **Configurações → Cloudflare → Co
 
 Configure o SSH pelo menu MCP do terminal ou em **Configurações → MCP: Ferramentas → SSH** no painel. [Perfis e autenticação SSH](../onmyoji-daemon/docs/mcp-ssh.md#configurar-no-painel)
 
+Em **Configurações › MCP: Ferramentas**, as telas de [PDF, OCR e Excel](../webui/docs/ui-guide.md#pdf-ocr-e-excel) permitem gerenciar perfis, ajustar limites e retenção, diagnosticar o ambiente e preparar bibliotecas Python.
+
 ## Validação em uma instância Shikigami
 
 1. Desenvolva e valide as alterações da base no repositório Onmyōji. Integre-as à `main` do Onmyōji e publique essa branch no `origin` da base. Use essa publicação como referência para distribuir a mesma versão às instâncias.

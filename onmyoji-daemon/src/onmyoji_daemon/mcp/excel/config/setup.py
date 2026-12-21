@@ -4,8 +4,10 @@ from __future__ import annotations
 import copy
 import os
 from pathlib import Path
+from typing import Callable
 
-from .configuration import POLICIES, profile_defaults, validate_configuration
+from ...configuration import profile_catalog_revision
+from .configuration import POLICIES, profile_defaults
 
 
 LABELS = {"description": "Descrição", "readable_roots": "Diretórios de leitura", "writable_roots": "Diretórios de escrita",
@@ -29,11 +31,6 @@ def _boolean(ui, label, current):
     raise ValueError("Responda S ou N; X cancela a alteração.")
 
 
-def _directories(profile):
-    for value in [*profile["readable_roots"], *profile["writable_roots"], profile["work_directory"]]:
-        Path(value).mkdir(parents=True, exist_ok=True)
-
-
 def diagnostics(config, ui):
     """Mostra diagnóstico estático sem iniciar Excel nem carregar suplementos."""
     from ..service.execution import get_capabilities
@@ -49,19 +46,31 @@ def diagnostics(config, ui):
     return capabilities
 
 
-def install_components(config, ui):
-    """Prepara pywin32 no runtime Python compartilhado da instância."""
+def prepare_components(root: Path, progress: Callable[[str], None] | None = None) -> None:
+    """Prepara o runtime Python compartilhado no Windows sem iniciar o Excel.
+
+    Raises:
+        ValueError: Se a plataforma não oferece o backend desktop.
+        RuntimeError: Se o runtime não puder instalar ou validar as bibliotecas.
+    """
     if os.name != "nt":
         raise ValueError("O backend Excel desktop exige Windows; a inspeção OOXML direta permanece disponível.")
     from .... import runtime
+    runtime.ensure(root, ["pywin32>=306", "jsonschema>=4,<5"],
+                   "import pythoncom, win32com.client; from jsonschema import Draft202012Validator", progress)
+
+
+def install_components(config, ui):
+    """Apresenta o progresso da preparação no setup do terminal."""
     ui.flow_heading("Preparar Excel MCP", "Bibliotecas no Python compartilhado")
-    runtime.ensure(config.root, ["pywin32>=306", "jsonschema>=4,<5"], "import pythoncom, win32com.client; from jsonschema import Draft202012Validator", ui.note)
+    prepare_components(config.root, ui.note)
     ui.result(True, "Bibliotecas Excel preparadas. Instale e ative o Excel desktop separadamente.")
 
 
 def _edit(config, ui, name):
     while True:
         data = config.excel()
+        revision = profile_catalog_revision(data)
         profile = data["profiles"].get(name)
         if profile is None:
             return
@@ -86,7 +95,7 @@ def _edit(config, ui, name):
                 if (ui.ask("Digite REMOVER para confirmar", required=True) or "").casefold() != "remover":
                     continue
                 del data["profiles"][name]
-                config.save_excel(data)
+                config.save_excel(data, expected_revision=revision)
                 ui.result(True, "Perfil removido; documentos e resultados preservados.")
                 return
             if choice == "h":
@@ -110,9 +119,8 @@ def _edit(config, ui, name):
             else:
                 ui.result(False, "Opção inválida.")
                 continue
-            validate_configuration(config.root, data)
-            _directories(data["profiles"][name])
-            config.save_excel(data)
+            prepare = name if choice != "h" or profile["enabled"] else None
+            config.save_excel(data, expected_revision=revision, prepare_profile=prepare)
             ui.result(True, "Perfil Excel atualizado.")
         except (ValueError, OSError, RuntimeError) as error:
             ui.result(False, str(error))
@@ -122,6 +130,7 @@ def excel_menu(config, ui):
     """Cria e gerencia perfis com padrões efetivos e cancelamento em cada etapa."""
     while True:
         data = config.excel()
+        revision = profile_catalog_revision(data)
         ui.screen("MCP · Excel", "Leitura, edição e cálculo em background")
         ui.render_item("1.", "Criar perfil")
         ui.render_item("2.", "Gerenciar perfil", f"{len(data['profiles'])} configurado(s)")
@@ -149,9 +158,7 @@ def excel_menu(config, ui):
                     profile[field] = [part.strip() for part in value.split(";") if part.strip()] if field.endswith("roots") else value
                 else:
                     data["profiles"][name] = profile
-                    validate_configuration(config.root, data)
-                    _directories(profile)
-                    config.save_excel(data)
+                    config.save_excel(data, expected_revision=revision, prepare_profile=name)
                     ui.result(True, "Perfil criado. VBA, fontes externas e adaptador de objetos podem ser habilitados em Gerenciar perfil.")
                 continue
             if choice == "2":
@@ -166,7 +173,7 @@ def excel_menu(config, ui):
                 value = ui.ask(label, str(data["defaults"][key]), True)
                 if value is not None:
                     data["defaults"][key] = int(value)
-                    config.save_excel(data)
+                    config.save_excel(data, expected_revision=revision)
                     ui.result(True, "Limites Excel atualizados.")
             elif choice == "4":
                 diagnostics(config, ui)

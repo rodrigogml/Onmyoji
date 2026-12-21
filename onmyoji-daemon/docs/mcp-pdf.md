@@ -4,11 +4,13 @@ O módulo `pdf` oferece leitura e processamento documental sob demanda, no servi
 
 ## Preparação
 
-Use **MCP > PDF** para criar um perfil. O setup sugere entrada, saída e trabalho em `<workspace>/.onmyoji/pdf/`, mostra o valor adotado por Enter e cria as pastas após validar a configuração. Autorize pastas adicionais do workspace de onde o agente recebe anexos quando necessário.
+Abra **Configurações › MCP: Ferramentas › PDF** no [painel](../../webui/docs/ui-guide.md#pdf-ocr-e-excel) ou **MCP > PDF** no setup local. A sugestão inicial permite ler e gravar no workspace e reserva `<workspace>/.onmyoji/pdf/work` para os trabalhos temporários. Substitua as raízes pelas pastas específicas a que o perfil precisa ter acesso.
 
-Cada opção de edição mostra seus atributos na segunda coluna. É possível alterar diretórios, descrição, perfil OCR, executáveis de PDF/A, habilitação e limites. Configurações ficam em `configs/mcp/pdf.toml`; documentos nunca são guardados ali. A opção de instalação prepara as bibliotecas no runtime privado do MCP, em `configs/mcp/venv`, dentro do domínio da instância. A dependência PyMuPDF usa AGPL/comercial; distribuições devem observar seus termos e os das demais dependências.
+O painel salva perfis novos como inativos. Selecione um perfil OCR ativo para digitalizações ou **Nenhum** para documentos digitais. Um vínculo que ficar indisponível continua visível para correção. Em **Diagnóstico**, confira as bibliotecas, o perfil OCR vinculado e os componentes de PDF/A antes de ativar o perfil.
 
-Sem perfil habilitado, nenhuma ferramenta PDF é publicada. Um perfil é implícito; com vários, consulte `pdf.list_profiles` e informe `profile`. `pdf.get_capabilities` verifica as bibliotecas no runtime privado, sem considerar pacotes presentes apenas no Python usado pelo setup. A ausência de OCR, PDF/A ou assinatura não impede operações estruturais.
+As configurações ficam em `configs/mcp/pdf.toml`. **Preparar bibliotecas** usa o [Python compartilhado da instância](../../docs/runtime-python.md). A dependência PyMuPDF usa AGPL/comercial. Distribuições devem observar seus termos e os das demais dependências.
+
+Sem perfil habilitado, nenhuma ferramenta PDF é publicada. Um perfil é implícito. Com vários, consulte `pdf.list_profiles` e informe `profile`. `pdf.get_capabilities` verifica as bibliotecas no Python da instância. A ausência de OCR, PDF/A ou assinatura não impede operações estruturais.
 
 ### Configurar e conferir um perfil
 
@@ -16,13 +18,13 @@ Sem perfil habilitado, nenhuma ferramenta PDF é publicada. Um perfil é implíc
 2. Informe nome e descrição de uso. Aceite ou ajuste entrada, saída e trabalho; Enter usa o caminho exibido e o setup cria os diretórios validados.
 3. Selecione o perfil OCR habilitado que atenderá o PDF, ou **Nenhum** para usar somente operações digitais. Prepare o OCR pelo [manual próprio](mcp-ocr.md).
 4. Prepare os componentes básicos quando solicitado. Em **Gerenciar perfil > Diagnóstico e teste**, confira os motores disponíveis. A instalação de pacotes Python não instala os executáveis nativos.
-5. Para PDF/A, use **Instalar ou reparar componentes > PDF/A** e configure Ghostscript, veraPDF e ICC na edição do perfil. Reabra a sessão MCP gerenciada após alterar os perfis para atualizar as ferramentas publicadas.
+5. Para PDF/A, instale Ghostscript e veraPDF e configure os executáveis e o arquivo ICC na edição do perfil. Reabra a sessão MCP gerenciada após alterar os perfis para atualizar as ferramentas publicadas.
 
 | Atributo | Uso administrativo |
 | --- | --- |
 | `description` | Explica em que contexto o agente deve escolher o perfil. |
-| `readable_roots` | Autoriza as fontes; por padrão inclui as pastas `input` e `output`, permitindo reutilizar resultados. |
-| `writable_roots` | Autoriza destinos finais; por padrão é a pasta `output`. |
+| `readable_roots` | Autoriza as fontes, inclusive resultados a reutilizar em outras operações. |
+| `writable_roots` | Autoriza destinos finais para novos documentos. |
 | `work_directory` | Mantém os jobs transitórios, separado das fontes e dos resultados finais. |
 | `ocr_profile` | Nome do perfil OCR habilitado usado internamente pelo PDF. Se estiver vazio, operações que precisarem de OCR solicitarão essa configuração. |
 | `ghostscript_path`, `verapdf_path`, `icc_profile_path` | Recursos locais da conversão e validação PDF/A. |

@@ -8,9 +8,13 @@ from pathlib import Path
 import re
 import tomllib
 
+from ...state_layout import state_path
+
 
 DEFAULTS = {"max_input_bytes": 262144000, "max_pages": 2000, "max_pixels": 50000000,
             "timeout_seconds": 1800, "retention_hours": 24, "max_queue": 16}
+MAXIMUMS = {"max_input_bytes": 2147483648, "max_pages": 100000, "max_pixels": 200000000,
+            "timeout_seconds": 86400, "retention_hours": 8760, "max_queue": 100}
 
 
 def empty_configuration() -> dict:
@@ -33,7 +37,7 @@ def workspace_for(root: Path) -> Path:
             raise ValueError
         return workspace
     except (OSError, KeyError, TypeError, ValueError) as error:
-        raise ValueError("Configure um workspace externo à instância antes de configurar PDF/OCR.") from error
+        raise ValueError("Configure um workspace externo à instância antes de configurar PDF, OCR ou Excel.") from error
 
 
 def profile_defaults(root: Path, namespace: str) -> dict:
@@ -44,7 +48,7 @@ def profile_defaults(root: Path, namespace: str) -> dict:
         profile.update(ocr_profile="", ghostscript_path="gswin64c" if os.name == "nt" else "gs", verapdf_path="verapdf", icc_profile_path="")
     else:
         profile.update(engine="tesseract", languages=["por", "eng"], dpi=300, tesseract_path="tesseract",
-                       tessdata_dir="", advanced_model_directory=str(root.resolve() / "state" / "mcp" / "ocr" / "models"))
+                       tessdata_dir="", advanced_model_directory=str(state_path(root, "mcp", "ocr", "models")))
     return profile
 
 
@@ -80,6 +84,27 @@ def validate_profile_directories(root: Path, profile: dict) -> Path:
     return work
 
 
+def prepare_profile_directories(root: Path, data: dict, name: str) -> None:
+    """Prepara as pastas de um perfil PDF, OCR ou Excel após conferir a revisão do catálogo.
+
+    Revalida o Work sob a trava de publicação e cria apenas os caminhos resolvidos,
+    para que componentes como `..` não criem pastas intermediárias fora do Work.
+    """
+    from .paths import contained_path, reject_links
+
+    if name not in data["profiles"]:
+        raise ValueError("Perfil não encontrado para preparar os diretórios.")
+    profile = data["profiles"][name]
+    work = validate_profile_directories(root, profile)
+    workspace = str(workspace_for(root))
+    folders = [*profile["readable_roots"], *profile["writable_roots"], str(work)]
+    paths = {contained_path(value, [workspace]) for value in folders}
+    for path in paths:
+        reject_links(path)
+        path.mkdir(parents=True, exist_ok=True)
+        reject_links(path)
+
+
 def pdf_resource_path(root: Path, value: str) -> Path:
     """Valida o ICC administrativo sem ampliar as permissões de documentos."""
     from .paths import contained_path
@@ -91,11 +116,9 @@ def validate_configuration(root: Path, namespace: str, data: dict) -> None:
         raise ValueError("Configuração documental inválida.")
     if not isinstance(data.get("profiles"), dict) or not isinstance(data.get("defaults"), dict):
         raise ValueError("Perfis ou limites documentais inválidos.")
-    maximums = {"max_input_bytes": 2147483648, "max_pages": 100000, "max_pixels": 200000000,
-                "timeout_seconds": 86400, "retention_hours": 8760, "max_queue": 100}
     if set(data["defaults"]) - set(DEFAULTS):
         raise ValueError("Limite documental desconhecido.")
-    for key, maximum in maximums.items():
+    for key, maximum in MAXIMUMS.items():
         value = data["defaults"].get(key)
         if type(value) is not int or not 1 <= value <= maximum:
             raise ValueError(f"Limite documental inválido: {key}.")

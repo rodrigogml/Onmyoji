@@ -119,6 +119,9 @@ $icon = static function (string $name): string {
         'arrow-up' => '<path d="M12 20V4m-6 6 6-6 6 6"/>',
         'file' => '<path d="M6 3.5h8l4 4v13H6V3.5Zm8 0v5h4M9 12h6m-6 4h6"/>',
         'memory' => '<path d="M8 3H4a1 1 0 0 0-1 1v12m10 5H8a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v6l-8 8Z"/><path d="M13 21v-6a2 2 0 0 1 2-2h6M10 9h7"/>',
+        'pdf' => '<path d="M4 9V4a2 2 0 0 1 2-2h8l5 5v2m-5-7v5h5M3 20v-7h2a2 2 0 0 1 0 4H3m7 3v-7h1a3.5 3.5 0 0 1 0 7h-1Zm8 0v-7h4m-4 3.5h3"/>',
+        'ocr' => '<path d="M3 8V4a1 1 0 0 1 1-1h4m8 0h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m8 0h4a1 1 0 0 0 1-1v-4M8 7v2m0-2h8v2m-4-2v10m-2 0h4M2 12h6m8 0h6"/>',
+        'excel' => '<path d="M9 3h11a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H9m5-18v18m0-13h7m-7 4h7m-7 4h7"/><rect x="2" y="6" width="12" height="12" rx="1.5"/><path d="m6 9 4 6m0-6-4 6"/>',
         'folder' => '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>',
         'folder-search' => '<path d="M12 18.5H5.5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2H9l2 2h7.5a2 2 0 0 1 2 2v2"/><circle cx="16.5" cy="15" r="3.5"/><path d="m19 17.5 2.5 2.5"/>',
         'clock' => '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l2.8 2"/>',
@@ -178,6 +181,8 @@ if ($portalResponse !== null) {
         }
         if (array_intersect($fragments, ['portal-view', 'portal-settings-panel'])) {
             require __DIR__ . '/view-workspace.php';
+        } elseif ($isMcpDocument && in_array($section . '-diagnostics', $fragments, true)) {
+            require __DIR__ . '/mcp-documents-view.php';
         } elseif ($section === 'keepass' && $keepassSettingsMode === 'real' && in_array('keepass-profiles', $fragments, true)) {
             require __DIR__ . '/keepass-view.php';
         } elseif ($section === 'keepass-access') {
@@ -223,6 +228,8 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <script src="<?= $escape($versionedAsset('mcp-browser.js')) ?>" type="module"></script>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('mcp-profile-catalog.css')) ?>">
     <script src="<?= $escape($versionedAsset('mcp-profile-catalog.js')) ?>" defer></script>
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('mcp-documents.css')) ?>">
+    <script src="<?= $escape($versionedAsset('mcp-documents.js')) ?>" defer></script>
     <script src="<?= $escape($versionedAsset('mcp-memory.js')) ?>" defer></script>
     <script src="<?= $escape($versionedAsset('mcp-email-monitor.js')) ?>" defer></script>
     <script src="<?= $escape($versionedAsset('mcp-email-signature.js')) ?>" type="module"></script>

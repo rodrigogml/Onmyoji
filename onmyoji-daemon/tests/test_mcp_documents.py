@@ -19,11 +19,8 @@ def configured(tmp_path, namespace="pdf"):
     (instance / "configs").mkdir(exist_ok=True)
     (instance / "configs" / "onmyoji-system.toml").write_text('[codex]\nproject_directory = "' + workspace.as_posix() + '"\n', encoding="utf-8")
     config = McpConfiguration(instance); data = empty_configuration()
-    data["profiles"]["default"] = profile = profile_defaults(instance, namespace)
-    for value in [*profile["readable_roots"], *profile["writable_roots"], profile["work_directory"]]:
-        from pathlib import Path
-        Path(value).mkdir(parents=True, exist_ok=True)
-    getattr(config, "save_" + namespace)(data)
+    data["profiles"]["default"] = profile_defaults(instance, namespace)
+    getattr(config, "save_" + namespace)(data, prepare_profile="default")
     return config, data, workspace
 
 
@@ -130,9 +127,9 @@ def test_setup_mcp_exports_the_flow_heading_required_by_document_setup():
 
 def test_pdf_worker_publishes_new_artifact_and_keeps_source(tmp_path):
     fitz = pytest.importorskip("pymupdf")
-    config, data, workspace = configured(tmp_path)
-    source = workspace / ".onmyoji/pdf/input/source.pdf"
-    output = workspace / ".onmyoji/pdf/output/rotated.pdf"
+    config, _, workspace = configured(tmp_path)
+    source = workspace / "source.pdf"
+    output = workspace / "rotated.pdf"
     with fitz.open() as doc:
         page = doc.new_page(); page.insert_text((70, 70), "Documento de teste")
         doc.save(source)

@@ -106,6 +106,7 @@ require __DIR__ . '/../src/keepass-vault.php';
 require __DIR__ . '/../src/mcp-email.php';
 require __DIR__ . '/../src/mcp-ssh.php';
 require __DIR__ . '/../src/mcp-profile-catalog.php';
+require __DIR__ . '/../src/mcp-documents.php';
 require __DIR__ . '/../src/mcp-vintem.php';
 require __DIR__ . '/../src/mcp-nfse.php';
 require __DIR__ . '/../src/schedules.php';
@@ -145,6 +146,9 @@ $sections = [
     'mcp-ssh' => ['label' => 'SSH', 'group' => 'MCP: Ferramentas', 'icon' => 'terminal', 'menu' => 'settings'],
     'mcp-browser' => ['label' => 'Navegador', 'group' => 'MCP: Ferramentas', 'icon' => 'globe', 'menu' => 'settings'],
     'mcp-memory' => ['label' => 'Memória', 'group' => 'MCP: Ferramentas', 'icon' => 'memory', 'menu' => 'settings'],
+    'mcp-pdf' => ['label' => 'PDF', 'group' => 'MCP: Ferramentas', 'icon' => 'pdf', 'menu' => 'settings'],
+    'mcp-ocr' => ['label' => 'OCR', 'group' => 'MCP: Ferramentas', 'icon' => 'ocr', 'menu' => 'settings'],
+    'mcp-excel' => ['label' => 'Excel', 'group' => 'MCP: Ferramentas', 'icon' => 'excel', 'menu' => 'settings'],
     'mcp-todoist' => ['label' => 'Todoist', 'group' => 'MCP: Integrações', 'icon' => 'todoist', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-forward-email' => ['label' => 'Forward Email', 'group' => 'MCP: Integrações', 'icon' => 'forward-email', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-omie' => ['label' => 'Omie', 'group' => 'MCP: Integrações', 'icon' => 'omie', 'menu' => 'settings', 'profile_catalog' => true],
@@ -179,6 +183,7 @@ $isEccovox = $section === 'eccovox';
 $chatStartsInList = $section === 'conversas' && (!isset($_GET['section']) || isset($_GET['project']));
 $isPublicationSettings = $section === 'cloudflare';
 $isMcpProfileSection = $sections[$section]['profile_catalog'] ?? false;
+$isMcpDocument = in_array($section, MCP_DOCUMENT_SECTIONS, true);
 $isPortalRequest = ($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json';
 $keepassScope = keepassScreenScope($section);
 if ($method === 'GET') {
@@ -197,9 +202,12 @@ if (!in_array($eccovoxTab, ['integracao', 'gateway', 'mcp'], true)) {
     $eccovoxTab = 'integracao';
 }
 $eccovoxChannel = ($_GET['channel'] ?? '') === 'telegram' ? 'telegram' : 'web';
+$documentTab = in_array($_GET['tab'] ?? '', ['limites', 'diagnostico'], true) ? $_GET['tab'] : 'perfis';
+$documentReport = null;
 $returnToSection = '?section=' . $section . match ($section) {
     'cloudflare' => '&tab=' . $cloudflareTab,
     'eccovox' => '&tab=' . $eccovoxTab . '&channel=' . $eccovoxChannel,
+    'mcp-pdf', 'mcp-ocr', 'mcp-excel' => '&tab=' . $documentTab,
     default => '',
 };
 $memoryTab = ($_GET['tab'] ?? null) === 'memorias' ? 'memorias' : 'configuracoes';
@@ -269,7 +277,8 @@ if ($method === 'POST') {
         http_response_code(403);
         $requestError = ['kind' => 'error', 'text' => 'Sessão inválida. Recarregue a página.'];
     } elseif ($requestError === null && (!is_string($action)
-        || (!is_string($revision) && !($section === 'keepass-access' && $action === 'keepass-access:open')))) {
+        || (!is_string($revision) && !($section === 'keepass-access' && $action === 'keepass-access:open')
+            && !($isMcpDocument && $action === $section . ':installation')))) {
         http_response_code(400);
         $requestError = ['kind' => 'error', 'text' => 'Operação inválida.'];
     }
@@ -471,6 +480,19 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             if (!$isPortalRequest && $mcpSshHostPreview !== null && $operation === 'verify_host') {
                 $_SESSION['mcp_ssh_dialog'] = ['host' => $mcpSshHostPreview];
             }
+        } elseif ($isMcpDocument && str_starts_with($action, $section . ':')) {
+            $operation = substr($action, strlen($section) + 1);
+            if ($isPortalRequest) {
+                session_write_close();
+            }
+            $documentResult = submitMcpDocument($root, readInstance($root), $section, $operation, $post);
+            $success = $documentResult['message'] ?? 'Preparo consultado.';
+            if ($operation === 'diagnose') {
+                $documentReport = ['name' => $post['name'] ?? ''] + $documentResult;
+                if (!$isPortalRequest) {
+                    $_SESSION[$section . '-report'] = $documentReport;
+                }
+            }
         } elseif ($isMcpProfileSection && str_starts_with($action, $section . ':')) {
             $operation = substr($action, strlen($section) + 1);
             if ($isPortalRequest) {
@@ -554,7 +576,7 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $errorCode = $error->reason;
             $revisionConflict = in_array($errorCode, ['stale_revision', 'stale_preview'], true);
         }
-        if ($isMcpProfileSection && $error instanceof WebPythonOperationException) {
+        if (($isMcpProfileSection || $isMcpDocument) && $error instanceof WebPythonOperationException) {
             $errorCode = $error->reason;
             $revisionConflict = in_array($errorCode, ['stale_revision', 'vault_changed'], true);
         }
@@ -624,6 +646,14 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
                 $portalResponse['sshHostPreview'] = $mcpSshHostPreview;
             }
         }
+        if ($isMcpDocument && $portalResponse['ok']) {
+            $portalResponse['fragments'] = match ($operation) {
+                'diagnose', 'install' => [$section . '-diagnostics'],
+                'installation' => [],
+                default => ['portal-view'],
+            };
+            $portalResponse += array_intersect_key($documentResult, array_flip(['diagnostics', 'guidance', 'links', 'installation']));
+        }
         if ($isMcpProfileSection && $portalResponse['ok']) {
             if ($operation === 'inspect') {
                 $portalResponse['profileEntry'] = $mcpProfileResult['entry'];
@@ -670,6 +700,10 @@ $message = $requestError ?? ($backgroundUpdate || $isPortalRequest ? null : ($_S
 $updateResult ??= $backgroundUpdate ? null : ($_SESSION['update_result'] ?? null);
 if (!$backgroundUpdate && !$isPortalRequest) {
     unset($_SESSION['message'], $_SESSION['update_result']);
+    if ($isMcpDocument) {
+        $documentReport = $_SESSION[$section . '-report'] ?? null;
+        unset($_SESSION[$section . '-report']);
+    }
 }
 $cloudflareResults = $isPublicationSettings ? ($_SESSION[$publicationSession] ?? []) : [];
 $instance = readInstance($root);
@@ -740,7 +774,7 @@ $summary = [];
 $updateNotice = null;
 $updateGuide = null;
 $revision = '';
-$enabled = $isPublicationSettings || $isChannelMedia || $isMcpProfileSection || $isEccovox
+$enabled = $isPublicationSettings || $isChannelMedia || $isMcpProfileSection || $isMcpDocument || $isEccovox
     || in_array($section, ['visao-geral', 'skin', 'codex', 'developer-instructions', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-browser', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
@@ -761,6 +795,18 @@ switch ($section) {
             $channelMedia = channelMediaCall($root, $instance, $section, 'read');
         } catch (RuntimeException $error) {
             $channelMediaError = $error->getMessage();
+        }
+        break;
+    case 'mcp-pdf':
+    case 'mcp-ocr':
+    case 'mcp-excel':
+        $documentError = null;
+        if ($portalResponse === null || $portalResponse['fragments'] !== []) {
+            try {
+                $documentState = mcpDocumentCall($root, $instance, $section, 'status');
+            } catch (RuntimeException $error) {
+                $documentError = $error->getMessage();
+            }
         }
         break;
     case 'eccovox':

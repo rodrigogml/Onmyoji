@@ -56,6 +56,27 @@ Abra **Configurações › MCP: Integrações › EccoVox**. Em **Integração**
 
 Em **Gateway**, selecione **Web** ou **Telegram** e escolha o perfil ativo. Defina a transcrição e as preferências de voz do canal. **Consultar capacidades** carrega as vozes e os idiomas do runtime. Quando o perfil precisar de acesso à pasta temporária do canal, o formulário mostra o caminho e pede uma confirmação. Salve os ajustes do canal e reinicie o daemon para aplicá-los. [Configuração do EccoVox](../../onmyoji-daemon/docs/mcp-eccovox.md)
 
+## PDF, OCR e Excel
+
+Abra **Configurações › MCP: Ferramentas** e escolha **PDF**, **OCR** ou **Excel**. Cada tela usa os mesmos perfis do setup local. Se o workspace ainda não estiver definido, configure um diretório de trabalho do Codex externo à instância pelo setup.
+
+1. Em **Perfis**, escolha **Adicionar perfil** e informe quando usá-lo. Confira as pastas de leitura e gravação, uma por linha. As sugestões permitem acesso a todo o workspace. Para restringir o acesso, substitua-as pelas subpastas desejadas. Reserve uma pasta separada para trabalho temporário.
+2. Use **Salvar como inativo**. Ao criar, editar ou ativar o perfil, o painel cria as pastas que faltarem. O botão de diagnóstico da linha verifica o perfil salvo. O interruptor mostra e altera a ativação. Em telas estreitas, as ações ficam abaixo dos dados, à direita.
+3. Em **Limites e retenção**, ajuste os limites de todos os perfis do MCP selecionado. A retenção controla o tempo de guarda dos trabalhos temporários. Para excluir só o cadastro de um perfil, digite `REMOVER` no diálogo de remoção. Os documentos e resultados são preservados.
+
+| Tela | O que conferir |
+| --- | --- |
+| [PDF](../../onmyoji-daemon/docs/mcp-pdf.md) | Se as fontes forem digitalizações, selecione um perfil OCR ativo. Para PDF/A, confira Ghostscript, veraPDF e o arquivo ICC. |
+| [OCR](../../onmyoji-daemon/docs/mcp-ocr.md) | Escolha Tesseract ou PaddleOCR, idiomas, resolução e correções de página. Confira os perfis PDF vinculados antes de inativar ou remover o OCR. Eles manterão a referência até que você a altere. |
+| [Excel](../../onmyoji-daemon/docs/mcp-excel.md) | Revise as permissões de escrita, VBA, conexões e suplementos. O diagnóstico verifica a leitura OOXML e os requisitos nativos sem abrir o Excel. |
+
+**Diagnóstico** permite conferir os padrões da instância mesmo sem perfis. Para usar outro executável do Tesseract, Ghostscript ou veraPDF, configure o caminho primeiro no setup local. O painel permite conservar o caminho salvo ou voltar ao padrão.
+
+> [!IMPORTANT]
+> **Preparar bibliotecas** exige confirmação e altera o Python compartilhado da instância. No modo global, a alteração também pode afetar outros programas. A preparação roda em segundo plano e o último resultado aparece na aba **Diagnóstico** das três telas. Aguarde a conclusão antes de iniciar outra instalação pelo painel ou pelo terminal. Instale os programas nativos e o Office separadamente.
+
+Se alguém alterar o catálogo pelo terminal ou por outra aba, reabra a tela antes de salvar. Após mudar a publicação dos perfis, reabra a sessão MCP para atualizar as ferramentas disponíveis.
+
 ## BIS2CMD e BIS10CMD
 
 Em **Configurações › MCP: Integrações**, abra **BIS2CMD** ou **BIS10CMD**. Cada tela usa o catálogo da respectiva integração. Em telas estreitas, as ações ficam abaixo dos dados do perfil, à direita. O interruptor indica se o perfil está ativo.

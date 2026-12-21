@@ -1,0 +1,75 @@
+.mcp-document-tabs {
+    container: mcp-documents / inline-size;
+    overflow-wrap: anywhere;
+}
+
+.mcp-document-tabs .form-fields {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.mcp-document-tabs p {
+    margin: 0;
+}
+
+.mcp-document-tabs .mcp-profile-section > .form-field-hint {
+    margin-block-start: 0.35rem;
+}
+
+.mcp-document-warning {
+    padding: 0.8rem;
+    border: 1px solid var(--warning-border);
+    border-radius: 0.55rem;
+    background: var(--warning-subtle);
+}
+
+.mcp-document-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+}
+
+.mcp-document-links a {
+    color: var(--gold);
+    text-decoration: underline;
+}
+
+[data-document-report] {
+    border-block-start: 1px solid var(--border);
+}
+
+[data-document-report] svg {
+    width: 1rem;
+    height: 1rem;
+    vertical-align: -0.15rem;
+    margin-inline-end: 0.35rem;
+}
+
+.document-ok,
+[data-document-installation="success"] {
+    color: var(--success);
+}
+
+.document-alert,
+[data-document-installation="error"] {
+    color: var(--warning);
+}
+
+@container mcp-documents (max-width: 32rem) {
+    .mcp-document-tabs .cloudflare-tablist {
+        display: grid;
+        grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.2fr) minmax(0, 1.1fr);
+        gap: 0.2rem;
+    }
+
+    .mcp-document-tabs .cloudflare-tab {
+        min-width: 0;
+        padding: 0.55rem 0.2rem;
+        justify-content: center;
+        text-align: center;
+        font-size: 0.83rem;
+    }
+
+    .mcp-document-tabs .cloudflare-tab svg {
+        display: none;
+    }
+}

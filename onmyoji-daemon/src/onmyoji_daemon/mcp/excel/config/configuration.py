@@ -22,6 +22,11 @@ DEFAULTS = {
     "retention_hours": 24,
     "max_queue": 16,
 }
+MAXIMUMS = {
+    "max_input_bytes": 2147483648, "max_cells": 100000000, "max_operations": 10000,
+    "max_result_bytes": 1073741824, "max_package_bytes": 8589934592, "max_zip_entries": 1000000,
+    "max_memory_bytes": 34359738368, "timeout_seconds": 86400, "retention_hours": 8760, "max_queue": 100,
+}
 POLICIES = ("allow_write", "allow_vba_source", "allow_macros", "allow_refresh", "allow_object_api", "allow_signature_changes",
             "allow_unverified_active_content", "allow_addins", "trusted_content")
 
@@ -62,10 +67,7 @@ def validate_configuration(root: Path, data: dict) -> None:
         raise ValueError("Configuração Excel inválida.")
     if not isinstance(data["defaults"], dict) or set(data["defaults"]) != set(DEFAULTS):
         raise ValueError("Limites Excel desconhecidos ou incompletos.")
-    maximums = {"max_input_bytes": 2147483648, "max_cells": 100000000, "max_operations": 10000,
-                "max_result_bytes": 1073741824, "max_package_bytes": 8589934592, "max_zip_entries": 1000000, "max_memory_bytes": 34359738368,
-                "timeout_seconds": 86400, "retention_hours": 8760, "max_queue": 100}
-    for key, maximum in maximums.items():
+    for key, maximum in MAXIMUMS.items():
         if type(data["defaults"][key]) is not int or not 1 <= data["defaults"][key] <= maximum:
             raise ValueError(f"Limite Excel inválido: {key}.")
     if not isinstance(data["profiles"], dict):

@@ -282,32 +282,45 @@ class McpConfiguration:
         from .excel.config.configuration import load_configuration
         return load_configuration(self.root)
 
-    def save_excel(self, data: dict) -> None:
+    def save_excel(self, data: dict, *, expected_revision: str | None = None, prepare_profile: str | None = None) -> None:
+        """Publica perfis e limites do Excel sem iniciar o Office."""
         from .excel.config.configuration import render_configuration, validate_configuration
         try:
             validate_configuration(self.root, data)
         except ValueError as error:
             raise McpConfigurationError(str(error)) from error
-        self._save(self.root / "configs" / "mcp" / "excel.toml", render_configuration(data))
-        McpReconciliation(self.root).mark_pending()
+        self._publish_documents("excel", data, render_configuration(data), expected_revision, prepare_profile)
 
     def enabled_excel_profiles(self) -> list[dict]:
         return [{"name": name, **profile} for name, profile in sorted(self.excel()["profiles"].items()) if profile["enabled"]]
 
-    def save_document_profiles(self, namespace: str, data: dict) -> None:
+    def save_document_profiles(self, namespace: str, data: dict, *, expected_revision: str | None = None,
+                               prepare_profile: str | None = None) -> None:
+        """Valida o catálogo PDF ou OCR e publica apenas a revisão ainda vigente."""
         from .document_processing.configuration import validate_configuration, render_configuration
         try:
             validate_configuration(self.root, namespace, data)
         except ValueError as error:
             raise McpConfigurationError(str(error)) from error
-        self._save(self.root / "configs" / "mcp" / f"{namespace}.toml", render_configuration(data))
-        McpReconciliation(self.root).mark_pending()
+        self._publish_documents(namespace, data, render_configuration(data), expected_revision, prepare_profile)
 
-    def save_pdf(self, data: dict) -> None:
-        self.save_document_profiles("pdf", data)
+    def _publish_documents(self, namespace: str, data: dict, content: str, expected_revision: str | None,
+                           prepare_profile: str | None) -> None:
+        """Só prepara o perfil indicado se outra edição não tiver alterado o catálogo."""
+        from .document_processing.configuration import prepare_profile_directories
 
-    def save_ocr(self, data: dict) -> None:
-        self.save_document_profiles("ocr", data)
+        def prepare() -> None:
+            if prepare_profile is not None:
+                prepare_profile_directories(self.root, data, prepare_profile)
+
+        self._save_profile_catalog(self.root / "configs" / "mcp" / f"{namespace}.toml", getattr(self, namespace),
+                                   content, expected_revision, None, prepare=prepare)
+
+    def save_pdf(self, data: dict, *, expected_revision: str | None = None, prepare_profile: str | None = None) -> None:
+        self.save_document_profiles("pdf", data, expected_revision=expected_revision, prepare_profile=prepare_profile)
+
+    def save_ocr(self, data: dict, *, expected_revision: str | None = None, prepare_profile: str | None = None) -> None:
+        self.save_document_profiles("ocr", data, expected_revision=expected_revision, prepare_profile=prepare_profile)
 
     def enabled_document_profiles(self, namespace: str) -> list[dict]:
         from .document_processing.configuration import load_configuration
@@ -442,10 +455,13 @@ class McpConfiguration:
         self._save_profile_catalog(self.notion_path, self.notion, self._render_notion(data), expected_revision, credential_update)
 
     def _save_profile_catalog(self, path: Path, load: Callable[[], dict[str, Any]], content: str,
-                              expected_revision: str | None, credential_update: ContextManager | None) -> None:
+                              expected_revision: str | None, credential_update: ContextManager | None,
+                              *, prepare: Callable[[], None] | None = None) -> None:
         with McpReconciliation(self.root).configuration_update() as mark_pending:
             if expected_revision is not None and profile_catalog_revision(load()) != expected_revision:
-                raise ProfileCatalogConflict("O catálogo de perfis mudou. Reabra a página e revise a configuração.")
+                raise ProfileCatalogConflict("O catálogo de perfis mudou. Reabra a lista e revise a configuração.")
+            if prepare is not None:
+                prepare()
             mark_pending()
             with credential_update if credential_update is not None else nullcontext():
                 self._save(path, content)

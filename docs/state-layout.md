@@ -24,6 +24,7 @@ Se o PHP legado estiver em execução no Windows e bloquear a mudança da pasta,
 | PHP instalado pela Web UI no Windows | `state/web-runtime/php/` |
 | Bancos de memória, tabelas e BTG | `state/mcp/memory/`, `state/mcp/data-tables/` e `state/mcp/btg-empresas/` |
 | Registro de reconciliação do Codex | `state/mcp/codex-registration.json` |
+| Última preparação de PDF, OCR ou Excel pela WebUI e trava compartilhada | `state/mcp/document-installation.json` e `state/mcp/document-installation.lock` |
 | Registro do Gateway e contatos Telegram | `state/daemon/services/gateway/` e `state/daemon/services/telegram/` |
 | Sessões OAuth de Callbacks | `state/daemon/services/callbacks/oauth/` |
 | Disparos gerados de Tarefas e e-mail | `state/daemon/services/tasks/schedules/` |

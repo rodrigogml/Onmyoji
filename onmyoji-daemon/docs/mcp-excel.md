@@ -4,13 +4,13 @@ O módulo `excel.*` oferece inspeção e leitura direta de pastas OOXML e opera�
 
 ## Preparação
 
-Abra **MCP > Excel** no setup, crie um perfil e confira as raízes de leitura/escrita e o diretório de trabalho. Os caminhos precisam pertencer ao workspace externo configurado da instância. Configurações administrativas ficam em `configs/mcp/excel.toml`; planilhas, relatórios e staging ficam no workspace.
+Abra **Configurações › MCP: Ferramentas › Excel** no [painel](../../webui/docs/ui-guide.md#pdf-ocr-e-excel) ou **MCP > Excel** no setup. Confira as raízes de leitura e escrita e o diretório de trabalho. Os caminhos precisam pertencer ao workspace externo configurado da instância. Configurações administrativas ficam em `configs/mcp/excel.toml`. Planilhas, relatórios e arquivos de trabalho ficam no workspace.
 
 O backend direto usa leitura de ZIP/XML e não depende de Excel. O backend nativo requer Windows, Excel desktop instalado/ativado e `pywin32` no [runtime Python compartilhado](../../docs/runtime-python.md). **Instalar ou reparar bibliotecas** prepara componentes Python nesse runtime; não instala nem ativa o Office. **Diagnóstico estático** não abre Excel. Para testar a ativação oculta, use `excel.native_probe`.
 
 Sem perfil habilitado, nenhuma ferramenta Excel é publicada. Um perfil é implícito; vários exigem `profile`, e `excel.list_profiles` permite descobri-los. Reinicie a sessão MCP gerenciada depois de alterar os perfis para atualizar as ferramentas/instruções disponibilizadas ao cliente.
 
-Um perfil novo fica habilitado. Em **Gerenciar perfil**, a opção **Desabilitar/Habilitar** controla a publicação das ferramentas para esse perfil; desabilitar ou remover não apaga documentos nem resultados. O menu principal mostra os perfis configurados, e os diagnósticos são apresentados em fluxo, sem iniciar o Excel ou alterar políticas do Office.
+O setup local cria perfis habilitados. No painel, o perfil começa inativo. Revise as permissões em **Perfis** e use o interruptor para ativar. Em **Limites e retenção**, ajuste também os limites de células, operações, tamanho descompactado e memória. Desabilitar ou remover o perfil preserva os documentos e resultados.
 
 | Permissão do perfil | Efeito |
 | --- | --- |

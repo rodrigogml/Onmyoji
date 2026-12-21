@@ -22,39 +22,44 @@ Sem perfil habilitado, o namespace OCR não é publicado. Com um perfil, ele é 
 
 ## Perfis e instalação
 
-Use **MCP > OCR**. O roteiro oferece entrada, saída e trabalho em `<workspace>/.onmyoji/ocr/`, português e inglês (`por;eng`) e 300 DPI. Enter aceita os valores mostrados. O workspace deve ser externo e disjunto da instância; raízes e trabalho ficam exclusivamente nele, sem links simbólicos ou junctions nos caminhos. A edição associa cada atributo à opção que permite alterá-lo. A [regra de diretórios compartilhada com PDF](mcp-pdf.md#diretórios-e-recursos) também se aplica ao OCR, inclusive à revalidação quando o workspace muda e à proibição de entradas e saídas finais no diretório temporário de trabalho.
+Abra **Configurações › MCP: Ferramentas › OCR** no [painel](../../webui/docs/ui-guide.md#pdf-ocr-e-excel) ou **MCP > OCR** no setup local. A sugestão inicial permite leitura e gravação no workspace, usa `<workspace>/.onmyoji/ocr/work` para trabalho temporário e seleciona português e inglês (`por;eng`) a 300 DPI. Aplicam-se as [mesmas regras de diretórios do PDF](mcp-pdf.md#diretórios-e-recursos).
 
-Para começar:
+No painel, perfis novos começam inativos. Use **Diagnóstico** para verificar os idiomas do Tesseract e o preparo do PaddleOCR. Ative o perfil para oferecê-lo ao PDF. A lista mostra os perfis PDF que dependem dele. Se inativar ou remover o OCR, confira esses vínculos antes de processar novas digitalizações.
+
+### Configurar pelo terminal
 
 1. Crie um perfil com nome e descrição de uso; aceite ou ajuste as pastas sugeridas. O setup cria os diretórios após validar a configuração.
-2. Aceite **Preparar componentes básicos agora** ou use **Instalar ou reparar componentes > Básico PDF e OCR**.
+2. Aceite **Preparar componentes básicos agora** ou use **Python e bibliotecas > Instalar ou reparar PDF e OCR básico**.
 3. Providencie o Tesseract e os dados `por` e `eng` pela instalação nativa da máquina. Em **Gerenciar perfil**, configure o executável e, se necessário, a pasta `tessdata`.
 4. Use **Diagnóstico e teste** para conferir o motor, as bibliotecas e os idiomas antes de processar documentos.
-5. Para layout e tabelas, prepare **OCR avançado CPU** ou **OCR avançado GPU NVIDIA**. A preparação baixa modelos explicitamente; uma chamada de OCR não faz essa instalação.
+5. Para layout e tabelas, use **Python e bibliotecas > Preparar OCR avançado** e escolha CPU ou GPU NVIDIA. Somente a preparação explícita baixa os modelos.
 
 O menu de gerenciamento permite alterar dados, habilitar/desabilitar e remover o perfil. Remover o perfil preserva documentos e resultados. **Limites e retenção** altera os limites do namespace; as opções de edição exibem seus valores atuais na segunda coluna.
 
-A configuração local é `configs/mcp/ocr.toml`. Cada perfil define engine, idiomas, DPI, executável e dados de idioma do Tesseract, diretórios autorizados e modelos avançados. `ocr.get_capabilities` diagnostica motores, versões e modelos; as bibliotecas Python são verificadas no runtime privado do MCP, sem aproveitar pacotes instalados apenas no Python do setup. `ocr.list_languages` lista os idiomas disponíveis no Tesseract instalado.
+A configuração local é `configs/mcp/ocr.toml`. `ocr.get_capabilities` diagnostica motores, versões e modelos no [Python compartilhado da instância](../../docs/runtime-python.md). `ocr.list_languages` lista os idiomas disponíveis no Tesseract instalado.
 
 | Atributo do perfil | Uso |
 | --- | --- |
 | `description`, `enabled` | Contexto apresentado ao agente e publicação do perfil. |
-| `readable_roots` | Pastas de entrada autorizadas; por padrão inclui `input` e `output`. |
-| `writable_roots` | Pastas autorizadas para exportações finais; padrão `output`. |
+| `readable_roots` | Pastas de entrada autorizadas pelo perfil. |
+| `writable_roots` | Pastas autorizadas para exportações finais. |
 | `work_directory` | Subpasta exclusiva dos jobs transitórios; padrão `work`. |
 | `engine` | `tesseract` para reconhecimento básico ou `paddleocr` para o motor avançado preparado. |
 | `languages` | Códigos como `por` e `eng`; informe separados por `;` no setup. |
 | `dpi` | Referência de resolução OCR, entre 72 e 600; padrão 300. Em imagens, informar DPI não recupera detalhes ausentes nem aumenta a resolução da fonte. |
 | `tesseract_path`, `tessdata_dir` | Executável e dados de idioma. Pasta de dados vazia usa a descoberta do Tesseract. |
 | `advanced_model_directory` | `state/mcp/ocr/models` da própria instância ou uma subpasta dessa área. |
+| `rotate_pages`, `deskew` | Habilitam a rotação automática e a correção de inclinação por padrão. Podem ser ajustadas por operação. |
 
-Há três opções de preparação pelo setup:
+### Preparar componentes pelo painel
+
+Abra **Diagnóstico > Preparar bibliotecas**, escolha os componentes e confirme o download. Se alterar a variante avançada, a instalação substitui a variante anterior. A preparação grava os modelos na pasta padrão da instância. Se escolher uma subpasta no perfil, ela precisa conter os modelos preparados.
 
 | Nível | Preparação e finalidade |
 | --- | --- |
-| Básico | Bibliotecas PDF/OCRmyPDF no runtime único `venv`; Tesseract e seus modelos de idioma são dependências nativas locais. |
-| Avançado CPU/GPU | PaddleOCR/PP-StructureV3 no runtime único `venv`, com modelos preparados explicitamente no estado local; GPU exige instalação compatível e dispositivo disponível. |
-| PDF/A | Bibliotecas de suporte e diagnóstico de Ghostscript/veraPDF; configure executáveis e perfil ICC no perfil PDF. |
+| PDF e OCR básico | Bibliotecas PDF e OCRmyPDF. Tesseract e os dados de idioma são dependências nativas locais. |
+| PaddleOCR para CPU | PaddleOCR, PP-StructureV3 e modelos para processamento local. |
+| PaddleOCR para GPU | Requer placa NVIDIA disponível e compatível com CUDA 12.6. |
 
 Tesseract, Ghostscript e veraPDF são programas nativos e podem usar instalações administrativas fora do workspace, assim como os dados de idioma do Tesseract. O diagnóstico deve indicar sua ausência; instalar pacotes Python não significa que esses programas foram instalados. No Windows, configure os executáveis completos quando eles não estiverem no PATH; no Linux utilize a instalação administrada pela distribuição. Esses recursos não ampliam as raízes autorizadas para documentos.
 
