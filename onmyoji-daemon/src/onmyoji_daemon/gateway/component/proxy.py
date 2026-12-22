@@ -10,6 +10,8 @@ from aiohttp import ClientConnectionError, ClientError, ClientSession, ClientTim
 from multidict import CIMultiDict
 from yarl import URL
 
+from ...mcp.oauth_broker import OAUTH_CALLBACKS
+from ...public_hosts.origin import https_origin
 from ...public_hosts.proof import is_proof_target
 from ..exception import GatewayError
 from ..repository import ListenerRegistry, validate_prefix
@@ -124,13 +126,24 @@ class HttpProxy:
             raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY_BYTES, actual_size=request.content_length)
         origin = self.origin_reader()
         host = URL(origin).raw_authority if origin else self.local_authority_reader()
-        if any(is_proof_target(service, request.raw_path) for service in ("mini-apps", "callbacks")):
+        callback_return = (not origin and listener["owner"] == "callbacks" and request.method == "GET"
+                           and request.raw_path.partition("?")[0] in OAUTH_CALLBACKS)
+        if callback_return or any(is_proof_target(service, request.raw_path) for service in ("mini-apps", "callbacks")):
             authorities = request.headers.getall("Host", [])
             if len(authorities) != 1:
                 raise web.HTTPBadRequest(text="Invalid host")
             host = authorities[0]
         if not host or any(char in host for char in "\r\n/@\\"):
             raise web.HTTPBadRequest(text="Invalid host")
+        if callback_return:
+            # Sem origem global do Gateway, Callbacks confere o host na publicação e na sessão OAuth.
+            try:
+                authority = https_origin("https://" + host).removeprefix("https://")
+            except ValueError:
+                raise web.HTTPBadRequest(text="Invalid host") from None
+            if host.lower().removesuffix(":443") != authority:
+                raise web.HTTPBadRequest(text="Invalid host")
+            host = authority
         headers = forwarded_headers(request.headers, request=True, host=host)
         target = URL(listener["target"] + request.raw_path, encoded=True)
         assert self.session is not None

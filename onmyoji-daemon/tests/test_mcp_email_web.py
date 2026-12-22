@@ -13,6 +13,45 @@ from onmyoji_daemon.mcp.email import web_monitoring
 from .test_mcp_email import account, configure
 
 
+@pytest.mark.parametrize("origin", ["https://painel.example.test:8443", None])
+def test_remote_oauth_uses_one_callback_lookup_and_preserves_each_profile(tmp_path, monkeypatch, origin):
+    value = account()
+    for kind, host in (("incoming", "painel.example.test:8443"), ("smtp", "anterior.example.test")):
+        value[kind]["auth"].update(mode="oauth2", provider="google", client_id="cliente-interno",
+                                   callback_mode="remote", redirect_uri=f"https://{host}/oauth/mcp/email/callback")
+    config = configure(tmp_path, {"conta": value})
+    calls = []
+
+    def active_origin(root):
+        calls.append(root)
+        return origin
+
+    monkeypatch.setattr(web, "callback_origin", active_origin)
+    view = web.dispatch(config, "status", {})["accounts"][0]
+    assert calls == [tmp_path]
+    assert "cliente-interno" not in json.dumps(view) and "anterior.example.test" not in json.dumps(view)
+    for kind in ("incoming", "smtp"):
+        auth = view[kind]["auth"]
+        if origin:
+            assert auth["callback_url"] == origin + "/oauth/mcp/email/callback"
+            assert auth["redirect_matches"] is (kind == "incoming")
+        else:
+            assert auth["callback_url"] is None and "redirect_matches" not in auth
+        edited = web.endpoint_from_form(kind, {**view[kind], "port": "", "redirect_uri": "alterada"},
+                                        value[kind], value["address"], ["vault"])
+        assert edited["auth"] == value[kind]["auth"]
+
+
+def test_local_oauth_and_password_do_not_query_callbacks(tmp_path, monkeypatch):
+    value = account()
+    value["incoming"]["auth"].update(mode="oauth2", provider="google", client_id="cliente", callback_mode="local")
+    config = configure(tmp_path, {"conta": value})
+    monkeypatch.setattr(web, "callback_origin", lambda _: pytest.fail("Consulta indevida ao serviço Callbacks."))
+    view = web.dispatch(config, "status", {})["accounts"][0]
+    for kind in ("incoming", "smtp"):
+        assert "callback_url" not in view[kind]["auth"]
+
+
 def test_enable_only_saves_when_both_connections_pass(tmp_path, monkeypatch):
     """Uma falha em SMTP preserva o estado da conta mesmo quando IMAP funciona."""
     config = McpConfiguration(tmp_path)

@@ -1,0 +1,51 @@
+#hosts-oauth .form-fields {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: stretch;
+    gap: 0.7rem;
+    padding-block-end: 0.5rem;
+    overflow-wrap: anywhere;
+}
+
+#hosts-oauth .detail-list,
+#hosts-oauth details .form-footer {
+    padding: 0;
+}
+
+#hosts-oauth [data-ok="1"] {
+    color: var(--success);
+}
+
+#hosts-oauth [data-ok="0"],
+#hosts-oauth .oauth-warning {
+    color: var(--warning);
+}
+
+#hosts-oauth details {
+    border-top: 1px solid var(--border);
+    padding-block-start: 0.65rem;
+}
+
+#hosts-oauth summary {
+    font-size: 0.925rem;
+    font-weight: 620;
+    cursor: pointer;
+}
+
+#hosts-oauth details p {
+    margin-block: 0.5rem;
+}
+
+.oauth-address:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.65rem;
+    align-items: center;
+    padding-block: 0.5rem;
+    font-size: 0.875rem;
+}
+
+.oauth-address code {
+    display: block;
+    color: var(--muted);
+    user-select: all;
+}

@@ -7,7 +7,7 @@ require_once __DIR__ . '/python-operation.php';
 function publicHostsCall(string $root, array $instance, string $action, array $input = []): array
 {
     return webPythonOperation($root, $instance, 'onmyoji_daemon.public_hosts.web',
-        'Hosts da aplicação', $action, 10, $input, maxOutputBytes: 1048576);
+        'Hosts da aplicação', $action, $action === 'oauth_test' ? 15 : 10, $input, maxOutputBytes: 1048576);
 }
 
 function publicHostField(array $form, string $key): string
@@ -20,7 +20,7 @@ function publicHostField(array $form, string $key): string
     return $isAlias ? $value : trim($value);
 }
 
-function submitPublicHosts(string $root, array $instance, string $action, array $form): string
+function submitPublicHosts(string $root, array $instance, string $action, array $form): array
 {
     $messages = [
         'save' => 'Host vinculado à Web UI.',
@@ -28,14 +28,25 @@ function submitPublicHosts(string $root, array $instance, string $action, array 
         'rename' => 'Alias do host atualizado.',
         'delete' => 'Host excluído do catálogo.',
     ];
-    if (!isset($messages[$action])) {
-        throw new RuntimeException('Operação de hosts indisponível.');
-    }
     $revision = publicHostField($form, 'revision');
     if (!preg_match('/\A[0-9]{1,14}\z/', $revision)) {
         throw new RuntimeException('Atualize a tela antes de continuar.');
     }
     $input = ['revision' => (int) $revision];
+    if (in_array($action, ['oauth_save', 'oauth_test', 'oauth_external_start', 'oauth_external_confirm'], true)) {
+        // Só o valor vazio explícito do seletor pode remover o vínculo.
+        $input['origin'] = publicHostField($form, 'origin');
+        if (($form['origin'] ?? null) !== $input['origin'] || ($input['origin'] === '' && $action !== 'oauth_save')) {
+            throw new RuntimeException('Selecione um host da Web UI.');
+        }
+        if ($action === 'oauth_external_confirm') {
+            $input['nonce'] = publicHostField($form, 'nonce');
+        }
+        return publicHostsCall($root, $instance, $action, $input);
+    }
+    if (!isset($messages[$action])) {
+        throw new RuntimeException('Operação de hosts indisponível.');
+    }
     $input['alias'] = publicHostField($form, 'alias');
     if ($action === 'save' || $action === 'save_mini_app') {
         $input['origin'] = publicHostField($form, 'origin');
@@ -46,5 +57,5 @@ function submitPublicHosts(string $root, array $instance, string $action, array 
         $input['new_alias'] = publicHostField($form, 'new_alias');
     }
     publicHostsCall($root, $instance, $action, $input);
-    return $messages[$action];
+    return ['message' => $messages[$action]];
 }

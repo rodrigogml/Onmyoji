@@ -543,7 +543,11 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $success = submitEmailCheckNow($root, $checkId);
         } elseif ($section === 'hosts' && str_starts_with($action, 'hosts:')) {
             $operation = substr($action, strlen('hosts:'));
-            $success = submitPublicHosts($root, readInstance($root), $operation, $_POST);
+            if (in_array($operation, ['oauth_test', 'oauth_external_start', 'oauth_external_confirm'], true)) {
+                $testedOrigin = $_POST['origin'] ?? null;
+            }
+            $hostResult = submitPublicHosts($root, readInstance($root), $operation, $_POST);
+            $success = $hostResult['message'];
         } elseif ($isPublicationSettings && str_starts_with($action, 'cloudflare:')) {
             $operation = substr($action, strlen('cloudflare:'));
             $outcome = submitCloudflare($root, $cloudflareTab, $operation, $_POST, $_SESSION[$publicationSession]);
@@ -682,7 +686,8 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $portalResponse['fragments'] = ['portal-view'];
         }
         if ($section === 'hosts') {
-            $portalResponse['fragments'] = $portalResponse['ok'] || $revisionConflict ? ['portal-view'] : [];
+            $portalResponse['fragments'] = $portalResponse['ok'] || $revisionConflict || $action === 'hosts:oauth_test'
+                ? ['portal-view'] : [];
         }
         if ($isChannelMedia && $portalResponse['ok'] && $action !== 'telegram:pair') {
             $portalResponse['fragments'] = ['portal-view'];

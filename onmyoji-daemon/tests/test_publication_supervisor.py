@@ -3,14 +3,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 import json
-from pathlib import Path
 import socket
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
 from onmyoji_daemon.rpc import RpcError
-from onmyoji_daemon.state_layout import cloudflared_bin_path
+from onmyoji_daemon.state_layout import service_tls_path
 from onmyoji_daemon.supervisor import Supervisor
 
 
@@ -31,31 +31,31 @@ def test_internal_publication_writes_cannot_be_forwarded_by_administrative_rpc(t
 def test_declarations_cannot_publish_another_port_prefix_or_ca(tmp_path):
     supervisor = Supervisor(tmp_path)
     coordinator = supervisor.publications
-    ca = tmp_path / "shikigami-miniapps/.state/tls/ca.pem"
+    ca = service_tls_path(tmp_path, "callbacks") / "ca.pem"
     ca.parent.mkdir(parents=True)
     ca.write_text("public-certificate", encoding="utf-8")
-    listener = {"path_prefix": "a", "target": "https://127.0.0.1:39391", "ca_file": str(ca), "ready": True}
+    listener = {"path_prefix": "oauth", "target": "https://127.0.0.1:39393", "ca_file": str(ca), "ready": True}
     valid = {"schema_version": 1, "listeners": [listener]}
-    assert coordinator.validate_description("mini-apps", valid)["listeners"][0]["target"] == listener["target"]
-    for patch in ({"target": "https://example.com:39391"}, {"target": "https://127.0.0.1:39390"}, {"path_prefix": "reikon"}, {"owner": "reikon"}, {"ca_file": str(tmp_path / "elsewhere.pem")}):
+    assert coordinator.validate_description("callbacks", valid)["listeners"][0]["target"] == listener["target"]
+    for patch in ({"target": "https://example.com:39393"}, {"target": "https://127.0.0.1:39390"}, {"path_prefix": "reikon"}, {"owner": "reikon"}, {"ca_file": str(tmp_path / "elsewhere.pem")}):
         with pytest.raises(RpcError) as caught:
-            coordinator.validate_description("mini-apps", {"schema_version": 1, "listeners": [{**listener, **patch}]})
+            coordinator.validate_description("callbacks", {"schema_version": 1, "listeners": [{**listener, **patch}]})
         assert caught.value.code == "invalid_publication"
     for malformed in (None, [], "invalid"):
         with pytest.raises(RpcError) as caught:
-            coordinator.validate_description("mini-apps", malformed)
+            coordinator.validate_description("callbacks", malformed)
         assert caught.value.code == "invalid_publication"
     supervisor.rpc.close()
 
 
 def test_busy_same_generation_publisher_keeps_confirmed_declaration(tmp_path, monkeypatch):
     supervisor = Supervisor(tmp_path)
-    gateway, mini = supervisor.services["gateway"], supervisor.services["mini-apps"]
+    gateway, callbacks = supervisor.services["gateway"], supervisor.services["callbacks"]
     running(gateway)
-    running(mini)
-    listener = {"path_prefix": "a", "target": "http://127.0.0.1:39391", "ready": True}
+    running(callbacks)
+    listener = {"path_prefix": "oauth", "target": "http://127.0.0.1:39393", "ready": True}
     coordinator = supervisor.publications
-    coordinator.descriptions["mini-apps"] = ("one", {"schema_version": 1, "listeners": [listener]}, 0)
+    coordinator.descriptions["callbacks"] = ("one", {"schema_version": 1, "listeners": [listener]}, 0)
     calls = []
 
     def request(name, method, params, **kwargs):
@@ -70,18 +70,18 @@ def test_busy_same_generation_publisher_keeps_confirmed_declaration(tmp_path, mo
     monkeypatch.setattr(coordinator, "_transport_ready", lambda _listener: True)
     coordinator.reconcile()
     sync = next(params for _name, method, params in calls if method == "gateway.publication.sync")
-    assert sync["owner"] == "mini-apps" and sync["generation"] == "one"
+    assert sync["owner"] == "callbacks" and sync["generation"] == "one"
     assert sync["listeners"] == [listener]
     supervisor.rpc.close()
 
 
-def test_old_generation_description_is_never_applied(tmp_path, monkeypatch):
+def test_old_generation_description_is_never_applied(tmp_path):
     supervisor = Supervisor(tmp_path)
     coordinator = supervisor.publications
     running(supervisor.services["gateway"])
-    mini = supervisor.services["mini-apps"]
-    running(mini)
-    ca = tmp_path / "shikigami-miniapps/.state/tls/ca.pem"
+    callbacks = supervisor.services["callbacks"]
+    running(callbacks)
+    ca = service_tls_path(tmp_path, "callbacks") / "ca.pem"
     ca.parent.mkdir(parents=True)
     ca.touch()
     methods = []
@@ -89,16 +89,16 @@ def test_old_generation_description_is_never_applied(tmp_path, monkeypatch):
     def request(name, method, params, **kwargs):
         methods.append(method)
         if method == "gateway.status":
-            return {"ready": True}
-        if method == "mini-apps.publication.describe":
-            mini.generation = "restarted"
-            return {"schema_version": 1, "listeners": [{"path_prefix": "a", "target": "https://127.0.0.1:39391", "ca_file": str(ca), "ready": True}]}
+            return {"ready": True, "http_url": "https://localhost:39390", "ca_file": "ca.pem"}
+        if method == "callbacks.publication.describe":
+            callbacks.generation = "restarted"
+            return {"schema_version": 1, "listeners": [{"path_prefix": "oauth", "target": "https://127.0.0.1:39393", "ca_file": str(ca), "ready": True}]}
         return None
 
     coordinator.request = request
     coordinator.reconcile()
     assert "gateway.publication.sync" not in methods
-    assert "mini-apps.publication.update" not in methods
+    assert "callbacks.publication.update" not in methods
     supervisor.rpc.close()
 
 
@@ -147,12 +147,12 @@ def test_publisher_cannot_target_supervisor_rpc_or_announce_ambiguous_contract(t
 
 def test_publication_snapshot_reports_last_confirmation_and_sanitized_conflict(tmp_path, monkeypatch):
     supervisor = Supervisor(tmp_path)
-    gateway, mini = supervisor.services["gateway"], supervisor.services["mini-apps"]
+    gateway, callbacks = supervisor.services["gateway"], supervisor.services["callbacks"]
     running(gateway)
-    running(mini)
+    running(callbacks)
     coordinator = supervisor.publications
-    listener = {"path_prefix": "a", "target": "http://127.0.0.1:39391", "ready": True}
-    coordinator.descriptions["mini-apps"] = ("one", {"schema_version": 1, "listeners": [listener]}, float("inf"))
+    listener = {"path_prefix": "oauth", "target": "http://127.0.0.1:39393", "ready": True}
+    coordinator.descriptions["callbacks"] = ("one", {"schema_version": 1, "listeners": [listener]}, float("inf"))
     snapshots, rejected = [], []
 
     def request(name, method, params, **kwargs):
@@ -162,7 +162,7 @@ def test_publication_snapshot_reports_last_confirmation_and_sanitized_conflict(t
             if rejected:
                 raise RpcError("token=must-not-leak", "prefix_conflict", {"token": "must-not-leak"})
             return {"listeners": [{**listener, "enabled": True}]}
-        if method == "mini-apps.publication.update":
+        if method == "callbacks.publication.update":
             snapshots.append(params)
 
     try:
@@ -184,55 +184,54 @@ def test_publication_snapshot_reports_last_confirmation_and_sanitized_conflict(t
         supervisor.rpc.close()
 
 
-def test_supervisor_publishes_real_miniapps_through_gateway(tmp_path):
-    """Exercita subprocessos, RPC privado, TLS validado e publicação sem Cloudflare."""
+def test_supervisor_publishes_real_callbacks_through_gateway(tmp_path):
+    """Confirma a rota HTTPS antes de gerar a URI, sem exigir Mini Apps nem um túnel."""
     import asyncio
     import ssl
     from aiohttp import ClientSession, TCPConnector
 
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    instance = tmp_path / "instance"
-    instance.mkdir()
-    config = instance / "configs/onmyoji-system.toml"
-    config.parent.mkdir(parents=True)
-    config.write_text("[codex]\nproject_directory = " + json.dumps(str(workspace)) + "\n", encoding="utf-8")
-    app = workspace / "example"
-    app.mkdir()
-    (app / "app.py").write_text('from onmyoji_daemon.miniapps import HttpResponse\nclass App:\n    async def handle(self, request): return HttpResponse.json({"path": request.path})\ndef create_app(): return App()\n', encoding="utf-8")
-    supervisor = Supervisor(instance)
+    supervisor = Supervisor(tmp_path)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
-        mini_port = probe.getsockname()[1]
-    mini = supervisor.services["mini-apps"]
-    original_mini_command = mini.spec.command
-    mini.spec = replace(mini.spec, publication_port=mini_port, command=lambda data: original_mini_command(data) + ["--http-port", str(mini_port)])
+        callback_port = probe.getsockname()[1]
+    callbacks = supervisor.services["callbacks"]
+    original_command = callbacks.spec.command
+    callbacks.spec = replace(callbacks.spec, publication_port=callback_port,
+                             command=lambda data: original_command(data) + ["--http-port", str(callback_port)])
     gateway = supervisor.services["gateway"]
     original_gateway_command = gateway.spec.command
     gateway.spec = replace(gateway.spec, command=lambda data: original_gateway_command(data) + ["--http-port", "0"])
     try:
-        assert supervisor.start("mini-apps")["state"] == "running"
+        assert supervisor.start("callbacks")["state"] == "running"
         assert supervisor.start("gateway")["state"] == "running"
-        created = supervisor.handle("mini-apps.create", {"root_path": str(app), "entrypoint": "app.py", "auth": {"type": "basic", "username": "u", "password": "p"}})
-        supervisor.publications.reconcile()
+        coordinator = supervisor.publications
+        coordinator.hosts.save("painel", 0, origin="https://painel.example.com")
+        coordinator.hosts.bind("callbacks", 1, host="painel")
+        coordinator.reconcile()
         status = supervisor.handle("gateway.status", {})
-        assert {item["path_prefix"] for item in status["listeners"] if item["ready"]} == {"a"}
+        assert {item["path_prefix"] for item in status["listeners"] if item["ready"]} == {"oauth"}
+        assert not supervisor.handle("callbacks.status", {})["publication"]["web_ready"]
+        attempt = coordinator.validation.start_external("painel", "callbacks", 2)
 
         async def verify():
+            target = urlsplit(attempt["url"])
             context = ssl.create_default_context(cafile=status["ca_file"])
             async with ClientSession(connector=TCPConnector(ssl=context)) as session:
-                async with session.get(status["http_url"] + "/a/" + created["id"] + "/items", headers={"Authorization": "Basic dTpw"}) as response:
-                    assert response.status == 200, [item.get("details") for item in supervisor.handle("mini-apps.events", {})]
-                    assert await response.json() == {"path": "/items"}
+                async with session.get(status["http_url"] + target.path, headers={"Host": target.netloc}) as response:
+                    assert response.status == 200
                 async with session.get(status["http_url"] + "/internal/v1/status") as response:
                     assert response.status == 404
 
         asyncio.run(verify())
-        supervisor.stop("mini-apps")
+        coordinator.validation.confirm_external("painel", "callbacks", 2, attempt["nonce"])
+        coordinator.reconcile()
+        uri = supervisor.handle("callbacks.oauth.callback-url", {"integration": "email"})
+        assert uri["callbackUrl"] == "https://painel.example.com/oauth/mcp/email/callback"
+        supervisor.stop("callbacks")
         listeners = supervisor.handle("gateway.listeners.list", {})["listeners"]
         assert all(not item["ready"] for item in listeners)
         assert supervisor.status("gateway")["state"] == "running"
     finally:
-        supervisor.stop("mini-apps")
+        supervisor.stop("callbacks")
         supervisor.stop("gateway")
         supervisor.rpc.close()

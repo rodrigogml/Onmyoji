@@ -250,6 +250,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <link rel="stylesheet" href="assets/portal-notifications.css">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('codex-settings.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('daemon-controls.css')) ?>">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('public-hosts.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('skin.css')) ?>">
     <?php if ($skin['custom']) : ?>
         <link rel="stylesheet" href="<?= $escape(skinAssetUrl($skin, 'skin-css')) ?>">
@@ -259,6 +260,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <?php endif; ?>
     <script type="importmap" nonce="<?= $escape($scriptNonce) ?>"><?= json_encode(['imports' => (object) $moduleImports], JSON_HEX_TAG | JSON_THROW_ON_ERROR) ?></script>
     <script src="<?= $escape($versionedAsset('portal.js')) ?>" type="module"></script>
+    <script src="<?= $escape($versionedAsset('public-hosts.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('skin.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('keepass-vault.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('panel-resize.js')) ?>" type="module"></script>

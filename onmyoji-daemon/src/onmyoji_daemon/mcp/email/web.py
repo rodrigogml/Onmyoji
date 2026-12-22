@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from base64 import b64decode, b64encode
 import binascii
+from functools import cache
 import imaplib
 import json
 from pathlib import Path
@@ -13,8 +14,10 @@ import socket
 import ssl
 import sys
 
+from ...public_hosts.oauth import callback_origin
 from ..configuration import McpConfiguration, McpConfigurationError
 from ..credentials.keepass import CredentialError
+from ..oauth_broker import EMAIL_CALLBACK_PATH
 from .configuration import SMTP_COPY_FIELDS, smtp_copy_list, smtp_copy_recipients, validate_configuration
 from .connections import Connections
 from .contracts import EmailError, digest, identifier, require
@@ -30,6 +33,12 @@ KINDS = ("incoming", "smtp")
 
 def catalog(config: McpConfiguration, document: dict) -> dict:
     """Expõe os campos editáveis e a revisão, inclusive de contas desabilitadas."""
+    @cache
+    def remote_callback() -> str | None:
+        """Consulta o daemon uma vez por listagem que contenha OAuth remoto."""
+        origin = callback_origin(config.root)
+        return origin + EMAIL_CALLBACK_PATH if origin else None
+
     vaults = config.vault_profile_names()
     accounts = []
     for name, account in sorted(document["accounts"].items()):
@@ -47,6 +56,11 @@ def catalog(config: McpConfiguration, document: dict) -> dict:
                 auth = endpoint["auth"]
                 view[kind] = {key: endpoint[key] for key in ("protocol", "host", "port", "security", "username")}
                 view[kind]["auth"] = {key: auth[key] for key in ("mode", "credential_profile", "credential_entry_path")}
+                if auth["mode"] == "oauth2" and auth["callback_mode"] == "remote":
+                    expected = remote_callback()
+                    view[kind]["auth"]["callback_url"] = expected
+                    if expected:
+                        view[kind]["auth"]["redirect_matches"] = auth["redirect_uri"] == expected
                 view[kind]["vault_missing"] = auth["credential_profile"] not in vaults
         accounts.append(view)
     return {"revision": digest(document), "accounts": accounts, "vaults": vaults, "signature_limits": signature_image_limits()}

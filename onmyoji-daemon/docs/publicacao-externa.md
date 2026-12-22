@@ -6,8 +6,8 @@ Web UI. Um túnel de redirecionamento usa a origem registrada em seu cadastro.
 A aba **Consultas** reúne o inventário da conta e as consultas de DNS. O inventário abre o
 cadastro correspondente em Túneis.
 
-**Configurações → Hosts da aplicação** apresenta os painéis **Hosts da Web UI**
-e **Hosts das Mini Apps**. Cada túnel aparece automaticamente no painel do seu
+**Configurações → Geral → Hosts da aplicação** apresenta os painéis **Hosts da Web UI**,
+**OAuth e Callbacks** e **Hosts das Mini Apps**. Cada túnel aparece automaticamente no painel do seu
 destino, com acesso ao cadastro pelo ícone de túnel. Use **Vincular host** ou
 **Vincular host ao Mini App** para um endereço HTTPS servido por outro proxy ou
 pela rede local. O vínculo de Mini App exige uma versão publicada e identifica
@@ -32,6 +32,9 @@ escuta local para revisões de arquivos e publicações legadas por referência.
 2. Em **Túneis**, cadastre o hostname, selecione o destino e ative o túnel.
 3. Confira a rota em **Hosts da aplicação**. Cadastre ali um host apenas para
    endereços HTTPS servidos por outro meio.
+4. Para OAuth remoto, teste e salve o endereço no painel **OAuth e Callbacks**.
+   Confira o serviço ativo e copie a URL do MCP para o provedor.
+   [Validação de Callbacks e compatibilidade](../../docs/integrations/mcp-oauth.md#endereços-e-requisitos)
 
 O catálogo persiste em `configs/daemon/services/cloudflare-management/catalog.json`.
 A seleção do executável fica em `configs/daemon/services/cloudflare-management/cloudflared.toml`.

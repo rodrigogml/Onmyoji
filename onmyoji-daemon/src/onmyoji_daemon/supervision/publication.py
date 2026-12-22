@@ -12,7 +12,6 @@ from urllib.parse import urlsplit
 from ..rpc import RpcError
 from ..gateway.exception import GatewayError
 from ..gateway.repository import validate_prefix, validate_target
-from ..public_hosts.exception import PublicHostError
 from ..state_layout import service_tls_path
 from ..web_panel_origin import read_panel_oauth_origin
 
@@ -114,18 +113,21 @@ class PublicationCoordinator:
         except (OSError, ValueError):
             return False
 
-    def _public_host(self, service: str) -> tuple[str | None, bool]:
+    def _callback_origins(self) -> dict[str, Any]:
+        """Bloqueia a troca de domínio se vencer a prova ou o catálogo ficar indisponível."""
+        from ..public_hosts.oauth import resolve_callback_host
+
         try:
-            host = self.hosts.resolve(service)
-            if host["state"] != "configured":
-                return None, False
-            verified = any(
-                item["service"] == service and item["scope"] == "public" and item["code"] == "verified"
-                for item in self.validation.evidence(host)
-            )
-            return host["origin"], verified
-        except (PublicHostError, OSError):
-            return None, False
+            origin, verified, allow_legacy = resolve_callback_host(self.hosts, self.validation)
+            web_origin = origin if verified else None
+            if allow_legacy:
+                web_origin = read_panel_oauth_origin(self.root)
+                if web_origin and self.hosts.mini_app_host(web_origin)[0]:
+                    web_origin = None
+        except (OSError, ValueError, RecursionError):
+            origin = web_origin = None
+            verified = False
+        return {"public_origin": origin, "public_ready": verified, "web_origin": web_origin}
 
     def reconcile(self) -> None:
         """Atualiza publicações sem aguardar serviços ocupados com RPC de negócio."""
@@ -141,7 +143,6 @@ class PublicationCoordinator:
                 pass
         if gateway.get("ready") and not (isinstance(gateway.get("http_url"), str) and isinstance(gateway.get("ca_file"), str)):
             gateway = {}
-        hosts = {"callbacks": self._public_host("callbacks")}
         if gateway.get("ready") and any(
             listener.get("owner") == "mini-apps" and listener.get("path_prefix") == "a" and not listener.get("removed")
             for listener in gateway.get("listeners", [])
@@ -198,13 +199,12 @@ class PublicationCoordinator:
             confirmed_at = confirmation[2] if confirmation and confirmation[:2] == (generation, gateway_generation) else None
             if not gateway.get("ready"):
                 error_code, last_error = "gateway_unavailable", "O Gateway HTTP está indisponível."
-            origin, verified = hosts.get(owner, (None, False))
-            snapshot = {"public_origin": origin, "gateway_ready": bool(gateway.get("ready")),
-                        "public_ready": verified,
+            snapshot = {"public_origin": None, "gateway_ready": bool(gateway.get("ready")),
+                        "public_ready": False,
                         "listeners": listeners, "checked_at": time.time(),
                         "confirmed_at": confirmed_at, "error_code": error_code, "last_error": last_error}
             if owner == "callbacks":
-                snapshot["web_origin"] = origin if verified else read_panel_oauth_origin(self.root)
+                snapshot.update(self._callback_origins())
             with self.lock:
                 if generation == service.generation and self.alive(service):
                     try:

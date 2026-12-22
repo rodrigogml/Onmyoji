@@ -134,6 +134,40 @@ def test_gateway_preserves_paths_queries_auth_body_and_tls(gateway):
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("owner", ["callbacks", "mini-apps"])
+def test_gateway_without_global_origin_forwards_host_only_for_registered_callback_gets(gateway, owner):
+    gateway.context({"public_origin": None})
+    origin = gateway.status()["http_url"]
+    local = URL(origin).raw_authority
+    callback = "/oauth/mcp/email/callback?code=example&state=example"
+
+    async def exercise():
+        async def handler(request):
+            return web.Response(text=request.headers["Host"])
+
+        async with backend(gateway, handler) as endpoint:
+            publish(gateway, endpoint, prefixes=("oauth",), owner=owner)
+            async with ClientSession(headers={"Host": "Painel.example.com:443"}) as session:
+                for method, path, expected in (
+                    ("GET", callback, "painel.example.com" if owner == "callbacks" else local),
+                    ("POST", callback, local),
+                    ("GET", "/oauth/mcp/unknown/callback", local),
+                    ("GET", "/oauth/result/session", local),
+                ):
+                    async with session.request(method, origin + path, ssl=gateway_ssl(gateway)) as response:
+                        assert response.status == 200
+                        assert await response.text() == expected
+                if owner == "callbacks":
+                    for invalid in ("bad..example.com", "painel.example.com:", "painel.example.com:65536"):
+                        async with session.get(origin + callback, headers={"Host": invalid}, ssl=gateway_ssl(gateway)) as response:
+                            assert response.status == 400
+                gateway.context({"public_origin": "https://gateway.example.com"})
+                async with session.get(origin + callback, ssl=gateway_ssl(gateway)) as response:
+                    assert await response.text() == "gateway.example.com"
+
+    asyncio.run(exercise())
+
+
 def test_gateway_preserves_redirects_multiple_cookies_and_client_isolation(gateway):
     async def exercise():
         async def handler(request):

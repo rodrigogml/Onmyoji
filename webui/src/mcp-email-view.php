@@ -22,7 +22,7 @@ $input = static function (string $name, string $label, mixed $value, int $max, b
     </label>
 <?php };
 
-$connection = static function (string $kind, array $endpoint, bool $isNew, array $account = []) use ($escape, $input, $vaults): void {
+$connection = static function (string $kind, array $endpoint, bool $isNew, array $account) use ($escape, $input, $vaults, $sectionUrl, $icon): void {
     $incoming = $kind === 'incoming';
     $choices = $incoming ? ['' => 'Sem recebimento', 'imap' => 'IMAP', 'pop3' => 'POP3'] : ['' => 'Sem envio', 'smtp' => 'SMTP'];
     $protocol = $endpoint['protocol'] ?? ($incoming && $isNew ? 'imap' : '');
@@ -59,6 +59,26 @@ $connection = static function (string $kind, array $endpoint, bool $isNew, array
             <?php $input($kind . '[username]', 'Usuário do servidor', $endpoint['username'] ?? '', 254, placeholder: 'Usar o endereço da conta'); ?>
             <?php if (($auth['mode'] ?? '') === 'oauth2') : ?>
                 <p class="mcp-email-note">OAuth configurado em <strong><?= $escape($profile) ?></strong>. Para alterar a autorização, use MCP › E-mail no configurador.</p>
+                <?php if (array_key_exists('callback_url', $auth)) : ?>
+                    <?php if ($auth['callback_url'] !== null) : ?>
+                        <?php $callbackId = 'mcp-email-callback-' . $kind . '-' . $account['name']; ?>
+                        <div class="form-field">
+                            <label for="<?= $escape($callbackId) ?>">URL de retorno OAuth esperada</label>
+                            <div class="mcp-email-callback">
+                                <input type="text" id="<?= $escape($callbackId) ?>" value="<?= $escape($auth['callback_url']) ?>" readonly spellcheck="false">
+                                <button type="button" class="primary-button secondary-button catalog-icon-button"
+                                        data-oauth-copy="<?= $escape($callbackId) ?>" title="Copiar URL de retorno" aria-label="Copiar URL de retorno"><?= $icon('copy') ?></button>
+                            </div>
+                        </div>
+                        <?php if (!$auth['redirect_matches']) : ?>
+                            <p class="mcp-email-callback-warning" role="alert">A URL desta conexão difere da esperada. Confira o cadastro no configurador e no provedor antes de autorizar.</p>
+                        <?php endif; ?>
+                    <?php endif; ?>
+                    <p class="mcp-email-note">
+                        <?= $auth['callback_url'] === null ? 'Retorno OAuth indisponível. Verifique o serviço e o endereço em' : 'Host definido em' ?>
+                        <a href="<?= $escape($sectionUrl('hosts') . '#hosts-oauth') ?>" target="_blank" rel="noopener noreferrer">Hosts da aplicação</a>.
+                    </p>
+                <?php endif; ?>
             <?php else : ?>
                 <label class="form-field">
                     <span>Perfil KeePass</span>
@@ -132,7 +152,7 @@ $editor = static function (?array $account = null) use ($dialog, $fields, $input
         $input('address', 'Endereço de e-mail', $account['address'] ?? '', 254, true);
         $input('display_name', 'Nome exibido no remetente', $account['display_name'] ?? '', 200, true);
         $input('description', 'Quando usar esta conta', $account['description'] ?? '', 240, true);
-        $connection('incoming', $account['incoming'] ?? [], $creating);
+        $connection('incoming', $account['incoming'] ?? [], $creating, $account ?? []);
         $connection('smtp', $account['smtp'] ?? [], $creating, $account ?? []);
         ?>
         <details class="mcp-email-advanced">

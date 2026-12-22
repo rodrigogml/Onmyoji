@@ -13,6 +13,7 @@ import sys
 import pytest
 
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
+from onmyoji_daemon.public_hosts import proof
 from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
 from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in
 from tests.web_chromium import run_browser_check
@@ -123,6 +124,120 @@ def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path, hosts
     assert deleted["ok"] and 'id="host-meu-painel"' not in deleted["markup"]
     assert 'id="host-tunnel-akuma"' in deleted["markup"]
     assert catalog.read()["hosts"] == {}
+
+
+def test_oauth_host_verification_is_separate_from_persisting_the_default(tmp_path, hosts_panel):
+    browser, _, base_url = hosts_panel
+    path = "/?section=hosts"
+    status, _, page = open_panel(browser, base_url, path)
+    assert status == 200
+    assert page.index("Hosts da Web UI") < page.index("OAuth e Callbacks") < page.index("Hosts das Mini Apps")
+    options = page.split('id="hosts-oauth-origin"', 1)[1].split("</select>", 1)[0]
+    assert "https://via.example.com" in options and "https://outro.example.com" in options
+    assert "notas.example.com" not in options and "externo.example.com" not in options
+    catalog = PublicHostCatalog(tmp_path)
+    csrf = csrf_from(page)
+    origin = "https://via.example.com"
+
+    def post(action, revision=0, *, expected=200, **fields):
+        code, _, body = open_panel(browser, base_url, path, {
+            "action": "hosts:oauth_" + action, "revision": str(revision), "csrf": csrf, **fields,
+        }, headers={"Accept": "application/json"})
+        assert code == expected, body
+        return json.loads(body)
+
+    assert not post("save", origin=origin, csrf="invalid", expected=403)["ok"]
+    assert not post("save", origin="https://notas.example.com", expected=422)["ok"]
+    assert not post("test", origin="", expected=422)["ok"]
+    assert not post("test", origin="https://externo.example.com", expected=422)["ok"]
+    started = post("external_start", origin=origin)
+    markup = started["markup"]
+    assert re.search(r'<option value="https://via.example.com"[^>]* selected>', markup)
+    nonce = re.search(r'name="nonce" value="([0-9a-f]{48})"', markup)[1]
+    target = proof.PREFIXES["callbacks"] + nonce
+    assert origin + target in markup
+    waiting = post("external_confirm", origin=origin, nonce=nonce, expected=422)
+    assert waiting["errorCode"] == "probe_waiting" and waiting["fragments"] == []
+    assert proof.receive(tmp_path, "callbacks", target, "GET", "via.example.com")
+    verified = post("external_confirm", origin=origin, nonce=nonce)
+    assert f'value="{origin}" data-verified="1"' in verified["markup"] and nonce not in verified["markup"]
+    assert not catalog.path.exists()
+
+    saved = post("save", origin=origin)
+    assert saved["ok"] and f'data-preferred="{origin}"' in saved["markup"]
+    assert catalog.read()["bindings"]["callbacks"]["preferred_host"] == "akuma"
+    assert post("save", origin="", expected=409)["conflict"]
+    assert not post("save", 1, expected=422)["ok"]
+    assert not post("save", 1, origin=" ", expected=422)["ok"]
+    assert catalog.resolve("callbacks")["origin"] == origin
+
+    with CloudflareManagementCatalog(tmp_path).transaction() as state:
+        state["tunnels"]["akuma"]["enabled"] = False
+    _, _, pending = open_panel(browser, base_url, path)
+    assert f'value="{origin}" disabled selected' in pending
+    assert post("save", 1, origin="")["ok"]
+    assert catalog.resolve("callbacks")["state"] == "unbound"
+    _, _, automatic = open_panel(browser, base_url, path)
+    assert re.search(r'<option value="https://outro.example.com"[^>]* selected>', automatic)
+    with CloudflareManagementCatalog(tmp_path).transaction() as state:
+        state["tunnels"]["painel-alternativo"]["enabled"] = False
+    _, _, empty = open_panel(browser, base_url, path)
+    assert "Nenhum host disponível" in empty
+    assert re.search(r'value="hosts:oauth_save"[^>]* disabled>', empty)
+
+
+def test_oauth_urls_follow_the_selection_on_desktop_tablet_and_phone(tmp_path, hosts_panel):
+    _, cookies, base_url = hosts_panel
+    catalog = PublicHostCatalog(tmp_path)
+    catalog.save("painel", 0, origin="https://direto.example.com")
+    catalog.bind("callbacks", 1, host="painel")
+    run_browser_check(tmp_path, base_url, cookies, r'''
+        await command('Page.enable');
+        await command('Page.addScriptToEvaluateOnNewDocument', {source: `
+            Object.defineProperty(navigator, 'clipboard', {value: { writeText: async text => window.copied = text }});
+        `});
+        await command('Page.navigate', {url: base + '/?section=daemon'});
+        await waitFor("document.readyState === 'complete' && document.querySelector('#daemon-runtime')", 'O portal não abriu.');
+        await evaluate(`document.querySelector('.section-link[href="?section=hosts"]').click()`);
+        await waitFor("document.querySelector('#hosts-oauth-origin')?.value === 'https://direto.example.com'", 'Preferência ausente.');
+        const choose = value => evaluate(`(() => {
+            const select = document.querySelector('#hosts-oauth-origin');
+            select.value = '${value}';
+            select.dispatchEvent(new Event('change', {bubbles: true}));
+        })()`);
+        await choose('https://via.example.com');
+        await evaluate("document.querySelectorAll('#hosts-oauth details').forEach(item => item.open = true)");
+        if (!await evaluate(`!document.querySelector('[data-oauth-warning]').hidden
+            && [...document.querySelectorAll('[data-oauth-path]')].every(link =>
+                link.textContent === 'https://via.example.com' + link.dataset.oauthPath)`)) {
+            throw Error('A prévia dos retornos ou o aviso de troca não acompanhou a seleção.');
+        }
+        await evaluate(`document.querySelector('#hosts-oauth-urls [data-oauth-copy]').click()`);
+        await waitFor("window.copied === document.querySelector('[data-oauth-path]').textContent", 'URL copiada incorretamente.');
+        await evaluate(`document.querySelector('[value="hosts:oauth_external_start"]').click()`);
+        await waitFor("document.querySelector('#hosts-oauth-link')?.textContent.startsWith('https://via.example.com/')",
+                      'O link de validação não corresponde ao host testado.');
+        for (const width of [1366, 820, 768, 320]) {
+            await command('Emulation.setDeviceMetricsOverride', {width, height:720, deviceScaleFactor:1, mobile:width < 1000});
+            await waitFor(`(() => {
+                const panel = document.querySelector('#hosts-oauth');
+                const bounds = panel.getBoundingClientRect();
+                return bounds.left >= 0 && bounds.right <= innerWidth && panel.scrollWidth <= panel.clientWidth
+                    && [...panel.querySelectorAll('button, select, code')].every(item => {
+                        const box = item.getBoundingClientRect();
+                        return box.width > 0 && box.left >= bounds.left && box.right <= bounds.right;
+                    });
+            })()`, 'O painel ultrapassou a largura ' + width);
+        }
+        await choose('https://outro.example.com');
+        if (!await evaluate("document.querySelector('[data-oauth-challenge]').hidden")) {
+            throw Error('A página preservou o desafio de um host diferente.');
+        }
+        await evaluate(`document.querySelector('[value="hosts:oauth_save"]').click()`);
+        await waitFor(`document.querySelector('#hosts-oauth-form')?.dataset.preferred === 'https://outro.example.com'`,
+                      'O painel não atualizou a preferência.');
+    ''')
+    assert catalog.resolve("callbacks")["origin"] == "https://outro.example.com"
 
 
 def test_hosts_dialogs_validate_and_refresh_at_desktop_and_mobile_widths(tmp_path, hosts_panel):

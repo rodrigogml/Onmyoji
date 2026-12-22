@@ -12,10 +12,12 @@ $tunnelsUrl = $sectionUrl('cloudflare') . '&tab=tuneis';
 $hosts = $publicHostsState['hosts'] ?? [];
 $publishedHostApps ??= [];
 $revision = (string) ($publicHostsState['revision'] ?? '');
-$fields = static function (string $action) use ($csrf, $revision, $escape): void { ?>
+$fields = static function (?string $action = null) use ($csrf, $revision, $escape): void { ?>
     <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
     <input type="hidden" name="revision" value="<?= $escape($revision) ?>">
-    <input type="hidden" name="action" value="<?= $escape('hosts:' . $action) ?>">
+    <?php if ($action !== null) : ?>
+        <input type="hidden" name="action" value="<?= $escape('hosts:' . $action) ?>">
+    <?php endif; ?>
 <?php };
 $aliasField = static function (string $id, string $name, string $value = '') use ($escape): void { ?>
     <div class="form-field">
@@ -30,6 +32,9 @@ $aliasField = static function (string $id, string $name, string $value = '') use
 <?php };
 
 foreach ([false, true] as $forApps) :
+    if ($forApps) {
+        require __DIR__ . '/public-hosts-oauth.php';
+    }
     $panelId = $forApps ? 'hosts-mini-apps' : 'hosts-catalog';
     $panelTitle = $forApps ? 'Hosts das Mini Apps' : 'Hosts da Web UI';
     $panelIcon = $forApps ? 'code' : 'globe';

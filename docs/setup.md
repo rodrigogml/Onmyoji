@@ -69,16 +69,7 @@ Se o certificado usar um nome DNS que já aponte para esse IP privado, acrescent
 
 Para publicar o painel sem abrir uma escuta na rede local, use o mesmo comando com `--listen 127.0.0.1` e um certificado que cubra `127.0.0.1` ou o nome indicado em `--lan-hostname`. Em **Túneis › Incluir túnel**, selecione a interface web da instância. O túnel usa automaticamente o HTTPS de loopback na porta do painel, inclusive quando o lançador também serve a rede local. Use **Editar**, **Testar**, o seletor de ativação e **Excluir** para administrar o túnel.
 
-Configure as origens HTTPS aceitas em `configs/web-ui/hosts.json`. Essas origens são endereços que o navegador usa para acessar a Web UI e podem ser atendidas por um túnel ou diretamente por um proxy HTTPS. Inclua a porta quando for diferente de 443. O mesmo arquivo é lido pelo proxy da Web UI e pela consulta de origem de Callbacks.
-
-```json
-{
-  "origins": ["https://akuma.exemplo.com", "https://akuma.intranet:8443"],
-  "oauth_origin": "https://akuma.exemplo.com"
-}
-```
-
-No primeiro início HTTPS com esta versão, o lançador cria o arquivo se ele estiver ausente e copia os hosts dos túneis da Web UI já ativos e provisionados. A partir daí, edite o arquivo para acrescentar ou retirar endereços. A lista controla os hosts aceitos pelo painel. O cadastro do túnel controla seu hostname de entrada, o conector e o destino.
+Em **Configurações › Geral › Hosts da aplicação**, vincule as origens HTTPS diretas à Web UI. Inclua a porta quando for diferente de 443. Os túneis destinados à interface aparecem automaticamente. Em **OAuth e Callbacks**, escolha e valide o host de retorno compartilhado pelos MCPs. O lançador continua lendo as origens antigas de `configs/web-ui/hosts.json`. [Escolha do host e compatibilidade do OAuth](integrations/mcp-oauth.md#endereços-e-requisitos)
 
 Em uma instalação existente, reinicie o lançador HTTPS para registrar a escuta de loopback. O daemon passa a usá-la na próxima revalidação do túnel.
 

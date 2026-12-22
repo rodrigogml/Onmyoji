@@ -11,6 +11,7 @@ import socket
 import ssl
 from threading import Thread
 import time
+from typing import Callable
 from urllib.parse import urlsplit
 
 from ..cloudflare_tunnel.management.catalog import BLOCKED_ORIGIN_PORTS, origin_address_allowed
@@ -111,14 +112,16 @@ def _fingerprint(host: dict) -> str:
 class HostValidation:
     """Mantém evidências por host, rota e ponto de observação."""
 
-    def __init__(self, catalog: PublicHostCatalog):
+    def __init__(self, catalog: PublicHostCatalog, *, inspect_host: Callable[[str], dict] | None = None):
         self.catalog = catalog
         self.root = catalog.root
+        # Túneis da Web UI podem ser testados antes de persistir o vínculo no catálogo.
+        self.inspect_host = inspect_host or catalog.inspect
 
     def _host(self, alias: str, service: str, revision: int) -> dict:
         if service not in proof.PREFIXES:
             raise PublicHostError("service_route_unavailable", "O serviço ainda não oferece uma rota de validação.")
-        host = self.catalog.inspect(alias)
+        host = self.inspect_host(alias)
         if type(revision) is not int or revision != host["revision"]:
             raise PublicHostError("stale_revision", "O catálogo de hosts mudou. Consulte a revisão atual.")
         if host["state"] != "configured":
@@ -133,7 +136,7 @@ class HostValidation:
 
     def _record(self, host: dict, service: str, fingerprint: str, source: str, scope: str,
                 code: str, status: int | None, observed_at: float) -> dict:
-        current = self.catalog.inspect(host["alias"])
+        current = self.inspect_host(host["alias"])
         if _fingerprint(current) != fingerprint:
             raise PublicHostError("stale_probe", "O host mudou durante o teste. Inicie outra validação.")
         result = {"service": service, "origin": host["origin"], "scope": scope, "code": code, "message": MESSAGES[code],

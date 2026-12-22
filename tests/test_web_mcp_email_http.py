@@ -85,6 +85,7 @@ def test_email_catalog_persists_changes_from_admin_forms(tmp_path: Path) -> None
             status, result = submit("create", initial_revision, **profile)
             assert status == 200 and result["fragments"] == ["portal-view"]
             assert '<tr id="mcp-email-account-suporte">' in result["markup"]
+            assert "#hosts-oauth" not in result["markup"]
             assert "POP3" in result["markup"] and "Inativa" in result["markup"]
             assert 'id="mcp-email-active-suporte" type="submit" role="switch"' in result["markup"]
             assert 'aria-checked="false" aria-label="Ativação da conta suporte"' in result["markup"]
@@ -166,7 +167,9 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
     document["accounts"]["suporte"] = {"address": "conta@example.test", "description": "Suporte", "display_name": "Suporte",
         "enabled": True, "allowed_senders": [], "readable_roots": [], "writable_roots": [], "folders": {}, "sent_copy": "server",
         "incoming": {"protocol": "imap", "host": "mail.example.test", "port": 993, "security": "tls", "username": "conta@example.test",
-                     "auth": {"mode": "password", "credential_profile": "vault", "credential_entry_path": "Email/Suporte"}}}
+                     "auth": {"mode": "oauth2", "credential_profile": "vault", "credential_entry_path": "Email/Suporte",
+                              "provider": "google", "client_id": "teste", "callback_mode": "remote",
+                              "redirect_uri": "https://anterior.example.test/oauth/mcp/email/callback"}}}
     config.save_email(document)
     (tmp_path / "configs/mcp/credentials.toml").write_text('[profiles.vault]\nvault = "interno"\n', encoding="utf-8")
     runtime = daemon_runtime_path(tmp_path)
@@ -175,6 +178,8 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
     requested_checks = []
 
     def rpc(method, params):
+        if method == "callbacks.status":
+            return {"http_ready": True, "publication": {"web_ready": True, "web_origin": "https://painel.example.test"}}
         if method == "task.check-now":
             requested_checks.append(params)
             return {"queued": 1, "existing": 0, "blocked": 0}
@@ -222,6 +227,7 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 await command('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
                 await command('Page.navigate', {url: base + '/?section=mcp-email'});
                 await waitFor(`document.readyState === 'complete' && ${select('[data-email-monitor-account="suporte"]')}`, 'A ação da conta deve aparecer.');
+                if (await evaluate("document.documentElement.hasAttribute('data-settings-modal')")) await click('[data-settings-close]');
                 if (await evaluate(`Boolean(${select('#mcp-email-check-now')})`)) throw Error('A ação depende de uma checagem ativa.');
                 await openMonitor();
                 const access = select(`${form} [name="turn_access"]`);
@@ -299,6 +305,17 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
                 await click('[data-portal-show-dialog="mcp-email-edit-suporte"]');
                 const account = '#mcp-email-edit-suporte';
                 const description = select(`${account} [name="description"]`);
+                const callback = select('#mcp-email-callback-incoming-suporte');
+                if (!await evaluate(`(() => {
+                    const field = ${callback};
+                    const dialog = ${select(account)};
+                    return field?.readOnly && !field.name && field.value === 'https://painel.example.test/oauth/mcp/email/callback' &&
+                        dialog.querySelector('a[href="?section=hosts#hosts-oauth"]') && dialog.querySelector('[role="alert"]')?.textContent.includes('difere') &&
+                        field.parentElement.scrollWidth <= field.parentElement.clientWidth;
+                })()`)) throw Error('O editor deve indicar a troca do host OAuth sem alterar a conta.');
+                await evaluate("Object.defineProperty(navigator, 'clipboard', {value: {writeText: async value => window.copied = value}})");
+                await click('[data-oauth-copy="mcp-email-callback-incoming-suporte"]');
+                await waitFor(`window.copied === ${callback}.value`, 'Copiar deve usar a URL de retorno atual.');
                 await evaluate(`${description}.value = 'Descrição em edição'`);
                 await click(`${account} [data-portal-close-dialog]`);
                 await waitFor(`${confirmation}.open`, 'Editar a conta também deve proteger as mudanças.');
@@ -311,7 +328,9 @@ def test_email_monitor_browser_edits_frequency_and_creates_reserved_schedule(tmp
         stop.set()
         server.socket.close()
         worker.join(timeout=3)
-    saved = config.email()["accounts"]["suporte"]["monitoring"]
+    account = config.email()["accounts"]["suporte"]
+    assert account["incoming"]["auth"] == document["accounts"]["suporte"]["incoming"]["auth"]
+    saved = account["monitoring"]
     assert requested_checks == [{}]
     assert saved["execution"] == {"model": "teste", "reasoning_effort": "high", "service_tier": "fast"}
     assert saved["turn_access"] == "full"

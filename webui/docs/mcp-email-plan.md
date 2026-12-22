@@ -36,7 +36,9 @@ Nos campos SMTP de cada conta, apresente **Cópia automática (Cc)** e **Cópia 
 
 ### OAuth no painel
 
-Mostre **Autorizar** junto à conexão OAuth pendente. Configure primeiro o cliente e apresente o endereço de callback registrado no broker, com ação de copiar. Abra o consentimento em nova aba. Preserve a revisão do cadastro no portal e mostre estados de autorização pendente, concluída, recusada, expirada ou cancelada. Atualize o painel ao voltar do provedor. Se o callback HTTPS da instância estiver indisponível, indique o ajuste necessário em **Publicação de Mini Apps**. O callback loopback continua disponível no configurador para um navegador na máquina da instância. [Publicação externa do daemon](../../onmyoji-daemon/docs/publicacao-externa.md)
+O editor exibe a URL esperada de cada conexão com OAuth remoto, permite copiá-la e sinaliza divergências com o perfil. Se o serviço estiver indisponível, o operador pode abrir **Hosts da aplicação › OAuth e Callbacks** em outra aba. O modo local continua disponível no configurador para um navegador na máquina da instância. [Publicação externa do daemon](../../onmyoji-daemon/docs/publicacao-externa.md)
+
+Na fase de consentimento pela Web UI, mostre **Autorizar** junto à conexão OAuth pendente e abra o consentimento em nova aba. Preserve a revisão do cadastro no portal e mostre estados de autorização pendente, concluída, recusada, expirada ou cancelada. Atualize o painel ao voltar do provedor.
 
 A fase de OAuth deve permitir guardar a configuração ainda desabilitada e recuperar a autorização de recebimento e envio separadamente. Se a configuração que identifica o vínculo mudar, peça nova autorização da conexão afetada. O navegador recebe somente o link de consentimento e o estado da operação.
 

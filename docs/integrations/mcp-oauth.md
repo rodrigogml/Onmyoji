@@ -6,7 +6,16 @@ O material TLS local do listener fica em `state/daemon/services/callbacks/tls/`.
 
 ## Endereços e requisitos
 
-Em **Daemon > Callbacks**, habilite o serviço e consulte o endereço HTTPS da Web UI. O lançador HTTPS encaminha as rotas abaixo, além de `/oauth/result/<sessionId>`, ao serviço local. Configure a origem de retorno em `oauth_origin` no arquivo `configs/web-ui/hosts.json`. Com uma única entrada em `origins`, Callbacks a sugere automaticamente. Com a lista vazia, usa o endereço HTTPS registrado pelo lançador. Quando a lista tem várias entradas, indique qual usar em `oauth_origin`. O navegador que abre o consentimento precisa alcançar o endereço, e o provedor pode exigir DNS público ou um domínio verificável. [Configuração dos hosts da Web UI](../setup.md#painel-administrativo)
+Habilite o serviço no configurador em **Daemon › Callbacks**. Na Web UI, abra **Configurações › Geral › Hosts da aplicação › OAuth e Callbacks**. O host de retorno é compartilhado pelos MCPs com OAuth remoto, mesmo quando se acessa o painel por outro domínio.
+
+1. Selecione um host HTTPS direto da Web UI ou um túnel ativo e provisionado com destino à interface da instância. Os endereços dedicados a Mini Apps ficam fora da seleção. Se houver uma única opção e nenhuma preferência anterior, o Supervisor a seleciona automaticamente.
+2. Use **Testar** para verificar a rota HTTPS até Callbacks. Quando o servidor só alcançar um endereço local, use **Validação externa**. Abra o link em um navegador de outra rede e confirme no painel em até dois minutos. O serviço verifica o recebimento do desafio e o operador confirma o uso da rede externa.
+3. Use **Salvar** para fixar a escolha. O teste não altera o vínculo salvo. Confira **Host em uso** após a próxima atualização do Supervisor. Em **URLs de retorno dos MCPs**, copie a URL do provedor e registre o mesmo endereço no perfil e no aplicativo OAuth.
+
+> [!IMPORTANT]
+> A prova pública da rota vale por 24 horas. Repita a validação quando ela vencer ou a definição do host ou a revisão do túnel mudar. Um host escolhido explicitamente permanece salvo mesmo indisponível. Nesse caso, o serviço aguarda uma prova válida para voltar a usá-lo. Conclua autorizações pendentes antes de trocar de domínio e atualize as URIs no provedor e nos perfis afetados.
+
+O lançador HTTPS encaminha as rotas abaixo, a página `/oauth/result/<sessionId>` e o desafio `/oauth/.well-known/onmyoji-host-proof/<nonce>` ao serviço local de Callbacks. A política de borda precisa permitir esses GETs e preservar o hostname. O navegador que abre o consentimento precisa alcançar o endereço, e o provedor pode exigir DNS público ou um domínio verificável. [Configuração dos hosts da Web UI](../setup.md#painel-administrativo)
 
 | Integração | Caminho da URI de retorno |
 | --- | --- |
@@ -15,11 +24,13 @@ Em **Daemon > Callbacks**, habilite o serviço e consulte o endereço HTTPS da W
 | Mercado Livre | `/oauth/mcp/mercadolivre/callback` |
 | Mercado Pago | `/oauth/mcp/mercadopago/callback` |
 
-Cadastre a URI completa no provedor e no perfil MCP com correspondência exata. A política de autenticação do painel se aplica às páginas e APIs administrativas. O callback usa o estado OAuth de sua própria sessão, com o hostname validado pelo proxy HTTPS. Ao publicar a Web UI, configure a política de borda para permitir o retorno pelas rotas de OAuth. A consulta local identifica a configuração disponível e a validação externa confirma DNS, TLS e política de borda.
+A autenticação do painel se aplica às páginas e APIs administrativas. O callback usa o estado OAuth de sua própria sessão, com o hostname validado pelo proxy HTTPS. A prova da rota confirma a chegada ao serviço. A autorização com o provedor verifica a configuração específica do aplicativo.
 
 ## Atualização e compatibilidade
 
-Perfis já cadastrados no hostname do Gateway integrado continuam autorizando no mesmo endereço enquanto o listener `oauth` e o túnel anterior estiverem disponíveis. Novos perfis recebem a sugestão da Web UI quando a origem é conhecida. Alterar a URI de um perfil existente exige registrar a nova URI no provedor. O OAuth local de E-mail continua disponível no setup.
+O catálogo guarda o alias em `bindings.callbacks.preferred_host` de `configs/public-hosts.json`. Escolher um túnel cria sua referência e o vínculo na mesma revisão. Sem preferência, uma instalação com `origins` em `configs/web-ui/hosts.json` conserva `oauth_origin` ou a origem única da lista. Várias origens antigas sem escolha exigem seleção. Na ausência desses cadastros, o lançador HTTPS ativo ainda fornece o endereço de compatibilidade. **Remover preferência** volta à resolução automática. A configuração local do E-mail permanece no setup.
+
+Quando a entrada usa o Gateway integrado, mantenha o listener `oauth` habilitado. Sem uma origem global no Gateway, somente os GETs de retorno registrados de Callbacks preservam a autoridade do pedido além das rotas de prova. Callbacks confere a origem publicada e a URI exata da sessão.
 
 Na primeira abertura do registro do Gateway após a atualização, a reserva `oauth` passa de `mini-apps` para `callbacks`, preservando habilitação ou remoção. O estado de retomada de Callbacks herda a preferência anterior de Mini Apps até ser salvo separadamente. O broker usa `state/daemon/services/callbacks/oauth/sessions.sqlite3`. O layout v9 preserva o banco ativo e seus registros ao migrar de `configs/`. Se houver bancos de Callbacks e de MiniApps, mantém o de Callbacks ativo e arquiva o de MiniApps ao lado. Tokens e referências de cofre seguem nos perfis MCP.
 
@@ -82,7 +93,7 @@ Para Banking, o aplicativo BTG precisa ser confidencial. PKCE adicional no aplic
 Os testes locais cobrem os quatro retornos por HTTPS com os adaptadores simulados e Mini Apps parado, o encaminhamento pelo hostname da Web UI, a proteção contra repetição e a transferência do listener.
 
 ```powershell
-python -B -m pytest onmyoji-daemon/tests/test_mcp_oauth_broker.py onmyoji-daemon/tests/test_miniapps_publication.py tests/test_web_panel_launcher.py -q
+python -B -m pytest onmyoji-daemon/tests/test_mcp_oauth_broker.py onmyoji-daemon/tests/test_miniapps_publication.py onmyoji-daemon/tests/test_public_hosts_oauth.py onmyoji-daemon/tests/test_callback_publication.py tests/test_web_panel_launcher.py tests/test_public_host_validation.py tests/test_web_public_hosts_http.py -q
 ```
 
 A homologação real usa o provedor e o perfil de cada integração na instância. [Diretrizes OAuth](https://www.rfc-editor.org/rfc/rfc9700.html).

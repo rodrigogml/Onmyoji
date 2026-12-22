@@ -19,6 +19,8 @@ from onmyoji_daemon.miniapps import MiniAppsGateway
 from onmyoji_daemon.public_hosts import proof, validation
 from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
 from onmyoji_daemon.public_hosts.exception import PublicHostError
+from onmyoji_daemon.public_hosts.web import perform
+from onmyoji_daemon.supervision.publication import PublicationCoordinator
 from tests.web_admin_http import tls_certificate
 from webui import start
 
@@ -36,6 +38,36 @@ def serving(server):
 
 def _client(context):
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
+
+
+def test_callbacks_proof_through_the_tls_panel_enables_the_selected_return_url(tmp_path, monkeypatch):
+    """Exercita a rota HTTPS até o listener sem uma sessão administrativa ou um Gateway."""
+    certificate, key = tls_certificate(tmp_path)
+    browser = _client(ssl.create_default_context(cafile=str(certificate)))
+    callbacks = CallbacksService(tmp_path, tmp_path / "configs/daemon/services/callbacks", 0)
+    coordinator = PublicationCoordinator(tmp_path, {}, lambda *_: None)
+    with ExitStack() as stack:
+        callbacks.start_http()
+        stack.callback(callbacks.stop_http)
+        monkeypatch.setattr(start, "ROOT", tmp_path)
+        monkeypatch.setattr(start, "CALLBACKS_HTTPS_PORT", callbacks.http_port)
+        context = start._tls_context(certificate, key)
+        panel = stack.enter_context(start._TlsProxy(("127.0.0.1", 0), context, 1, "fixture"))
+        stack.enter_context(serving(panel))
+        origin = f"https://127.0.0.1:{panel.server_port}"
+        coordinator.hosts.save("painel", 0, origin=origin)
+        perform(tmp_path, "oauth_save", {"revision": 1, "origin": origin})
+        params = {"revision": 2, "origin": origin}
+        attempt = perform(tmp_path, "oauth_external_start", params)
+        assert not coordinator._callback_origins()["web_origin"]
+        with browser.open(attempt["url"], timeout=5) as response:
+            assert response.status == 200
+        perform(tmp_path, "oauth_external_confirm", {**params, "nonce": attempt["nonce"]})
+        callbacks.rpc("callbacks.publication.update", coordinator._callback_origins())
+        assert perform(tmp_path, "list", {})["oauth"]["options"][0]["verified"] is True
+        for name in ("btg", "email", "mercadolivre", "mercadopago"):
+            result = callbacks.rpc("callbacks.oauth.callback-url", {"integration": name})
+            assert result["callbackUrl"] == f"{origin}/oauth/mcp/{name}/callback"
 
 
 def test_panel_proof_validates_tls_and_records_independent_external_receipt(tmp_path, monkeypatch):

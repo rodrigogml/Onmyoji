@@ -68,13 +68,14 @@ def test_publication_snapshot_preserves_configured_url_when_public_route_is_unav
         mini.db.close()
 
 
+@pytest.mark.parametrize("gateway_context", [True, False])
 @pytest.mark.parametrize("integration,callback", [
     ("btg", "/oauth/mcp/btg/callback"),
     ("email", "/oauth/mcp/email/callback"),
     ("mercadolivre", "/oauth/mcp/mercadolivre/callback"),
     ("mercadopago", "/oauth/mcp/mercadopago/callback"),
 ])
-def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatch, integration, callback):
+def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatch, integration, callback, gateway_context):
     """Exercita o Gateway HTTPS, as sessões reais e adaptadores simulados."""
     root = tmp_path / "instance"
     root.mkdir()
@@ -90,7 +91,8 @@ def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatc
         gateway.start_http()
         origin = "https://gateway.example.com"
         portal = "https://panel.example.com"
-        gateway.rpc("gateway.publication.context", {"public_origin": origin, "public_ready": True})
+        if gateway_context:
+            gateway.rpc("gateway.publication.context", {"public_origin": origin, "public_ready": True})
         listeners = callbacks.rpc("callbacks.publication.describe", {})["listeners"]
         assert [item["path_prefix"] for item in listeners] == ["oauth"]
         result = gateway.rpc("gateway.publication.sync", {"owner": "callbacks", "generation": "one", "listeners": listeners})
@@ -141,6 +143,11 @@ def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatc
             context = ssl.create_default_context(cafile=gateway_status["ca_file"])
             headers = {"Host": "gateway.example.com"}
             async with ClientSession(connector=TCPConnector(ssl=context)) as session:
+                if not gateway_context:
+                    for wrong_host in ("unknown.example.com", "panel.example.com"):
+                        async with session.get(origin_url + callback, params=parameters, headers={"Host": wrong_host},
+                                               allow_redirects=False) as response:
+                            assert response.status == 400
                 duplicate_state = [(key, value) for key, value in parameters.items()] + [("state", "another-state")]
                 async with session.get(origin_url + callback, params=duplicate_state, headers=headers) as response:
                     assert response.status == 400
