@@ -47,15 +47,6 @@ class WorkflowRegistry:
                 "memory-decision.md",
             ), memory),
             (Workflow(
-                "memory-learning", "memory",
-                "Quando o usuário corrigir ou rejeitar sua resposta, interpretação, sugestão, decisão ou conduta, ou determinar uma alternativa à ação proposta, "
-                "leia este workflow integralmente se ainda não estiver no contexto e aplique sua avaliação antes de prosseguir na decisão afetada. "
-                "Não espere pedido de memorização, repetição do erro ou declaração de validade futura; não dispense a avaliação por julgar antecipadamente a correção pontual. "
-                "Reaplique a cada novo sinal; avaliar pode resultar em não gravar. "
-                "Aplique também diante de preferência expressa, orientação futura, aprendizado comprovado ou pedido de manutenção da memória, e antes de criar, revisar ou excluir memória.",
-                "memory-learning.md",
-            ), memory),
-            (Workflow(
                 "data-tables-schema-authoring", "data_tables",
                 "Quando o usuário solicitar criar, alterar, corrigir ou estruturar um schema destinado exclusivamente ao serviço MCP data_tables, aplique este procedimento antes de editar a definição.",
                 "data-tables-schema-authoring.md",

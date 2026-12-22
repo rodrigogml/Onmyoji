@@ -766,6 +766,7 @@ class WebConversationRepository:
             self.attachments.drop_conversation(conversation)
             self.db.execute("DELETE FROM web_queue_receipts WHERE conversation_id=?", (conversation,))
             self.db.execute("DELETE FROM web_messages WHERE conversation_id=?", (conversation,))
+            self.store.learning.discard(gateway_id, delete=True)
             self.db.execute("DELETE FROM inbox_items WHERE chat_id=? AND origin='web'", (gateway_id,))
             self.db.execute("DELETE FROM execution_turns WHERE conversation_id=?", (gateway_id,))
             self.db.execute("DELETE FROM web_conversations WHERE id=?", (conversation,))
@@ -778,7 +779,7 @@ class WebConversationRepository:
                show_activity: bool = False, reasoning_summary: str = "none", show_execution: bool = False,
                client_creation_id: str | None = None, project_id: str | None = None,
                model: str | None = None, reasoning_effort: str | None = None, service_tier: str | None = None,
-               resolve_options: ExecutionOptions | None = None) -> dict[str, Any]:
+               resolve_options: ExecutionOptions | None = None, learning_mode: str = "") -> dict[str, Any]:
         """Cria o vínculo uma vez, com conflito se um reenvio trocar o projeto."""
         _validate_owner(owner)
         if project_id is not None:
@@ -807,6 +808,8 @@ class WebConversationRepository:
             ).fetchone():
                 # A linha do Gateway continua identificando uma conversa excluída.
                 current = self._conversation(self._owned(owner, identifier))
+                if self.store.learning.policy("chat:" + gateway_id)["mode"] != learning_mode:
+                    raise WebConversationError("idempotency_conflict", "O modo de aprendizado da conversa mudou.", current=current)
                 if current["project_id"] != project_id:
                     raise WebConversationError("idempotency_conflict", "A conversa já foi criada com outro projeto.", current=current)
                 return current
@@ -834,6 +837,8 @@ class WebConversationRepository:
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (identifier, owner, gateway_id, title, _search_key(title), now, now, auto_title, show_activity,
                  reasoning_summary, show_execution, project_id, model, reasoning_effort, service_tier))
+            if learning_mode:
+                self.store.learning.update("chat:" + gateway_id, {"mode": learning_mode}, 0)
             return self._conversation(self._owned(owner, identifier))
 
     def fork_source(self, owner: str, conversation: str, message: str) -> tuple[str, str, str]:
@@ -918,6 +923,9 @@ class WebConversationRepository:
                 WHERE m.conversation_id=:source AND m.log_only=0 AND m.state!='removed'
                   AND m.sequence<=:reply AND prompt.sequence<=:prompt ORDER BY m.sequence""",
                 {"source": source, "reply": target[0], "prompt": target[1], "thread": source_thread}).fetchall()
+            previous = self.store.learning.policy("chat:" + source_gateway)
+            if previous["mode"]:
+                self.store.learning.update("chat:" + gateway_id, {"mode": previous["mode"]}, 0)
             inbox_map: dict[str, str] = {}
             for old_inbox, role, client_id, payload_hash, text, search, state, failure, created, updated, inbox_text, turn_id, sequence, blocks, intermediate in rows:
                 new_inbox = inbox_map.get(old_inbox)
@@ -1478,7 +1486,8 @@ class WebConversationRepository:
             return None
         message, updated, inbox, old_text, old_attachments, raw_context, _ = queued
         context = json.loads(raw_context)
-        if context.get("web_separate"):
+        if context.get("web_separate") or not self.store.learning.can_append(
+                inbox, "web:" + conversation, generation, submitted):
             return None
         if any(context.get(key) != submitted.get(key) for key in ("web_execution", "web_project", "web_instructions", "web_planning")):
             return None
@@ -1690,6 +1699,7 @@ class WebConversationRepository:
             self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,payload_hash,text,text_search,state,created_at,updated_at,voice_state)
                 VALUES (?,?,?,?,'user',?,?,?,?,'pending',?,?,?)""", (conversation, self._sequence(conversation), identifier, inbox, client_message_id, fingerprint, text, _search_key(text), now, now, "requested" if reply_mode == "audio" else None))
             self.attachments.attach(identifier, identifiers)
+            self.store.learning.admit(inbox, gateway_id, generation, "web", context)
             if block_reply is not None:
                 source_block["answered"] = identifier
                 if source_block["type"] == "grid":

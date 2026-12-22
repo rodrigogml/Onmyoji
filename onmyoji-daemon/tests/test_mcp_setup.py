@@ -304,7 +304,7 @@ def test_memory_menu_cancel_search_limit_without_saving(monkeypatch, value):
 def test_memory_instruction_menu_preserves_a_concurrent_revision(monkeypatch, capsys, tmp_path):
     module = setup_module()
     config = module.McpConfiguration(tmp_path)
-    service = module.MemoryService(tmp_path)
+    service = module.MemoryAdministration(tmp_path)
     initial = {
         "applies_when": "Quando revisar os compromissos da semana.",
         "instruction": "Consulte os compromissos da agenda.",

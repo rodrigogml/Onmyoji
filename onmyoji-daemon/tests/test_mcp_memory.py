@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError
-from onmyoji_daemon.mcp.memory.service import MemoryError, MemoryService
+from onmyoji_daemon.mcp.memory.service import MemoryAdministration, MemoryError, MemoryService
 from onmyoji_daemon.mcp.memory.tools import MemoryToolRegistry
 from onmyoji_daemon.mcp.workflows import WorkflowRegistry
 
@@ -31,8 +31,8 @@ def test_configuration_has_one_enabled_state_and_bounded_search(tmp_path: Path) 
     with pytest.raises(McpConfigurationError): configuration.save_memory({"schema_version": 1, "enabled": True, "max_results": 51})
 
 
-def test_memory_has_no_lifecycle_and_delete_is_physical(tmp_path: Path) -> None:
-    service = MemoryService(tmp_path)
+def test_admin_permanent_deletion_removes_all_versions(tmp_path: Path) -> None:
+    service = MemoryAdministration(tmp_path)
     created = instruction(service)
     found = service.invoke("search_instructions", {"query": "publicar código e fazer push"})
     assert found["instructions"] == [created]
@@ -44,7 +44,7 @@ def test_memory_has_no_lifecycle_and_delete_is_physical(tmp_path: Path) -> None:
 
 
 def test_memory_requires_deliberate_writes_and_revises_in_place(tmp_path: Path) -> None:
-    service = MemoryService(tmp_path)
+    service = MemoryAdministration(tmp_path)
     with pytest.raises(MemoryError, match="confirm=true"):
         service.invoke("learn_instruction", {"applies_when": "Quando houver uma entrega validada.", "instruction": "Envie o código para o remoto.", "keywords": ["entrega", "código", "remoto"]})
     created = instruction(service)
@@ -60,7 +60,7 @@ def test_registry_publishes_memory_tools_only_when_enabled(tmp_path: Path) -> No
     assert registry.definitions() == []
     enable(tmp_path)
     definitions = MemoryToolRegistry(configuration).definitions()
-    assert {item["name"] for item in definitions} == {"memory.search_instructions", "memory.get_instruction", "memory.list_instructions", "memory.learn_instruction", "memory.revise_instruction", "memory.delete_instruction"}
+    assert {item["name"] for item in definitions} == {"memory.search_instructions", "memory.get_instruction", "memory.list_instructions"}
     search = next(item for item in definitions if item["name"] == "memory.search_instructions")
     assert "antes de" in search["description"].casefold() and "usuário" in search["description"].casefold()
     assert search["input_schema"]["properties"]["limit"] == {"type": "integer", "minimum": 1, "maximum": 50, "default": 50}
@@ -68,7 +68,7 @@ def test_registry_publishes_memory_tools_only_when_enabled(tmp_path: Path) -> No
 
 def test_workflow_search_variants_match_words_without_filtering_by_domain(tmp_path: Path) -> None:
     """Valida os limites lexicais que exigem reformulação e avaliação do escopo."""
-    service = MemoryService(tmp_path)
+    service = MemoryAdministration(tmp_path)
     todoist = service.invoke("learn_instruction", {
         "applies_when": "Quando apresentar tarefas na revisão diária do Todoist.",
         "instruction": "Agrupe as tarefas por projeto e preserve as tarefas sem prazo.",
@@ -89,7 +89,7 @@ def test_workflow_search_variants_match_words_without_filtering_by_domain(tmp_pa
 
 def test_keyword_normalization_and_revision_keep_the_current_rule_identity(tmp_path: Path) -> None:
     """Confirma os campos retornados para o procedimento de revisão integral."""
-    service = MemoryService(tmp_path)
+    service = MemoryAdministration(tmp_path)
     created = service.invoke("learn_instruction", {
         "applies_when": "Quando preparar a revisão diária do Todoist.",
         "instruction": "Agrupe as tarefas por projeto e preserve as tarefas sem prazo.",
@@ -116,10 +116,13 @@ def test_memory_workflows_are_published_only_when_memory_is_enabled(tmp_path: Pa
     workflows = WorkflowRegistry(configuration)
     definition = workflows.definitions()[0]
     assert definition["name"] == "workflows.read"
-    assert definition["input_schema"]["properties"]["id"]["enum"] == ["miniapps-operations", "memory-decision", "memory-learning"]
+    assert definition["input_schema"]["properties"]["id"]["enum"] == ["miniapps-operations", "memory-decision"]
     instructions = workflows.developer_instructions()
     assert instructions and "memory-decision" in instructions and "workflows.read" in instructions
-    for identifier in ("memory-decision", "memory-learning"):
+    assert "memory-learning" not in instructions
+    with pytest.raises(ValueError):
+        workflows.call("workflows.read", {"id": "memory-learning"})
+    for identifier in ("memory-decision",):
         content = workflows.call("workflows.read", {"id": identifier})
         expected = (workflows.resources / f"{identifier}.md").read_text(encoding="utf-8").strip()
         assert content == {"id": identifier, "module": "memory", "content": expected}

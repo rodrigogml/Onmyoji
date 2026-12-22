@@ -2740,3 +2740,34 @@ button.chat-changed-file:is(:hover, :focus-visible) {
     display: none;
 }
 .chat-sticker { display: block; inline-size: min(10rem, 100%); max-block-size: 10rem; object-fit: contain; }
+
+[data-chat-menu][data-only-learning] > :not([data-chat-menu-action="learning"]) { display: none; }
+.chat-learning {
+    width: min(29rem, calc(100vw - 2rem));
+    max-height: 85dvh;
+    box-sizing: border-box;
+    border: 1px solid var(--border-strong);
+    border-radius: 1rem;
+    padding: 1.25rem;
+    background: var(--surface, Canvas);
+    color: var(--text, CanvasText);
+}
+.chat-learning::backdrop { background: rgb(0 0 0 / .5); }
+.chat-learning h2 { font-size: 1.12rem; margin: 0 0 1rem; }
+.chat-learning p, .chat-learning details { font-size: .9rem; line-height: 1.5; }
+.chat-learning details > div { max-height: 30dvh; overflow: auto; }
+.chat-learning details label { display: flex; gap: .5rem; align-items: center; margin: .5rem 0; }
+.chat-learning-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+[data-chat-learning-open] { position: relative; }
+[data-chat-learning-open]::after {
+    content: ""; width: .4rem; height: .4rem; border-radius: 50%;
+    position: absolute; bottom: .24rem; right: .22rem; background: #149674;
+}
+[data-chat-learning-open][data-mode="manual"]::after { background: #9962d2; }
+[data-chat-learning-open]:is([data-mode="isolated"],[data-mode="off"])::after { background: #858d99; }
+@media (max-width: 400px) {
+    [data-chat-live] .chat-compose-row:has([data-chat-learning-open]:not([hidden])) .chat-compose-tools { gap: .12rem; }
+    [data-chat-live] .chat-compose-row:has([data-chat-learning-open]:not([hidden])) .chat-icon-button {
+        width: clamp(1.82rem, 9.5vw, 2.25rem); min-width: 0; padding: .15rem;
+    }
+}

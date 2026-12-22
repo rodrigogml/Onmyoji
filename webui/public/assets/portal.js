@@ -43,10 +43,17 @@ import { initializeDaemon } from './daemon-controls.js';
         return false;
     }
 
-    discardDialog.addEventListener('close', () => {
+    // Resolva a escolha no envio. Um segundo Escape pode reabrir o diálogo antes do evento close.
+    discardDialog.addEventListener('submit', (event) => {
+        event.preventDefault();
         const dialog = discardTarget;
+        const choice = event.submitter?.value || 'keep';
         discardTarget = undefined;
-        if (discardDialog.returnValue === 'discard' && dialog?.open) dialog.close();
+        discardDialog.close(choice);
+        if (choice === 'discard' && dialog?.open) dialog.close();
+    });
+    discardDialog.addEventListener('close', () => {
+        if (!discardDialog.open) discardTarget = undefined;
     });
     document.addEventListener('portal:form-ready', ({ target }) => rememberDialogValues(target));
     const fittedDialogSelector = 'dialog[data-portal-fit-viewport][open]';

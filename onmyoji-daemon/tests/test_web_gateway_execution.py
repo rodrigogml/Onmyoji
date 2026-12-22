@@ -2123,6 +2123,7 @@ def test_web_attachments_only_turn_passes_raster_and_document_separately(web_gat
 @pytest.mark.parametrize(("recorded", "transcribe"), [(True, True), (True, False), (False, True)])
 def test_audio_only_web_turn_uses_voice_transcription_and_keeps_original(web_gateway, monkeypatch, request, recorded, transcribe):
     gateway, app = web_gateway
+    gateway.learning.queue.configuration.save_memory({"schema_version": 1, "enabled": True, "max_results": 7})
     owner = "7" * 64
     chat = gateway.store.web_create(owner)["id"]
     encoded = io.BytesIO()
@@ -2178,6 +2179,9 @@ def test_audio_only_web_turn_uses_voice_transcription_and_keeps_original(web_gat
     instruction = next(params["developerInstructions"] for method, params in app.calls if method == "thread/start")
     assert "web_voice_note representa uma mensagem falada do operador" in instruction
     assert gateway.store.web_history(owner, chat)["messages"][0].get("voice_note_ids", []) == notes
+    voice, state = gateway.database.execute("SELECT voice,state FROM learning_inputs WHERE chat=?", ("web:" + chat,)).fetchone()
+    assert state == "pending"
+    assert voice == ("Texto transcrito automaticamente." if recorded and transcribe else None)
     if transcribe:
         assert context["transcription"] == {"status": "available", "text": "Texto transcrito automaticamente.", "automatic": True}
     else:

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/execution-settings|/options|/transcribe|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser|/stop|/resume-queue)?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/execution-settings|/options|/learning|/transcribe|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser|/stop|/resume-queue)?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 const WEB_TASKS_PATH = '~\A/api/tasks(?:/(?:settings|preview|dictation|tags|folders(?:/[a-f0-9]{32}|/inbox)?|[a-f0-9]{32}(?:/(?:run|postpone|complete|reopen|resolve))?))?\z~D';
@@ -188,7 +188,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $browserSettings = $path === '/api/browser/settings';
     $browser = $browserSettings || str_ends_with($path, '/browser');
     $methods = match (true) {
-        $executionSettings, $browser => ['GET', 'POST'],
+        $executionSettings, $browser, $path === '/api/conversations/learning' => ['GET', 'POST'],
         $turnControl => ['POST'],
         $transcription => ['POST'],
         $path === '/api/tasks' => ['GET', 'POST'],
@@ -226,6 +226,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         || ($message && preg_match('/\A(?:(?:export=1&)?activity_before=[1-9][0-9]{0,15}|change=[A-Za-z0-9_-]{16,64})\z/D', $query) === 1)
         || ($path === '/api/conversations/options' && (in_array($query, ['refresh=1', 'attachments=1'], true)
             || preg_match('/\Aextensions=1(?:&refresh=1)?(?:&project=[A-Za-z0-9_-]{16,64})?\z/D', $query) === 1))
+        || ($path === '/api/conversations/learning' && preg_match('/\A(?:conversation|project)=[A-Za-z0-9_-]{16,64}\z/D', $query) === 1)
         || ($usage && $query === 'details=1')
         || ($codexSettings && $query === 'diagnostics=1')
         || $path === '/api/tasks'
@@ -290,7 +291,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
             $resume = true;
         }
     }
-    if (!$usage && !$executionSettings && !$codexSettings && !$codexLogin && !$tasks && !$browserSettings && !webConversationsConfigured($root)) {
+    if (!$usage && !$executionSettings && !$codexSettings && !$codexLogin && !$tasks && !$browserSettings && $path !== '/api/conversations/learning' && !webConversationsConfigured($root)) {
         webConversationsError(503, 'service_unavailable');
     }
     try {

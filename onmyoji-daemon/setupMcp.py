@@ -56,7 +56,7 @@ from onmyoji_daemon.mcp.google import GoogleError, GoogleService
 from onmyoji_daemon.mcp.google.oauth import authorize as authorize_google
 from onmyoji_daemon.mcp.spotify import SpotifyError, SpotifyService
 from onmyoji_daemon.mcp.spotify.oauth import authorize as authorize_spotify
-from onmyoji_daemon.mcp.memory import MemoryError, MemoryService
+from onmyoji_daemon.mcp.memory import MemoryError
 from onmyoji_daemon.mcp.memory.service import MemoryAdministration
 from onmyoji_daemon.mcp.data_tables.administration import SchemaAdministration
 from onmyoji_daemon.mcp.btg.configuration import BtgConfigurationError, DEFAULT_SCOPES, MONITOR_DEFAULTS, validate_profile as validate_btg_profile

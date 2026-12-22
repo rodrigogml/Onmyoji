@@ -337,6 +337,25 @@ def test_new_during_tts_suppresses_old_voice_delivery(laboratory, monkeypatch):
     assert not any(b"Resposta antiga" in row["content"] for row in api.files)
 
 
+def test_learning_controls_require_private_owner_and_active_message(laboratory):
+    gateway, _, _ = laboratory()
+    gateway.learning.queue.configuration.save_memory({"schema_version": 1, "enabled": True, "max_results": 7})
+    gateway._open_config("9")
+    token, session = next(iter(gateway.config_sessions.items()))
+
+    def choose(action, *, owner=9, offset=0):
+        gateway._callback({"id": action, "data": f"cfg:{token}:{action}", "from": {"id": owner},
+                           "message": {"message_id": session["message_id"] + offset,
+                                       "chat": {"id": 9, "type": "private"}}})
+
+    choose("learning")
+    choose("learn-manual")
+    assert gateway.store.learning.options("9")["mode"] == "manual"
+    choose("learn-off", owner=99)
+    choose("learn-auto", offset=1)
+    assert gateway.store.learning.options("9")["mode"] == "manual"
+
+
 def test_execution_preferences_changed_by_config_form_a_next_turn_barrier(laboratory, monkeypatch):
     gw, client, api = laboratory()
     barrier_seen = threading.Event(); original = gw._can_steer

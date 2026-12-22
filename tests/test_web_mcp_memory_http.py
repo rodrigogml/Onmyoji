@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from onmyoji_daemon.mcp.memory import MemoryService
+from onmyoji_daemon.mcp.memory.service import MemoryAdministration
 from tests.test_web_conversations_http import panel, request
 from tests.web_admin_http import csrf_from, create_admin, new_browser, sign_in
 
@@ -31,7 +31,7 @@ def memory_panel(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     with panel(php, tmp_path, monkeypatch) as (base, server):
-        yield base, server, MemoryService(tmp_path)
+        yield base, server, MemoryAdministration(tmp_path)
 
 
 def test_memory_admin_configuration_and_method_boundary(tmp_path, monkeypatch):

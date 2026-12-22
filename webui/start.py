@@ -75,7 +75,7 @@ PWA_PATHS = {
 CODEX_API_PATTERN = re.compile(r"/api/codex/[a-z0-9]+(?:-[a-z0-9]+)*")
 CONVERSATION_ID = r"[A-Za-z0-9_-]{16,64}"
 CONVERSATION_PATTERN = re.compile(
-    rf"/api/conversations(?:/execution-settings|/options|/transcribe|/{CONVERSATION_ID}"
+    rf"/api/conversations(?:/execution-settings|/options|/learning|/transcribe|/{CONVERSATION_ID}"
     rf"(?:/messages(?:/{CONVERSATION_ID}(?:/(?:queue|resume|read))?)?"
     rf"|/attachments(?:/{CONVERSATION_ID})?|/planning-questions/{CONVERSATION_ID}/answer|/fork/{CONVERSATION_ID}|/browser|/stop|/resume-queue)?)?"
 )

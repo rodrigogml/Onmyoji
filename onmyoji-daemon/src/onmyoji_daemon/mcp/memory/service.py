@@ -14,40 +14,26 @@ class MemoryError(ValueError):
 class MemoryService:
     """Executa operações globais ou vinculadas ao projeto da sessão."""
 
-    def __init__(self, root: Path, *, max_results: int = 50, project: str | None = ""):
-        self.store = MemoryStore(root, project=project)
+    def __init__(self, root: Path, *, max_results: int = 50, project: str = ""):
+        self.store = MemoryStore(root, project=project or "")
         self.max_results = max_results
 
-    @staticmethod
-    def _confirmed(arguments: dict[str, Any]) -> None:
-        if arguments.get("confirm") is not True:
-            raise MemoryError("A escrita exige confirm=true depois de aplicar o workflow de memória.")
-
-    def invoke(
-        self, operation: str, arguments: dict[str, Any], *, expected_revision: str | None = None,
-    ) -> dict[str, object]:
+    def invoke(self, operation: str, arguments: dict[str, Any]) -> dict[str, object]:
         try:
             if operation == "search_instructions":
                 limit = arguments.get("limit", self.max_results)
-                if not isinstance(limit, int) or not 1 <= limit <= 50: raise MemoryError("limit deve estar entre 1 e 50.")
+                if type(limit) is not int or not 1 <= limit <= 50:
+                    raise MemoryError("limit deve estar entre 1 e 50.")
                 return self.store.search(arguments.get("query"), limit)
             if operation == "get_instruction":
                 item = self.store.inspect(arguments.get("id"))
                 return item if self.store.project is None else {"instruction": item["instruction"]}
             if operation == "list_instructions":
                 limit, offset = arguments.get("limit", 20), arguments.get("offset", 0)
-                if not isinstance(limit, int) or not 1 <= limit <= 100 or not isinstance(offset, int) or offset < 0: raise MemoryError("Paginação inválida.")
+                if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 2**31:
+                    raise MemoryError("Paginação inválida.")
                 return self.store.list(limit, offset)
-            self._confirmed(arguments)
-            if operation == "learn_instruction": return self.store.learn(arguments.get("applies_when"), arguments.get("instruction"), arguments.get("keywords"))
-            if operation == "revise_instruction":
-                return self.store.revise(
-                    arguments.get("id"), arguments.get("applies_when"), arguments.get("instruction"),
-                    arguments.get("keywords"), expected_revision=expected_revision,
-                )
-            if operation == "delete_instruction":
-                return self.store.delete(arguments.get("id"), expected_revision=expected_revision)
-            raise MemoryError("Operação de memória indisponível.")
+            raise MemoryError("A memória do agente é somente leitura.")
         except MemoryStoreError as error:
             raise MemoryError(str(error)) from error
 
@@ -56,4 +42,22 @@ class MemoryAdministration(MemoryService):
     """Serviço local do operador, sem registro de ferramentas MCP."""
 
     def __init__(self, root: Path, *, max_results: int = 50):
-        super().__init__(root, max_results=max_results, project=None)
+        self.store = MemoryStore(root, project=None)
+        self.max_results = max_results
+
+    def invoke(
+        self, operation: str, arguments: dict[str, Any], *, expected_revision: str | None = None,
+    ) -> dict[str, object]:
+        if operation not in ("learn_instruction", "revise_instruction", "delete_instruction"):
+            return super().invoke(operation, arguments)
+        if arguments.get("confirm") is not True:
+            raise MemoryError("A operação administrativa exige confirm=true.")
+        try:
+            if operation == "delete_instruction":
+                return self.store.delete(arguments.get("id"), expected_revision=expected_revision)
+            fields = arguments.get("applies_when"), arguments.get("instruction"), arguments.get("keywords")
+            if operation == "learn_instruction":
+                return self.store.learn(*fields)
+            return self.store.revise(arguments.get("id"), *fields, expected_revision=expected_revision)
+        except MemoryStoreError as error:
+            raise MemoryError(str(error)) from error

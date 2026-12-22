@@ -508,11 +508,23 @@
         });
 
         dialog.addEventListener('close', () => {
-            if (panel.hidden) element('tab-configuracoes').focus({ preventScroll: true });
-            else if (opener?.isConnected) opener.focus({ preventScroll: true });
-            if (refreshOnClose) void changed(null, opener.dataset.memoryOpen);
+            if (dialog.open) return;
             requestNumber = undefined;
+            const origin = opener;
+            const identifier = origin.dataset.memoryOpen;
             form.reset();
+            if (refreshOnClose) void changed(null, identifier);
+            const restore = () => {
+                if (dialog.open || document.querySelector('dialog:modal') || opener !== origin) return;
+                const target = panel.hidden ? element('tab-configuracoes') : origin.isConnected ? origin
+                    : panel.querySelector(`[data-memory-open="${CSS.escape(identifier)}"]`);
+                target?.focus({ preventScroll: true });
+            };
+            restore();
+            // O foco só volta à lista depois que os dois diálogos saem da camada modal.
+            requestAnimationFrame(() => {
+                if (document.activeElement === document.body) restore();
+            });
         });
         // A aba pode mudar pelo histórico enquanto o diálogo ainda está aberto.
         new MutationObserver(() => {
@@ -534,6 +546,141 @@
         };
     }
 
+    function learning(root, element) {
+        const scope = element('scope'), mode = element('mode'), save = element('save-policy');
+        const status = element('learning-status'), pending = element('pending');
+        let data, offset = 0, busy = false;
+        async function send(fields) {
+            const response = await fetch('/api/conversations/learning', {
+                method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000),
+                headers: {'Content-Type': 'application/json', 'X-CSRF-Token': root.dataset.memoryCsrf},
+                body: JSON.stringify(fields)
+            });
+            const result = await response.json().catch(() => null);
+            if (!response.ok || !result) throw new Error(result?.error?.message || 'Verifique se o Gateway está disponível e tente novamente.');
+            return result;
+        }
+        function hint() {
+            element('mode-hint').textContent = ({
+                auto: 'O que ocorrer primeiro dispara a análise quando a conversa estiver livre, a pausa configurada ou 10 novos turnos.',
+                manual: 'Aguarda a ação Analisar agora, inclusive após o arquivamento.',
+                off: 'Permite consultar regras e descarta aprendizado pendente. Reativar só inclui novos turnos.',
+                isolated: 'Descarta pendências, impede consultas à memória e inicia um contexto limpo ao entrar e sair deste modo.'
+            })[mode.value || data.settings.mode];
+        }
+        function chosen() {
+            return scope.value ? data.projects.find(p => p.id === scope.value) : data.settings;
+        }
+        function display() {
+            const selected = chosen();
+            mode.options[0].disabled = mode.options[0].hidden = !scope.value;
+            mode.value = selected.mode;
+            element('defaults').hidden = !!scope.value;
+            element('delay').value = data.settings.delay;
+            for (const name of ['archive', 'review', 'shortcut']) element(name).checked = data.settings[name];
+            hint();
+        }
+        function node(parent, tag, text, className) {
+            const child = document.createElement(tag);
+            if (text !== undefined) child.textContent = text;
+            if (className) child.className = className;
+            parent.append(child);
+            return child;
+        }
+        function card(item) {
+            const body = item.change, action = {create:'Criar', revise:'Revisar', revoke:'Revogar'}[body.action];
+            const box = node(pending, 'article', undefined, 'memory-learning-card');
+            node(box, 'h4', action + ' · ' + (body.scope ? item.project_name : 'Toda a instância'));
+            node(box, 'p', item.title + ' · ' + new Date(item.created * 1000).toLocaleString('pt-BR'), 'form-field-hint');
+            node(box, 'blockquote', body.quote);
+            node(box, 'p', body.reason);
+            if (item.current) node(box, 'p', 'Regra vigente — ' + item.current.applies_when + ' ' + item.current.instruction +
+                ' · ' + item.current.keywords.join(' · '), 'form-field-hint');
+            const fields = {};
+            if (body.action !== 'revoke') {
+                for (const [key, label] of Object.entries({applies_when:'Quando aplicar', instruction:'Instrução', keywords:'Palavras-chave, uma por linha'})) {
+                    const control = node(node(box, 'label', label, 'form-field'), 'textarea');
+                    control.rows = key === 'applies_when' ? 2 : 4;
+                    control.value = key === 'keywords' ? body[key].join('\n') : body[key];
+                    fields[key] = control;
+                }
+            }
+            if (item.stale) node(box, 'p', 'A regra mudou. Descarte esta sugestão e revise a versão atual.', 'memory-error');
+            const actions = node(box, 'div', undefined, 'memory-actions');
+            const approve = node(actions, 'button', body.action === 'revoke' ? 'Aprovar revogação' : 'Aprovar e salvar', 'primary-button');
+            const reject = node(actions, 'button', 'Rejeitar', 'primary-button secondary-button');
+            approve.disabled = !!item.stale;
+            approve.type = reject.type = 'button';
+            const decide = action => run(async () => {
+                const edit = action === 'approve' && body.action !== 'revoke' ? {
+                    applies_when: fields.applies_when.value, instruction: fields.instruction.value,
+                    keywords: fields.keywords.value.split('\n').map(k => k.trim()).filter(Boolean)
+                } : undefined;
+                await send({action, id: item.id, revision: item.revision, edit});
+                await proposals();
+                message(status, action === 'approve' ? 'Alteração aplicada.' : 'Sugestão rejeitada.');
+            });
+            approve.onclick = () => decide('approve');
+            reject.onclick = () => decide('reject');
+        }
+        async function proposals() {
+            let page = await send({action: 'pending', offset});
+            if (offset && !page.items.length) {
+                offset = 0;
+                page = await send({action:'pending', offset});
+            }
+            element('pending-heading').textContent = 'Sugestões para revisar (' + page.total + ')';
+            pending.replaceChildren();
+            if (!page.total) node(pending, 'p', 'Nenhuma sugestão pendente.', 'form-field-hint');
+            page.items.forEach(card);
+            element('before').hidden = !offset;
+            element('after').hidden = offset + page.items.length >= page.total;
+        }
+        async function run(work) {
+            if (busy) return;
+            busy = true;
+            save.disabled = scope.disabled = true;
+            message(status, 'Consultando o Gateway…');
+            try {
+                await work();
+                if (status.textContent === 'Consultando o Gateway…') message(status, data.enabled ? '' : 'O MCP de memória está desativado.');
+            } catch (error) {
+                message(status, error.message);
+            } finally {
+                busy = false;
+                save.disabled = scope.disabled = !data;
+            }
+        }
+        function fill(response) {
+            data = response;
+            const selected = scope.value;
+            scope.replaceChildren(new Option('Instância', ''));
+            for (const p of data.projects) scope.add(new Option(p.name, p.id));
+            if (data.projects.some(p => p.id === selected)) scope.value = selected;
+            display();
+        }
+        const reload = () => run(async () => {
+            fill(await send({action:'settings'}));
+            await proposals();
+        });
+        save.onclick = () => run(async () => {
+            const settings = {mode:mode.value};
+            if (!scope.value) {
+                settings.delay = Number(element('delay').value);
+                for (const name of ['archive','review','shortcut']) settings[name] = element(name).checked;
+            }
+            fill(await send({action:'save', revision:chosen().revision, project:scope.value || null, settings}));
+            await proposals();
+            message(status, 'Preferências salvas.' + (data.enabled ? '' : ' O MCP de memória está desativado.'));
+        });
+        mode.onchange = () => { if (data) hint(); };
+        scope.onchange = () => { if (data) display(); };
+        element('reload-policy').onclick = reload;
+        element('before').onclick = () => run(() => { offset -= 20; return proposals(); });
+        element('after').onclick = () => run(() => { offset += 20; return proposals(); });
+        return reload;
+    }
+
     function synchronize() {
         const root = document.querySelector('[data-mcp-memory]');
         if (mounted?.root === root) return;
@@ -546,12 +693,15 @@
         const loadCatalog = catalog(element, request);
         const settingsPanel = element('panel-configuracoes');
         const catalogPanel = element('panel-memorias');
+        const learningPanel = element('panel-aprendizado');
+        const loadLearning = learning(root, element);
         const loadActive = () => {
-            if (settingsPanel.hidden) loadCatalog();
+            if (!learningPanel.hidden) void loadLearning();
+            else if (settingsPanel.hidden) loadCatalog();
             else loadSettings();
         };
         const observer = new MutationObserver(loadActive);
-        for (const panel of [settingsPanel, catalogPanel]) observer.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+        for (const panel of [settingsPanel, catalogPanel, learningPanel]) observer.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
         mounted = { root, observer };
         loadActive();
     }

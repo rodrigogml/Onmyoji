@@ -592,6 +592,12 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         from .mcp.browser.service import BrowserService
 
         self.browser = BrowserService(self)
+        from .mcp.memory.learning import Learning
+
+        self.learning = Learning(self)
+        from .mcp.memory.session import Sessions
+
+        self.memory_sessions = Sessions(self)
 
     def _initialize_persistence(self, settings: Settings) -> None:
         """Migra sob posse exclusiva; nenhum cliente externo foi aberto ainda."""
@@ -833,6 +839,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             self._start_execution_state()
             from .web_conversations.service import start_web_conversations
             self._web_conversations = start_web_conversations(self)
+            if self.settings.app_server_enabled:
+                self.learning.thread.start()
             if self.api:
                 threading.Thread(target=self._owner_commands_watch, daemon=True).start()
             threading.Thread(target=self._notification_watch, daemon=True).start()
@@ -1374,7 +1382,9 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         browser = getattr(self, "browser", None)
         browser_config, browser_revision = browser.thread_configuration(conversation, generation) \
             if browser is not None else (None, None)
-        contextual = project is not None or instructions is not None or browser_config is not None
+        sessions = getattr(self, "memory_sessions", None)
+        memory, memory_revision, clean = sessions.prepare(conversation, generation) if sessions else (None, "", False)
+        contextual = project is not None or instructions is not None or browser_config is not None or memory is not None
         context_hash = ""
         if contextual:
             settings = [str(workspace), self.settings.approval, self.settings.sandbox]
@@ -1382,6 +1392,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 settings.extend((model, goal_options.get("reasoning_effort"), goal_options.get("service_tier"), execution_id))
             if browser_revision:
                 settings.append(browser_revision)
+            if memory_revision:
+                settings.append(memory_revision)
             context_hash = hashlib.sha256(json.dumps(settings).encode("utf-8")).hexdigest()
         tool_revision = ":web-input-v6"
         contract = f"{bundle.baseline_hash}{':' + context_hash if context_hash else ''}{tool_revision}"
@@ -1393,6 +1405,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         }
         if browser_config is not None:
             params["config"]["mcp_servers"] = {"onmyoji_browser": browser_config}
+        if sessions:
+            sessions.configure(params, memory)
         if project is not None:
             sandbox_execution = f"goal-{execution_id}" if goal_options is not None and execution_id is not None else execution_id
             policy = self._app_sandbox_policy(workspace, execution_id=sandbox_execution)
@@ -1413,13 +1427,15 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if row is None:
             raise DeliverySuppressed("A conversa Web não pertence mais à geração selecionada.")
         previous, previous_contract = row
+        if clean and resume_thread:
+            raise DeliverySuppressed("O isolamento exige uma nova thread.")
         if resume_thread and previous != resume_thread:
             raise CodexProtocolError("A thread da execução interrompida mudou.", kind="not_sent")
         previous_contextual = bool(previous_contract and previous_contract.count(":") == 2)
         notification_thread = previous_contract == WEB_NOTIFICATION_THREAD
         verify_context = contextual or previous_contextual
         has_current_tools = (previous_contract or "").endswith(tool_revision)
-        migrate_tools = bool(previous and not has_current_tools)
+        migrate_tools = bool(previous and (not has_current_tools or clean))
         if previous and (resume_thread or not migrate_tools):
             try:
                 self._pause_saved_web_goal(client, conversation, generation, previous)
@@ -1451,7 +1467,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             raise CodexProtocolError("Codex App Server não retornou uma thread Web.")
         with self.database_lock:
             seed = self.database.execute("SELECT notification FROM web_conversations WHERE gateway_id=?", (conversation,)).fetchone()
-        if migrate_tools or seed and seed[0]:
+        if not clean and (migrate_tools or seed and seed[0]):
             items = recent_conversation_items(self.store.web, conversation)
             if items:
                 client.request("thread/inject_items", {"threadId": identifier, "items": items})
@@ -1477,6 +1493,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             ).rowcount
             if not changed:
                 raise DeliverySuppressed("A conversa Web mudou durante a associação da thread.")
+            self.database.execute("DELETE FROM learning_boundaries WHERE chat=? AND generation=?", (conversation, generation))
             if predecessor:
                 self.database.execute("INSERT OR IGNORE INTO web_tool_predecessors VALUES (?,?)",
                                       (conversation, predecessor))
@@ -1495,23 +1512,31 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         browser_config, browser_revision = browser.thread_configuration(str(chat_id), generation) \
             if browser is not None and context.source_trust in {"OWNER", "AUTHORIZED_USER"} else (None, None)
         tool_contract = f"{bundle.baseline_hash}:telegram-tools-v4:{self.settings.busy_input_policy}:{int(self.capabilities.supports('steering'))}:{int(self.capabilities.supports('subagents'))}"
+        sessions = getattr(self, "memory_sessions", None)
+        memory, memory_revision, clean = sessions.prepare(str(chat_id), generation, allowed=(
+            context.source_trust == "OWNER" and self._conversation_kind(str(chat_id)) == "private"
+            and not notification)) if sessions else (None, "", False)
+        if memory_revision:
+            tool_contract += f":memory={memory_revision}"
         if browser_revision:
             tool_contract += f":browser={browser_revision}"
         self._execution_local.thread_contract = tool_contract
         with self.database_lock:
             row = self.database.execute("SELECT codex_thread_id, instruction_baseline_hash FROM conversations WHERE chat_id=? AND generation=?", (str(chat_id), generation)).fetchone()
         thread_id = str(row[0]) if row and row[0] else ""
-        if notification and notification["thread_policy"] == "new":
+        if clean or notification and notification["thread_policy"] == "new":
             thread_id = ""
         revised = bool(thread_id and str(row[1] or "") != tool_contract)
         params = {"cwd": str(self.settings.project), "approvalPolicy": self.settings.approval, "sandbox": self.settings.sandbox, "developerInstructions": bundle.text}
         if browser_config is not None:
             params["config"] = {"mcp_servers": {"onmyoji_browser": browser_config}, "thread_unload_delay_secs": 1}
+        if sessions:
+            sessions.configure(params, memory)
         model, _effort = self._execution_preferences(chat_id)
         if model: params["model"] = model
         if thread_id:
             try:
-                if revised and (browser_revision or ":browser=" in (row[1] or "")):
+                if revised and (browser_revision or memory_revision or ":browser=" in (row[1] or "") or ":memory=" in (row[1] or "")):
                     self._unload_web_thread(client, thread_id)
                 resume = {"threadId": thread_id, **params}
                 if notification:
@@ -1551,6 +1576,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         with self.database_lock:
             if generation != self._generation(chat_id): raise DeliverySuppressed("Conversa reiniciada durante a criação da thread.")
             if not notification:
+                self.database.execute("DELETE FROM learning_boundaries WHERE chat=? AND generation=?", (str(chat_id), generation))
                 self.database.execute("UPDATE conversations SET codex_thread_id=?, instruction_baseline_hash=?, updated_at=? WHERE chat_id=? AND generation=?", (thread_id, tool_contract, time.time(), str(chat_id), generation)); self.database.commit()
         return thread_id
 
@@ -2296,6 +2322,11 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             raise DeliverySuppressed("O controle pertence a uma geração encerrada.")
         models, efforts = self._config_execution_choices(session, settings)
         effective = dict(settings)
+        if self._conversation_kind(str(chat_id)) == "private" and self.store.learning.epoch():
+            with self.database_lock:
+                effective["learning"] = self.store.learning.options(str(chat_id))
+                session["learning_revision"] = effective["learning"]["revision"]
+                session["learning_history"] = [entry["id"] for entry in effective["learning"]["history"][:8]]
         effective["owner_model"] = settings["owner_model"] or settings["initial_model"]
         effective["owner_effort"] = settings["initial_effort"] if settings["owner_effort"] is None else settings["owner_effort"]
         if page == "efforts":
@@ -2348,7 +2379,25 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             rows = [[{"text": "💭 Pensamentos", "callback_data": f"cfg:{token}:thoughts"}]]
             if voice_available: rows.append([{"text": ("🔊 Respostas em áudio" if settings["reply_mode"] == "audio" else "💬 Respostas em texto"), "callback_data": f"cfg:{token}:audio"}])
             rows.append([{"text": "⚙️ Execução", "callback_data": f"cfg:{token}:execution"}])
+            if settings.get("learning"):
+                rows.append([{"text": "📖 Aprendizado", "callback_data": f"cfg:{token}:learning"}])
             rows.append([{"text": "Fechar", "callback_data": f"cfg:{token}:close"}]); return "Configurações do bot", {"inline_keyboard": rows}
+        if thoughts == "learning" and settings.get("learning"):
+            current = settings["learning"]
+            labels = {"": "Herdar", "auto": "Automático", "manual": "Manual", "off": "Desligado", "isolated": "Isolado"}
+            rows = [[{"text": ("✓ " if current["override"] == mode else "") + label,
+                      "callback_data": f"cfg:{token}:learn-{mode or 'inherit'}"}] for mode, label in labels.items()]
+            title = (f"Aprendizado · {labels[current['mode']]}\n{current['pending']} turno(s) aguardando análise. "
+                     f"{current['expired']} expirado(s). Conteúdo disponível por até 7 dias.\n"
+                     "Desligar descarta pendências. Isolar também limpa o contexto. Revise as sugestões no painel Web.")
+            if current["mode"] in ("manual", "auto"):
+                if current["pending"]:
+                    rows.append([{"text": "Analisar agora", "callback_data": f"cfg:{token}:learn-run"}])
+                for index, item in enumerate(current["history"][:8]):
+                    when = time.strftime("%d/%m %H:%M", time.localtime(item["at"]))
+                    rows.append([{"text": f"Analisar histórico · {when}", "callback_data": f"cfg:{token}:learn-old-{index}"}])
+            rows.append([{"text": "‹ Voltar", "callback_data": f"cfg:{token}:back"}])
+            return title, {"inline_keyboard": rows}
         if thoughts == "execution":
             model = settings["owner_model"] or "Padrão do Codex"
             effort = settings["owner_effort"] or "Padrão do modelo"
@@ -2385,6 +2434,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             incoming_generation = getattr(self._input_local, "generation", None)
             if incoming_generation is not None and incoming_generation != generation: return
             settings = self._conversation_settings(chat_id)
+            if self._conversation_kind(str(chat_id)) == "private" and self.store.learning.epoch():
+                settings["learning"] = self.store.learning.options(str(chat_id))
         token = secrets.token_urlsafe(8)
         text, keyboard = self._config_keyboard(token, settings, voice_available=self.settings.voice_enabled)
         started = time.monotonic()
@@ -2435,11 +2486,38 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             self._diagnostic("config.close", conversation=str(chat_id), message_id=session["message_id"])
             return True
         if action == "models-loading": return True
-        if action not in {"thoughts", "share", "delete", "back", "audio", "execution", "models", "efforts", "model", "effort", "execution-reset"} and not action.startswith(("page-", "model-", "effort-")):
+        if action not in {"thoughts", "share", "delete", "back", "audio", "execution", "models", "efforts", "model", "effort", "execution-reset", "learning"} and not action.startswith(("page-", "model-", "effort-", "learn-")):
             self._close_config_with_error(chat_id, token, session, action, "Opção de configuração inválida."); return True
         try:
             settings = self._conversation_settings(chat_id)
-            if action == "audio":
+            if action == "learning" or action.startswith("learn-"):
+                chat = str(chat_id)
+                sender = callback.get("from", {}).get("id")
+                if (self._conversation_kind(chat) != "private" or sender not in self.contacts.owners()
+                        or callback.get("message", {}).get("message_id") != session["message_id"]):
+                    raise DeliverySuppressed("Controle indisponível.")
+                page = "learning"
+                with self.database_lock, self.database:
+                    queue = self.store.learning
+                    link = queue.binding(chat)
+                    if not queue.epoch() or not link or link["generation"] != generation:
+                        raise DeliverySuppressed("Sessão encerrada.")
+                    if action == "learn-run":
+                        queue.request(chat)
+                    elif action.startswith("learn-old-"):
+                        index = action.removeprefix("learn-old-")
+                        history = session.get("learning_history", [])
+                        if not index.isdigit() or not 0 <= int(index) < len(history):
+                            raise DeliverySuppressed("Seleção indisponível.")
+                        queue.request(chat, [history[int(index)]])
+                    elif action != "learning":
+                        mode = action.removeprefix("learn-")
+                        queue.update("chat:" + chat, {"mode": "" if mode == "inherit" else mode},
+                                     session.get("learning_revision"))
+                self.learning.wake.set()
+                if action == "learn-run" or action.startswith("learn-old-"):
+                    self._ephemeral(chat_id, "Análise solicitada. Revise as sugestões em Memória › Aprendizado.")
+            elif action == "audio":
                 mode = "text" if settings["reply_mode"] == "audio" else "audio"
                 if mode == "audio" and not self.settings.voice_enabled: raise RuntimeError("Respostas em áudio não estão configuradas para esta instância.")
                 now = time.time(); expiry = now + self.settings.voice_auto_off_minutes * 60 if mode == "audio" else None

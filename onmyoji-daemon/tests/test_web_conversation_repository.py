@@ -2147,7 +2147,8 @@ def test_private_upload_download_and_discard_are_owner_scoped(store, tmp_path, w
             assert status == 202 and body["message"]["attachments"] == [staged["attachment"]]
             listing = request("GET", path)[2]
             assert listing["attachments"] == [staged["attachment"]]
-            assert listing["limits"] == {"max_files": 10, "max_file_bytes": 32, "max_batch_bytes": 40}
+            assert listing["limits"] == {"max_files": 10, "max_file_bytes": 32, "max_batch_bytes": 40,
+                                      "max_audio_bytes": 32, "max_audio_seconds": 0}
             assert request("DELETE", item_path)[0] == 409
             assert request("GET", item_path, owner=OTHER)[0] == 404
             status, headers, content = request("GET", item_path)

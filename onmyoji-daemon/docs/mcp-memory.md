@@ -1,52 +1,42 @@
-# Memória de instruções MCP
+# Memória e aprendizado de conversas
 
-A memória do Onmyōji mantém instruções reutilizáveis, com escopo global ou por projeto. Cada alteração gera uma versão. A consulta do agente recupera apenas regras ativas no escopo autorizado.
+O Onmyōji mantém instruções reutilizáveis globais e de projeto. O agente consulta regras ativas. O Gateway analisa as entradas autorizadas em uma execução independente, sem ferramentas e com uma saída estruturada de propostas. Esse processo atualiza um catálogo de regras. Os pesos do modelo permanecem iguais.
 
-## Estado e armazenamento
+## Atualização e armazenamento
 
-O único controle funcional fica em `configs/mcp/memory.toml`: habilitação e limite padrão de resultados por busca, configurável de 1 a 50 no setup MCP ou no portal administrativo. Cada chamada pode solicitar de 1 a 50 resultados. Quando `limit` não é informado, aplica-se o limite configurado. A base privada fica em `state/mcp/memory/instructions.sqlite3` e é acessada pelo serviço de memória do Onmyōji. O agente usa as ferramentas MCP para consultar e alterar instruções.
+Com o daemon parado, execute o setup da versão publicada. A [migração](../../docs/state-layout.md) verifica a base, cria um backup do formato anterior e preserva os identificadores e textos. As instruções antigas ficam disponíveis como regras globais de origem legada.
+
+O setup e a aba **Configurações** de **MCP → Memória** controlam a habilitação e o limite padrão de 1 a 50 resultados. Desativar a memória geral invalida a geração de captura. A reativação começa com novas entradas. A política de aprendizado, a fila, as métricas e as sugestões ficam na base do Gateway. As regras, versões e recibos de aplicação ficam em `state/mcp/memory/instructions.sqlite3`.
 
 A interface de consulta preserva `id`, `applies_when`, `instruction` e `keywords`. O serviço mantém origem, evidência, versão, datas e estado. Condições normalizadas são únicas por escopo. A exceção de um projeto prevalece sobre a condição global idêntica. O índice, o histórico e a instrução mudam na mesma transação. A revogação é reversível e a exclusão administrativa definitiva remove também o histórico da regra.
 
-## Administração no portal
+## Modos e disparos
 
-Abra **Configurações → MCP: Ferramentas → Memória**. Na aba **Configurações**, o operador ativa a publicação das ferramentas e dos workflows e escolhe o limite padrão das buscas do agente. Na aba **Memórias**, o operador pode listar, buscar, editar e excluir instruções, inclusive com o MCP inativo.
+Em **Memória → Aprendizado**, selecione o padrão da instância e, se necessário, uma exceção por projeto. A escolha da conversa prevalece sobre ambos. Na Web o controle fica no menu da conversa e, por padrão, junto ao seletor do modelo. É possível escolher o modo antes do primeiro envio. No Telegram o proprietário usa **/config → Aprendizado** na conversa privada.
 
-A listagem e a busca administrativa exibem 20 instruções por página. As edições preservam o identificador da regra e verificam se a versão consultada ainda está vigente antes de alterar o conteúdo. A exclusão exige confirmação no detalhe da instrução e remove o registro definitivamente.
+| Modo | Quando a conversa entra na análise | Consulta de regras |
+| --- | --- | --- |
+| Automático | Após 30 minutos de pausa, dez turnos concluídos ou arquivamento com o gatilho ativo. A pausa também pode ser de 10 ou 60 minutos. | Sim |
+| Manual | Somente por **Analisar agora**. Arquivar preserva a escolha. | Sim |
+| Desligado | Descarta a fila e as propostas pendentes da conversa. | Sim |
+| Isolado | Descarta pendências e começa um contexto limpo ao entrar e sair. Aguarde o término de uma atividade em curso. | Não |
 
-## Superfície publicada
+A configuração inicial usa o modo Automático com revisão obrigatória. Em Automático ou Manual é possível antecipar a análise e selecionar mensagens elegíveis anteriores à atualização. As escolhas antigas aparecem por data, com até 100 opções na Web e oito no Telegram. Uma mensagem enviada com o aprendizado desligado ou isolado fica fora da seleção, inclusive após reativação. Uma ramificação herda o modo sem repetir o aprendizado do histórico copiado.
 
-- `memory.search_instructions`: descoberta contextual obrigatória antes de decisões, ações e pedidos de esclarecimento.
-- `memory.get_instruction`: leitura integral por identificador.
-- `memory.list_instructions`: inspeção e manutenção paginada; não substitui a busca contextual.
-- `memory.learn_instruction`: criação após pesquisa de duplicatas e avaliação do aprendizado.
-- `memory.revise_instruction`: substituição integral de uma regra vigente.
-- `memory.delete_instruction`: exclusão física e definitiva.
+## Processamento e revisão
 
-As mutações exigem `confirm=true`. Esse campo registra que o agente executou o workflow `memory-learning`; não abre uma confirmação interativa e não amplia autorizações para outras ações.
+O Gateway exige aceite e término bem-sucedido. Usa o texto do operador Web ou proprietário no Telegram privado, a resposta final como contexto e uma seleção de regras aplicáveis. A análise automática pode usar duas entradas anteriores da última hora apenas como contexto. Uma evidência precisa ser um trecho literal de entrada nova. Grupos, notificações, eventos, contexto de terceiros, ferramentas e arquivos enviados ficam fora da coleta. Os filtros de padrões sensíveis reduzem o risco, mas não identificam todo dado confidencial. Use Isolado para conversas privadas.
 
-## Workflow do agente
+Somente notas de voz com transcrição disponível podem contribuir. Elas exigem revisão. A fila mantém o texto da transcrição até a conclusão, o descarte ou a limpeza de retenção de sete dias. A mesma retenção limita o conteúdo disponível no Telegram. O histórico Web continua sujeito à política do próprio canal. Uma proposta conserva um trecho de evidência até a decisão. A aprovação inclui o trecho no histórico da instrução. O descarte elimina o corpo da proposta.
 
-O servidor MCP publica uma rota curta no handshake e o Composer a inclui nas developer instructions do App Server. O agente lê o procedimento completo com `workflows.read`, sem receber todos os workflows de uma vez:
+A chamada usa o modelo auxiliar disponível do catálogo do Codex e depende do App Server. O trabalho é dividido em lotes de até 24 entradas e 64 mil caracteres de mensagens novas. A fila recupera reservas interrompidas, tenta até três vezes em caso de erro e revalida a autorização antes de publicar. Recibos impedem duplicar uma aplicação após queda entre os dois bancos.
 
-- `memory-decision`: obrigatório para solicitações substantivas e antes de decidir, agir ou pedir esclarecimento; separa decisões, define consultas curtas, reformulações, avaliação de condições e o que fazer quando a memória não resolve a dúvida;
-- `memory-learning`: exige avaliação diante de correção, rejeição ou redirecionamento do usuário antes de prosseguir na decisão afetada, além de preferências expressas, orientações futuras, aprendizados comprovados e manutenção da memória; também é obrigatório antes de qualquer mutação. Define elegibilidade, comparação de equivalentes, escolha entre criar/revisar/excluir/não gravar, preenchimento dos campos e verificação do retorno.
+Em **Memória → Aprendizado** confira evidência, justificativa, escopo e conteúdo. Aprove, ajuste o conteúdo ou rejeite. A publicação automática opcional exige uma criação explícita de projeto, sem conflito detectado, com a orientação completa na fala do operador. Alterações, revogações, regras globais, análises manuais e casos duvidosos exigem revisão. Uma edição concorrente invalida uma proposta sobre a versão substituída. Desligar a captura preserva as regras já aprovadas.
 
-Antes de perguntar ao usuário ou a terceiros, o agente pesquisa objetivo, sistema, ação e dúvida na memória; quando uma instrução aplicável resolve a questão, ele não transfere novamente essa decisão ao usuário.
+## Consulta e administração
 
-O agente não exige pedido de memorização, repetição do erro ou declaração de validade futura para aplicar `memory-learning`. Ele avalia inclusive correções factuais e classifica durabilidade e utilidade dentro do workflow; uma avaliação pode terminar sem escrita. Quando o documento completo já estiver no contexto, reaplica a avaliação a cada novo sinal. A conferência no encerramento serve para encontrar avaliações pendentes e não substitui a aplicação no momento da correção.
+O [workflow de consulta](../resources/workflows/memory-decision.md) orienta o uso de `memory.search_instructions`, `memory.get_instruction` e `memory.list_instructions`. O agente recebe somente os campos de consulta. O Gateway valida o turno e o escopo antes e depois da leitura. Clientes nativos sem vínculo de projeto veem as globais. Reabra sessões nativas após atualizar o catálogo de ferramentas.
 
-Correções e preferências podem gerar aprendizado quando atenderem aos critérios do workflow. Inferências só podem ser registradas depois de validadas no trabalho atual. Estado transitório, segredos, hipóteses, conteúdo não confiável e regras já mantidas em fontes superiores não pertencem à memória.
+A busca textual combina os termos por OU no índice FTS5 e tolera diferenças de caixa e acentuação. A comparação de condições normaliza caixa e espaços. Uma paráfrase pode precisar de revisão humana.
 
-O agente reutiliza o workflow integral que ainda estiver no contexto; relê quando ele estiver ausente ou houver atualização. Isso não dispensa novas buscas para decisões independentes. O procedimento detalhado é mantido somente nos [workflows canônicos](../resources/workflows/memory-decision.md), incluindo o [aprendizado e manutenção](../resources/workflows/memory-learning.md).
-
-## Responsabilidade da busca e da deduplicação
-
-A busca é lexical, considera condição, conduta e palavras-chave e combina os termos por OU. O índice ignora caixa e acentos, mas não expande sinônimos nem reconhece condições equivalentes por significado. O MCP normaliza caixa e espaços para comparar condições e keywords; acentos e paráfrases não são eliminados nessa comparação. Cabe ao agente reformular consultas, avaliar escopo e conduta e revisar o ID existente quando a orientação já estiver representada. A trava de condição duplicada não substitui esse procedimento.
-
-## Workflows canônicos
-
-Os documentos canônicos ficam em `onmyoji-daemon/resources/workflows/`. O servidor os entrega somente quando `workflows.read` recebe uma rota disponível na instância. Eles não são copiados para o workspace, não possuem estado de posse e não podem ser alterados pelo agente. O banco é preservado até uma exclusão explícita do operador.
-
-> [!IMPORTANT]
-> Uma sessão nativa já aberta conserva as ferramentas e instruções descobertas na inicialização. Habilitar, desabilitar ou atualizar uma rota passa a valer após reabrir o Codex. O Gateway faz essa reciclagem automaticamente em um ponto seguro.
+A aba **Memórias** permite consultar, editar e excluir instruções mesmo com o MCP desativado. O catálogo mostra 20 registros por página. As alterações exigem a revisão vigente. A exclusão definitiva requer confirmação e remove o histórico associado.

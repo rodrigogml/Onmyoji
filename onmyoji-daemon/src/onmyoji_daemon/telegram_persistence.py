@@ -32,7 +32,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 36
+SCHEMA_VERSION = 37
 
 # Uma ação explícita de meta tem sua própria retomada e não consome a fila pausada.
 _QUEUE_READY = """NOT EXISTS (
@@ -87,6 +87,9 @@ class GatewayStore:
         self.project_settings = None
         self.queue_limits = None
         self.web = WebConversationRepository(self)
+        from .mcp.memory.learning_queue import LearningQueue
+
+        self.learning = LearningQueue(self)
 
     @staticmethod
     def validate_schema(database: sqlite3.Connection) -> None:
@@ -263,6 +266,12 @@ class GatewayStore:
                     gateway_id TEXT PRIMARY KEY REFERENCES web_conversations(gateway_id) ON DELETE CASCADE,
                     generation INTEGER NOT NULL, revision TEXT NOT NULL, execution_id TEXT NOT NULL)""")
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (36,?)", (time.time(),))
+
+            if version <= 36:
+                from .mcp.memory.learning_queue import migrate as migrate_learning
+
+                migrate_learning(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (37,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -555,6 +564,8 @@ class GatewayStore:
         self.db.execute("INSERT OR REPLACE INTO gateway_checkpoints VALUES ('global_sequence',?)", (str(global_sequence),))
         priority = 0 if origin in {"telegram", "web"} else 1
         self.db.execute("UPDATE inbox_items SET origin=?,priority=?,global_sequence=? WHERE id=?", (origin, priority, global_sequence, identifier))
+        if origin == "telegram" and not receipt and not (source or "").startswith("telegram-response:"):
+            self.learning.admit(identifier, conversation, generation, origin, context)
         if receipt:
             self.db.execute("INSERT INTO notification_receipts(inbox_id,event_id,received_at,envelope) VALUES (?,?,?,?)", (identifier, receipt["event_id"], receipt["received_at"], json.dumps(receipt["envelope"], ensure_ascii=False)))
             logged = receipt
@@ -851,6 +862,8 @@ class GatewayStore:
                 if row[3] == "turn/steer" and row[8] == "web" and row[4] == "terminal":
                     self.web.finish_steered_input(row[0], row[1])
                 self.db.execute("UPDATE ingress_updates SET state='done',updated_at=? WHERE source_key=(SELECT source_key FROM inbox_items WHERE id=?) AND state='uncertain'", (time.time(), row[0]))
+                if row[4] == "terminal":
+                    self.learning.complete(row[1])
             if state == "uncertain" and not confirmed:
                 self.db.execute("UPDATE execution_turns SET state='uncertain',result=? WHERE execution_id=? AND state!='terminal'", (reason or "input_unknown", row[1]))
 
@@ -931,6 +944,9 @@ class GatewayStore:
                         failure = web_failure_code or "turn_failed"
                     self.web.finish(execution, state="failed", failure_code=failure)
 
+            if result in {"completed", "completed_silent"}:
+                self.learning.complete(execution)
+
     def fail_input(self, inbox: str, reason: str) -> None:
         with self.lock, self.db:
             self.db.execute("UPDATE inbox_items SET state='failed',failure_reason=? WHERE id=? AND state IN ('pending','running')", (reason, inbox))
@@ -968,6 +984,7 @@ class GatewayStore:
     def reset(self, conversation: str, generation: int, source: str | None = None) -> None:
         """Invalida fila e entregas sem declarar trabalho antigo concluído."""
         with self.lock, self.db:
+            self.learning.discard(conversation, delete=True)
             key = "private_prompt:" + conversation
             prompt = self.db.execute("SELECT value FROM gateway_checkpoints WHERE key=?", (key,)).fetchone()
             if prompt and json.loads(prompt[0]).get("generation") == generation:
@@ -1007,9 +1024,9 @@ class GatewayStore:
         """
         cutoff = (time.time() if now is None else now) - 7 * 86400
         with self.lock, self.db:
+            self.learning.purge(cutoff)
             ingress = self.db.execute("UPDATE ingress_updates SET payload=NULL WHERE state IN ('done','failed','cancelled') AND created_at<? AND payload IS NOT NULL", (cutoff,)).rowcount
             inbox = self.db.execute("UPDATE inbox_items SET text='',turn_context='{}',attachment_ids='[]',structured_content='{}' WHERE state IN ('done','failed','cancelled') AND created_at<? AND (text!='' OR structured_content!='{}')", (cutoff,)).rowcount
             self.db.execute("UPDATE gateway_deliveries SET payload=NULL WHERE state IN ('sent','suppressed','failed') AND updated_at<? AND COALESCE(cleanup_state,'done')='done'", (cutoff,))
             self.db.execute("UPDATE execution_turns SET terminal_text=NULL,terminal_parts=NULL WHERE state='terminal' AND delivery_state IN ('done','suppressed') AND completed_at<?", (cutoff,))
         return {"ingress": ingress, "inbox": inbox}
-

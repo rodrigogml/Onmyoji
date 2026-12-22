@@ -3,6 +3,7 @@ import { renderResponseBlocks } from './chat-response-blocks.js';
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatGoals } from './chat-goals.js';
 import { bindTurnControls } from './chat-turn-controls.js';
+import { bindLearning } from './chat-learning.js';
 import { bindPlanningQuestions } from './chat-planning.js';
 import { bindChatSkills } from './chat-skills.js';
 import { bindChatProjects } from './chat-projects.js';
@@ -218,10 +219,19 @@ export function initializeChat(chat) {
         writeStorage(planningKey(thread), planning ? 'true' : null);
     }
 
+    function learningKey(project) {
+        return `onmyoji.chat.learning.${chat.dataset.chatDraftScope}.new.${project || ''}`;
+    }
+
+    function selectLearning(thread, mode) {
+        thread.learningMode = mode;
+        writeStorage(learningKey(thread.record.project_id), mode || null);
+    }
+
     function draftFor(project) {
         if (!drafts.has(project)) {
             drafts.set(project, { draft: readStorage(legacyDraftKey(undefined, project)) ?? '', attachmentDraft: [],
-                record: { project_id: project || null } });
+                learningMode: readStorage(learningKey(project)) || '', record: { project_id: project || null } });
         }
         return drafts.get(project);
     }
@@ -550,7 +560,8 @@ export function initializeChat(chat) {
         showChatFeedback(listFeedback, catalogueFailure, 'error');
         listRetry.hidden = !catalogueFailure;
         listRetry.disabled = loadingList;
-        conversationMenu.disabled = !active || Boolean(active.mutating || active.sending || active.recoveringDraft);
+        conversationMenu.disabled = active ? Boolean(active.mutating || active.sending || active.recoveringDraft) : !learning.available(draft);
+        learning.sync(draft);
         modelShortcut.disabled = active ? conversationMenu.disabled || isArchived : Boolean(draft.sending);
         archiveAction.hidden = isArchived;
         restoreAction.hidden = !isArchived;
@@ -1602,6 +1613,11 @@ export function initializeChat(chat) {
 
     function openDraft(project = projects.defaultProject()) {
         closeConversationMenu();
+        const url = new URL(location.href);
+        if (url.searchParams.has('conversation')) {
+            url.searchParams.delete('conversation');
+            window.history.replaceState(window.history.state, '', url);
+        }
         saveSelection(closedSelection);
         if (newDraft.sending || attachments.recorder.active(newDraft)) clearSelection();
         else selectDraft(project);
@@ -1646,6 +1662,7 @@ export function initializeChat(chat) {
         const project = draft.record.project_id;
         const body = {
             client_creation_id: draft.creationId,
+            ...(draft.learningMode ? {learning_mode: draft.learningMode} : {}),
             ...(project ? { project_id: project } : {}),
             ...draft.executionPreferences,
         };
@@ -1660,6 +1677,7 @@ export function initializeChat(chat) {
         if (shouldOpen && archivedCatalogue) changeCatalogue(false, false);
         forgetDraftText(draft);
         selectPlanning(draft, false);
+        selectLearning(draft, '');
         drafts.delete(project || '');
         if (newDraft === draft) newDraft = draftFor(project || '');
         adopt?.(thread);
@@ -2440,6 +2458,7 @@ export function initializeChat(chat) {
         connectionMessage,
         projectDefaults: projects.defaults,
     });
+    const learning = bindLearning(chat, composerThread, request, syncControls, selectLearning);
     modelShortcut.addEventListener('click', () => {
         if (!modelShortcut.disabled) openModel(composerThread());
     });
@@ -2519,6 +2538,7 @@ export function initializeChat(chat) {
     const exportConversation = bindConversationExport(chat, () => active && readConversationForExport(endpoint(active), request));
     const closeConversationMenu = bindConversationMenu(chat, {
         export: exportConversation,
+        learning: () => learning.open(),
         rename: openRename,
         files: () => setFilesOpen(true),
         model: () => { if (active && !active.mutating) openModel(active); },

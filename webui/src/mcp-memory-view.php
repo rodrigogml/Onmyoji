@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-$memoryTabs = ['configuracoes' => 'Configurações', 'memorias' => 'Memórias'];
+$memoryTabs = ['configuracoes' => 'Configurações', 'memorias' => 'Memórias', 'aprendizado' => 'Aprendizado'];
 $memoryUrl = $sectionUrl('mcp-memory');
 ?>
 <div class="memory-workspace scheduler-tabset" data-mcp-memory data-memory-csrf="<?= $escape($csrf) ?>" data-portal-tabs>
@@ -26,7 +26,7 @@ $memoryUrl = $sectionUrl('mcp-memory');
                     </label>
                     <div class="memory-activation-details">
                         <p id="memory-config-state" hidden>Estado salvo <strong id="memory-enabled-state"></strong></p>
-                        <p class="form-field-hint" id="memory-activation-hint">Disponibiliza ao agente as ferramentas de memória e os workflows de decisão e aprendizado. Você pode consultar e editar as memórias nas duas condições.</p>
+                        <p class="form-field-hint" id="memory-activation-hint">Permite que o agente consulte instruções salvas. Ao desativar, as análises pendentes são canceladas. A administração das memórias permanece disponível.</p>
                     </div>
                     <label class="form-field" for="memory-max-results">
                         <span>Limite padrão de resultados</span>
@@ -51,6 +51,44 @@ $memoryUrl = $sectionUrl('mcp-memory');
                     <button id="memory-save-settings" type="submit" class="primary-button" disabled>Salvar configurações</button>
                 </footer>
             </form>
+        <?php }); ?>
+    </div>
+
+    <div class="memory-tab-content" id="memory-panel-aprendizado" role="tabpanel" aria-labelledby="memory-tab-aprendizado"
+         data-portal-panel="aprendizado"<?= $memoryTab === 'aprendizado' ? '' : ' hidden' ?>>
+        <?php $renderContentPanel('memory-learning', 'settings', 'Aprendizado por conversa', static function (): void { ?>
+            <div class="form-fields memory-learning-fields">
+                <p class="form-field-hint">A análise usa uma chamada separada ao modelo. Só entram mensagens permitidas do operador e o contexto necessário para interpretar a tarefa.</p>
+                <label class="form-field">Aplicar a<select id="memory-scope"><option value="">Instância</option></select></label>
+                <label class="form-field">Modo<select id="memory-mode">
+                    <option value="">Herdar da instância</option>
+                    <option value="auto">Automático</option>
+                    <option value="manual">Manual</option>
+                    <option value="off">Desligado</option>
+                    <option value="isolated">Isolado</option>
+                </select></label>
+                <p class="form-field-hint" id="memory-mode-hint"></p>
+                <div id="memory-defaults" class="form-fields">
+                    <label class="form-field">Pausa para análise automática<select id="memory-delay">
+                        <option value="10">10 minutos</option><option value="30">30 minutos</option><option value="60">1 hora</option>
+                    </select></label>
+                    <label class="switch-field">Antecipar a análise ao arquivar<input id="memory-archive" type="checkbox" role="switch"></label>
+                    <label class="switch-field">Revisar antes de salvar no automático<input id="memory-review" type="checkbox" role="switch"></label>
+                    <small class="form-field-hint">Sem revisão, apenas novas preferências explícitas do projeto e sem conflito podem ser salvas automaticamente. Análises manuais, alterações e regras globais sempre passam pela revisão.</small>
+                    <label class="switch-field">Atalho ao lado de Modelo<input id="memory-shortcut" type="checkbox" role="switch"></label>
+                </div>
+                <div class="memory-actions">
+                    <button type="button" id="memory-save-policy" class="primary-button" disabled>Salvar preferências</button>
+                    <button type="button" id="memory-reload-policy" class="primary-button secondary-button">Atualizar</button>
+                </div>
+                <p id="memory-learning-status" role="status" class="form-field-hint"></p>
+                <h3 id="memory-pending-heading">Sugestões para revisar</h3>
+                <div id="memory-pending"></div>
+                <div class="memory-actions">
+                    <button type="button" class="primary-button secondary-button" id="memory-before" hidden>Anterior</button>
+                    <button type="button" class="primary-button secondary-button" id="memory-after" hidden>Próxima</button>
+                </div>
+            </div>
         <?php }); ?>
     </div>
 

@@ -190,5 +190,7 @@ def test_memory_settings_and_catalog_browser(tmp_path: Path, monkeypatch) -> Non
                 'A configuração gravada deve ser restaurada depois de navegar.');
         """)
 
-    assert McpConfiguration(tmp_path).memory() == {"schema_version": 1, "enabled": False, "max_results": 7}
+    saved = McpConfiguration(tmp_path).memory()
+    assert len(saved.pop("learning_epoch")) == 32
+    assert saved == {"schema_version": 1, "enabled": False, "max_results": 7}
     assert memory.invoke("list_instructions", {})["total"] == 20

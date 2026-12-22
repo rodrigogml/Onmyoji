@@ -83,7 +83,7 @@ def test_mcp_contributions_use_the_same_availability_as_the_composer(tmp_path):
     configuration.save_memory({"schema_version": 1, "enabled": True, "max_results": 5})
     contributions = McpInstructionRegistry(configuration).contributions()
     assert [item.source for item in contributions] == ["workflows-mcp"]
-    assert "memory-learning" in contributions[0].content
+    assert "memory-learning" not in contributions[0].content and "memory-decision" in contributions[0].content
 
 
 def test_telegram_mcp_instructions_follow_the_same_lifecycle_as_its_tools(tmp_path):

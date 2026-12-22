@@ -8,6 +8,8 @@ import json
 from math import isfinite
 import os
 from pathlib import Path
+import re
+import secrets
 import tempfile
 import tomllib
 from typing import Any, Callable, ContextManager
@@ -128,13 +130,13 @@ def empty_eccovox() -> dict[str, Any]:
 
 
 def empty_memory() -> dict[str, Any]:
-    """Modelo simples da memória de instruções, sem perfis ou ciclo de vida."""
+    """Configuração de disponibilidade e consulta do MCP de memória."""
     return {"schema_version": 1, "enabled": False, "max_results": 50}
 
 
 def memory_configuration_revision(document: dict[str, Any]) -> str:
     """Identifica os controles vigentes da memória para uma gravação condicional."""
-    values = [document[key] for key in empty_memory()]
+    values = [document[key] for key in empty_memory()] + [document.get("learning_epoch", "")]
     return hashlib.sha256(json.dumps(values, default=str).encode("utf-8")).hexdigest()
 
 
@@ -572,8 +574,14 @@ class McpConfiguration:
     def save_memory(self, data: dict[str, Any], *, expected_revision: str | None = None) -> None:
         self.validate_memory(data)
         with McpReconciliation(self.root).configuration_update() as mark_pending:
-            if expected_revision is not None and memory_configuration_revision(self.memory()) != expected_revision:
+            current = self.memory()
+            if expected_revision is not None and memory_configuration_revision(current) != expected_revision:
                 raise MemoryConfigurationConflict("As configurações da memória mudaram. Consulte os valores atuais antes de salvar.")
+            epoch = current.get("learning_epoch")
+            if current["enabled"] and not data["enabled"]:
+                epoch = secrets.token_hex(16)
+            if epoch:
+                data["learning_epoch"] = epoch
             mark_pending()
             self._save(self.memory_path, self._render_memory(data))
 
@@ -683,6 +691,8 @@ class McpConfiguration:
         except (KeyError, McpConfigurationError): return False
 
     def memory_tool_available(self) -> bool:
+        if os.environ.get("ONMYOJI_MEMORY_SESSION") == "isolated":
+            return False
         try: return self.memory().get("enabled") is True
         except McpConfigurationError: return False
 
@@ -1048,6 +1058,9 @@ class McpConfiguration:
     def validate_memory(data: dict[str, Any]) -> None:
         if type(data.get("schema_version")) is not int or data["schema_version"] != 1 or type(data.get("enabled")) is not bool:
             raise McpConfigurationError("Configuração da memória MCP inválida.")
+        if "learning_epoch" in data and (not isinstance(data["learning_epoch"], str)
+                                          or not re.fullmatch("[a-f0-9]{32}", data["learning_epoch"])):
+            raise McpConfigurationError("Geração de memória inválida.")
         if type(data.get("max_results")) is not int or not 1 <= data["max_results"] <= 50:
             raise McpConfigurationError("O limite de resultados da memória deve estar entre 1 e 50.")
 
@@ -1160,7 +1173,10 @@ class McpConfiguration:
 
     @staticmethod
     def _render_memory(data: dict[str, Any]) -> str:
-        return "\n".join(["schema_version = 1", f"enabled = {'true' if data['enabled'] else 'false'}", f"max_results = {data['max_results']}", ""])
+        lines = ["schema_version = 1", f"enabled = {'true' if data['enabled'] else 'false'}", f"max_results = {data['max_results']}"]
+        if "learning_epoch" in data:
+            lines.append(f"learning_epoch = {json.dumps(data['learning_epoch'])}")
+        return "\n".join(lines) + "\n"
 
     @staticmethod
     def _render_data_tables(data: dict[str, Any]) -> str:

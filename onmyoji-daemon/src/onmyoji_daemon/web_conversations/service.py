@@ -611,6 +611,32 @@ class _Handler(BaseHTTPRequestHandler):
             if query:
                 raise ValueError
             return 200, execution_settings(self.server.gateway, self._json() if self.command == "POST" else None)
+        if path == "/api/conversations/learning":
+            from ..mcp.memory.store import MemoryStoreError
+
+            if self.command == "GET" and len(query) <= 1 and not query.keys() - {"conversation", "project"}:
+                fields = {"action": "options" if "conversation" in query else "draft", **query}
+            elif self.command == "POST" and not query:
+                fields = self._json()
+            else:
+                raise ValueError
+            try:
+                return 200, self.server.gateway.learning.control(owner, fields)
+            except (MemoryStoreError, ValueError) as error:
+                code = error.code if isinstance(error, MemoryStoreError) else str(error)
+                messages = {
+                    "revision_conflict": "As preferências mudaram. Reabra a configuração.",
+                    "stale_revision": "A regra mudou. Reavalie a sugestão.",
+                    "duplicate_condition": "Já existe uma regra para essa condição.",
+                    "conversation_busy": "Aguarde o término da tarefa para mudar o isolamento.",
+                    "learning_disabled": "O aprendizado está desligado.",
+                    "no_pending": "Nenhum turno disponível para análise.",
+                    "selection_expired": "A seleção expirou. Atualize a conversa.",
+                    "not_found": "Item indisponível.",
+                }
+                if code not in messages:
+                    raise ValueError from error
+                return (404 if code == "not_found" else 409), {"error": {"code": code, "message": messages[code]}}
         browser_session = BROWSER_SESSION_PATH.fullmatch(path)
         if path == BROWSER_SETTINGS_PATH or browser_session:
             browser = self.server.gateway.browser
@@ -709,7 +735,7 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError
             fields = self._json()
             nullable = {"project_id", "model", "reasoning_effort", "service_tier"}
-            if fields.keys() - (nullable | {"title", "client_creation_id"}) or any(
+            if fields.keys() - (nullable | {"title", "client_creation_id", "learning_mode"}) or any(
                 not isinstance(value, str) and not (key in nullable and value is None) for key, value in fields.items()
             ):
                 raise ValueError
@@ -926,8 +952,9 @@ class _Handler(BaseHTTPRequestHandler):
         from ..mcp.browser.configuration import BrowserError
         from ..mcp.browser.service import SETTINGS_PATH as BROWSER_SETTINGS_PATH, TOOL_PATH
 
-        if self.path == TOOL_PATH:
-            self._handle_browser_tool()
+        from ..mcp.memory.session import TOOL_PATH as MEMORY_TOOL_PATH
+        if self.path in (TOOL_PATH, MEMORY_TOOL_PATH):
+            self._handle_session_tool(memory=self.path == MEMORY_TOOL_PATH)
             return
         authorizations = self.headers.get_all("Authorization", [])
         principals = self.headers.get_all("X-Onmyoji-Principal", [])
@@ -946,7 +973,7 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError
             task_path = TASK_PATH.fullmatch(target.path)
             if (not task_path and not self.server.conversations_enabled
-                    and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, CODEX_LOGIN_PATH, BROWSER_SETTINGS_PATH)):
+                    and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, CODEX_LOGIN_PATH, BROWSER_SETTINGS_PATH, "/api/conversations/learning")):
                 self._error(404, "not_found")
                 return
             allowed = None
@@ -958,7 +985,7 @@ class _Handler(BaseHTTPRequestHandler):
                   or TURN_CONTROL_PATH.fullmatch(target.path)
                   or READ_PATH.fullmatch(target.path) or PLANNING_ANSWER_PATH.fullmatch(target.path)):
                 allowed = "POST"
-            elif target.path in ("/api/conversations", PROJECTS_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+            elif target.path in ("/api/conversations", "/api/conversations/learning", PROJECTS_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
             elif target.path == OPTIONS_PATH:
                 allowed = "GET"
@@ -1021,7 +1048,7 @@ class _Handler(BaseHTTPRequestHandler):
             status, result = 503, {"error": {"code": "service_unavailable"}}
         self._reply(status, result)
 
-    def _handle_browser_tool(self):
+    def _handle_session_tool(self, *, memory=False):
         from ..mcp.browser.configuration import BrowserError
 
         if self.command != "POST" or not self.server.gateway.settings.app_server_enabled:
@@ -1035,13 +1062,14 @@ class _Handler(BaseHTTPRequestHandler):
             fields = self._json()
             if fields.keys() != {"tool", "arguments"}:
                 raise ValueError
-            result = self.server.gateway.browser.call(authorization[0][7:], fields["tool"], fields["arguments"])
+            service = self.server.gateway.memory_sessions if memory else self.server.gateway.browser
+            result = service.call(authorization[0][7:], fields["tool"], fields["arguments"])
         except BrowserError as error:
             self._error(error.status, error.code)
         except (ValueError, OverflowError, RecursionError):
             self._error(400, "invalid_request")
         except Exception:
-            self._error(503, "browser_unavailable")
+            self._error(503, "memory_unavailable" if memory else "browser_unavailable")
         else:
             self._reply(200, result)
 
@@ -1148,6 +1176,9 @@ class WebConversationsServer:
         browser = getattr(self.server.gateway, "browser", None)
         if browser is not None and self.server.gateway.settings.app_server_enabled:
             browser.port = port
+        sessions = getattr(self.server.gateway, "memory_sessions", None)
+        if sessions is not None:
+            sessions.port = port
         self.thread.start()
         if self.server.tasks is not None:
             self.server.tasks.thread.start()
@@ -1227,7 +1258,8 @@ def start_web_conversations(gateway):
                 browser_enabled = browser.configuration.load()["enabled"]
             except BrowserError:
                 gateway._diagnostic("browser.unavailable", reason="invalid_configuration")
-        if conversations or admin_panel or browser_enabled:
+        memory_enabled = app_server and getattr(gateway, "learning", None) and gateway.store.learning.epoch()
+        if conversations or admin_panel or browser_enabled or memory_enabled:
             server = WebConversationsServer(gateway, conversations_enabled=conversations, maintenance_pending=maintenance)
             server.start()
             return server

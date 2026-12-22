@@ -660,10 +660,10 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
                     self.store.requeue_web_steer(item, conversation, generation)
                     return
                 inputs = [{"type": "text", "text": item["text"] or "O operador enviou anexos sem mensagem textual."},
-                          *self._serialize_attachments(active, attachments, steering=True)]
+                          *self._serialize_attachments(active, attachments, steering=True, inbox=item["id"])]
             else:
                 structured = self._load_structured_input(item)
-                inputs = self._serialize_input(active, item["text"], attachments, context, structured) if structured else self._serialize_input(active, item["text"], attachments, context)
+                inputs = self._serialize_input(active, item["text"], attachments, context, structured, inbox=item["id"])
                 if self.stop_event.is_set() or slot.cancel_requested or active.cancel_requested:
                     return
                 operation = self.store.operation(item["id"], slot.identifier, "turn/steer", active.turn_id)
@@ -945,7 +945,8 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
         finally:
             self._recovery_delivery_lock.release()
 
-    def _serialize_input(self, active: Any, text: str, attachments: list[dict[str, Any]], turn_context: dict[str, Any] | None = None, structured_content: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    def _serialize_input(self, active: Any, text: str, attachments: list[dict[str, Any]], turn_context: dict[str, Any] | None = None, structured_content: dict[str, Any] | None = None,
+                         *, inbox: str | None = None) -> list[dict[str, Any]]:
         context = TelegramTurnContext.from_value(turn_context)
         try:
             content = json.loads(text) if context.is_context_snapshot else text
@@ -954,13 +955,15 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
         structured = self._structured_location_content(structured_content or {})
         envelope = {"telegram_turn": {"provenance": {"conversation_kind": context.conversation_kind, "source_trust": context.source_trust, "contains_untrusted_context": context.contains_untrusted_context}, "content": content if content or structured else "O usuário enviou anexos sem mensagem textual.", **structured}}
         return [{"type": "text", "text": json.dumps(envelope, ensure_ascii=False, allow_nan=False)},
-                *self._serialize_attachments(active, attachments)]
+                *self._serialize_attachments(active, attachments, inbox=inbox)]
 
-    def _serialize_attachments(self, active: Any, attachments: list[dict[str, Any]], *, steering: bool = False) -> list[dict[str, Any]]:
+    def _serialize_attachments(self, active: Any, attachments: list[dict[str, Any]], *, steering: bool = False,
+                               inbox: str | None = None) -> list[dict[str, Any]]:
         web = getattr(active, "channel_type", "telegram") == "web"
         inputs: list[dict[str, Any]] = []
         audio_received = False
         transcripts: list[str] = []
+        voice_notes: list[str] = []
         audio_policy = channel_audio(self.settings, "web" if web else "telegram")
         if web and attachments:
             directory = web_execution_staging(self.settings.project, active.execution_id)
@@ -990,14 +993,19 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
                     transcription = (self._voice_transcription(path, active.conversation_id, channel="web") if web
                                      else self._voice_transcription(path, active.conversation_id))
                 data["transcription"] = transcription
-                if web:
-                    audio_received = True
-                    transcript = transcription.get("text")
-                    if transcription.get("status") == "available" and isinstance(transcript, str) and transcript.strip():
+                audio_received = web
+                transcript = transcription.get("text")
+                if transcription.get("status") == "available" and isinstance(transcript, str) and transcript.strip():
+                    if web:
                         transcripts.append(transcript.strip())
+                    if kind == "voice":
+                        voice_notes.append(transcript.strip())
             if kind == "photo":
                 inputs.append({"type": "localImage", "path": str(path)})
             inputs.append({"type": "text", "text": json.dumps({label: data}, ensure_ascii=False)})
+        if voice_notes and (queue := getattr(self.store, "learning", None)) is not None:
+            queue.accept_voice(inbox or getattr(active, "inbox_id", None), active.conversation_id,
+                               active.generation, voice_notes)
         if not steering and audio_received and active.inbox_id and (titles := getattr(getattr(self, "_web_conversations", None), "titles", None)) is not None:
             titles.accept_audio(active.inbox_id, transcripts)
         return inputs
@@ -2228,4 +2236,3 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
         except ProcessRecoveryError as error:
             self._diagnostic("process.stop_unconfirmed", reason=error.reason)
         self._recorded_process_epoch = None
-
