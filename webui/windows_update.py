@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def run(root: Path, action: str) -> dict:
     """Executa uma operação fixa contra a instância que contém este script."""
     from onmyoji_daemon.setup_initial import InitialSetupError, initial_installation_lock
-    from onmyoji_daemon.state_layout import StateLayoutError, migrate
+    from onmyoji_daemon.state_layout import StateLayoutError, migrate_installation
     from onmyoji_daemon.windows_update_service import (
         WindowsUpdateServiceError, check_service_control, control_service, inspect_service,
     )
@@ -26,7 +26,7 @@ def run(root: Path, action: str) -> dict:
         if action == "migrate":
             with initial_installation_lock(root):
                 if inspect_service(root) != "running":
-                    migrate(root)
+                    migrate_installation(root)
                     return {"ok": True}
             return failure("service_still_running", "O daemon ainda está ativo. A migração do estado não foi iniciada.")
         control_service(root, action)

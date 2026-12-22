@@ -32,3 +32,11 @@ Se o PHP legado estiver em execução no Windows e bloquear a mudança da pasta,
 Diários legados de recuperação do Cloudflare ficam em `state/daemon/services/cloudflare-tunnel/legacy-publication-recovery/`. Ambientes Python isolados do daemon e do MCP de versões antigas ficam arquivados em `state/python/legacy/`. A execução usa o ambiente central preparado pelo setup.
 
 Ao adicionar um gravador operacional, use `state_path()` em `onmyoji_daemon.state_layout`. Se uma versão anterior já gravava em outro local, registre a migração, alinhe o leitor e o gravador e valide com dados legados em `tmp_path`. Teste também a recusa de colisão e a ausência de gravação em `configs/`. [Layout e migrações](../onmyoji-daemon/src/onmyoji_daemon/state_layout.py)
+
+## Versão do banco de memória
+
+Os atualizadores Web e o setup conferem o esquema SQLite da memória mesmo quando o layout dos diretórios já está atualizado. Uma base nova é criada no primeiro acesso. O serviço recusa a abertura de um esquema legado ou desconhecido.
+
+Com o daemon parado, a migração copia a base original, incluindo as páginas do WAL, para `state/mcp/memory/instructions-before-v1-<identificador>.sqlite3`. A atualização verifica a integridade, preserva IDs e textos e recria o índice de busca. As regras anteriores recebem escopo global e origem legada, sem inventar a data de criação. Uma falha reverte a transação.
+
+Para recuperação, mantenha o daemon e os clientes da memória parados. Preserve a base atual com seus arquivos auxiliares em outro diretório privado. Restaure uma cópia íntegra do backup como `instructions.sqlite3`, sem misturar arquivos WAL ou SHM de versões diferentes. Execute o setup correspondente à versão que vai usar. O backup contém o conhecimento anterior à atualização e deve receber a mesma proteção do banco original.

@@ -12,10 +12,10 @@ class MemoryError(ValueError):
 
 
 class MemoryService:
-    """Executa somente operações explícitas sobre instruções vigentes."""
+    """Executa operações globais ou vinculadas ao projeto da sessão."""
 
-    def __init__(self, root: Path, *, max_results: int = 50):
-        self.store = MemoryStore(root)
+    def __init__(self, root: Path, *, max_results: int = 50, project: str | None = ""):
+        self.store = MemoryStore(root, project=project)
         self.max_results = max_results
 
     @staticmethod
@@ -31,7 +31,9 @@ class MemoryService:
                 limit = arguments.get("limit", self.max_results)
                 if not isinstance(limit, int) or not 1 <= limit <= 50: raise MemoryError("limit deve estar entre 1 e 50.")
                 return self.store.search(arguments.get("query"), limit)
-            if operation == "get_instruction": return {"instruction": self.store.get(arguments.get("id"))}
+            if operation == "get_instruction":
+                item = self.store.inspect(arguments.get("id"))
+                return item if self.store.project is None else {"instruction": item["instruction"]}
             if operation == "list_instructions":
                 limit, offset = arguments.get("limit", 20), arguments.get("offset", 0)
                 if not isinstance(limit, int) or not 1 <= limit <= 100 or not isinstance(offset, int) or offset < 0: raise MemoryError("Paginação inválida.")
@@ -48,3 +50,10 @@ class MemoryService:
             raise MemoryError("Operação de memória indisponível.")
         except MemoryStoreError as error:
             raise MemoryError(str(error)) from error
+
+
+class MemoryAdministration(MemoryService):
+    """Serviço local do operador, sem registro de ferramentas MCP."""
+
+    def __init__(self, root: Path, *, max_results: int = 50):
+        super().__init__(root, max_results=max_results, project=None)

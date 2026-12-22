@@ -10,7 +10,7 @@ import sys
 
 from ..configuration import McpConfiguration, McpConfigurationError, MemoryConfigurationConflict, memory_configuration_revision
 from ..reconciliation import McpReconciliationError
-from .store import MemoryStore, MemoryStoreError, instruction_revision
+from .store import MemoryStore, MemoryStoreError
 
 
 FIELDS = {
@@ -29,10 +29,6 @@ def _configuration(document: dict) -> dict:
         "enabled": document["enabled"], "max_results": document["max_results"],
         "revision": memory_configuration_revision(document),
     }
-
-
-def _instruction(instruction: dict) -> dict:
-    return {"instruction": instruction, "revision": instruction_revision(instruction)}
 
 
 def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
@@ -54,7 +50,7 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
         config.save_memory(document, expected_revision=revision)
         return _configuration(document)
 
-    store = MemoryStore(config.root)
+    store = MemoryStore(config.root, project=None)
     if action == "list":
         query, offset = form.get("query", ""), form.get("offset", 0)
         if not isinstance(query, str) or len(query) > 500:
@@ -65,13 +61,14 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
 
     identifier = form.get("id")
     if action == "get":
-        return _instruction(store.get(identifier))
+        return store.inspect(identifier)
     if action == "revise":
         result = store.revise(
             identifier, form.get("applies_when"), form.get("instruction"), form.get("keywords"),
             expected_revision=revision,
         )
-        return _instruction(result["instruction"])
+        result.pop("revised")
+        return result
     return store.delete(identifier, expected_revision=revision)
 
 

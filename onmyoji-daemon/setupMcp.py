@@ -57,7 +57,7 @@ from onmyoji_daemon.mcp.google.oauth import authorize as authorize_google
 from onmyoji_daemon.mcp.spotify import SpotifyError, SpotifyService
 from onmyoji_daemon.mcp.spotify.oauth import authorize as authorize_spotify
 from onmyoji_daemon.mcp.memory import MemoryError, MemoryService
-from onmyoji_daemon.mcp.memory.store import instruction_revision
+from onmyoji_daemon.mcp.memory.service import MemoryAdministration
 from onmyoji_daemon.mcp.data_tables.administration import SchemaAdministration
 from onmyoji_daemon.mcp.btg.configuration import BtgConfigurationError, DEFAULT_SCOPES, MONITOR_DEFAULTS, validate_profile as validate_btg_profile
 from onmyoji_daemon.mcp.runtime import McpRuntimeError, ensure_mcp_runtime
@@ -2330,12 +2330,12 @@ def spotify_menu(config: McpConfiguration) -> None:
 
 
 def manage_memory_instruction(config: McpConfiguration, identifier: str) -> None:
-    """Permite ao operador corrigir ou excluir uma regra sem criar ciclo de vida."""
-    service = MemoryService(config.root, max_results=config.memory()["max_results"])
+    """Permite ao operador corrigir ou excluir uma regra com controle de revisão."""
+    service = MemoryAdministration(config.root, max_results=config.memory()["max_results"])
     while True:
-        try: entry = service.invoke("get_instruction", {"id": identifier})["instruction"]
+        try: current = service.invoke("get_instruction", {"id": identifier})
         except MemoryError as error: result(False, str(error)); return
-        revision = instruction_revision(entry)
+        entry, revision = current["instruction"], current["revision"]
         screen("MCP · Memória · Instrução", str(entry["applies_when"]))
         item("1.", "Quando aplicar", str(entry["applies_when"])); item("2.", "Instrução", str(entry["instruction"])); item("3.", "Palavras-chave", ", ".join(entry["keywords"])); item("4.", "Excluir definitivamente"); item("X.", "Voltar")
         choice = prompt("Opção: ").strip().casefold()
@@ -2371,10 +2371,10 @@ def manage_memory_instruction(config: McpConfiguration, identifier: str) -> None
 
 
 def memory_instructions_menu(config: McpConfiguration) -> None:
-    service = MemoryService(config.root, max_results=config.memory()["max_results"])
+    service = MemoryAdministration(config.root, max_results=config.memory()["max_results"])
     while True:
         data = service.invoke("list_instructions", {"limit": 100, "offset": 0}); entries = data["instructions"]
-        screen("MCP · Memória · Instruções", f"{data['total']} instrução(ões) vigente(s)")
+        screen("MCP · Memória · Instruções", f"{data['total']} instrução(ões) cadastrada(s)")
         for index, entry in enumerate(entries, 1): item(f"{index}.", str(entry["applies_when"])[:70])
         item("X.", "Voltar")
         choice = prompt("Opção: ").strip().casefold()

@@ -1,12 +1,12 @@
 # Memória de instruções MCP
 
-A memória do Onmyōji conserva somente regras atuais capazes de orientar decisões futuras. Ela não é histórico de conversa, base documental, cadastro estruturado nem ciclo de vida: uma instrução existe e deve ser considerada, é revisada integralmente ou é excluída fisicamente.
+A memória do Onmyōji mantém instruções reutilizáveis, com escopo global ou por projeto. Cada alteração gera uma versão. A consulta do agente recupera apenas regras ativas no escopo autorizado.
 
 ## Estado e armazenamento
 
 O único controle funcional fica em `configs/mcp/memory.toml`: habilitação e limite padrão de resultados por busca, configurável de 1 a 50 no setup MCP ou no portal administrativo. Cada chamada pode solicitar de 1 a 50 resultados. Quando `limit` não é informado, aplica-se o limite configurado. A base privada fica em `state/mcp/memory/instructions.sqlite3` e é acessada pelo serviço de memória do Onmyōji. O agente usa as ferramentas MCP para consultar e alterar instruções.
 
-Cada instrução contém `id`, `applies_when`, `instruction` e `keywords`. Não existem status, datas, origem, confiança, racionalidade, categoria, arquivo ou restauração. O servidor impede duas instruções com a mesma condição normalizada e atualiza o índice de busca na mesma transação da criação, revisão ou exclusão.
+A interface de consulta preserva `id`, `applies_when`, `instruction` e `keywords`. O serviço mantém origem, evidência, versão, datas e estado. Condições normalizadas são únicas por escopo. A exceção de um projeto prevalece sobre a condição global idêntica. O índice, o histórico e a instrução mudam na mesma transação. A revogação é reversível e a exclusão administrativa definitiva remove também o histórico da regra.
 
 ## Administração no portal
 

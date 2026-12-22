@@ -23,7 +23,7 @@ from .codex_model_catalog import fetch_models, model_identifier, preferred_reaso
 from .config_publication import write_instance_text
 from .linux_service import execution_profile_path, load_execution_profile, save_execution_profile
 from .mcp.reconciliation import McpReconciliation, McpReconciliationError
-from .state_layout import LAYOUT_VERSION, SETUP_VERSION, StateLayoutError, codex_home, migrate as migrate_state_layout, version_path as state_version_path
+from .state_layout import LAYOUT_VERSION, SETUP_VERSION, StateLayoutError, codex_home, migrate_installation as migrate_state_layout, version_path as state_version_path
 
 SYSTEM_BEGIN = "# BEGIN ONMYOJI MANAGED CODEX SETTINGS"
 SYSTEM_END = "# END ONMYOJI MANAGED CODEX SETTINGS"

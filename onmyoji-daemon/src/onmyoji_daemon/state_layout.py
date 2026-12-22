@@ -21,7 +21,7 @@ from .config_publication import operational_file_mode, publish_file
 
 
 LAYOUT_VERSION = 9
-SETUP_VERSION = "2026.12.22.1"
+SETUP_VERSION = "2026.12.22.2"
 APPS_DIRECTORY = Path("shikigami-miniapps")
 MINIAPPS_STATE = APPS_DIRECTORY / ".state"
 MINIAPPS_TMP = APPS_DIRECTORY / ".tmp"
@@ -351,6 +351,17 @@ def _move_operational_state(root: Path, migrations: list[tuple[Path, Path, bool]
             raise StateLayoutError(f"A migração parou e requer recuperação dos caminhos preservados: {recovery}") from error
         raise
     return [str(source.relative_to(root)) for source, _destination in moved]
+
+
+def migrate_installation(root: Path) -> list[str]:
+    """Confere também os bancos locais quando o layout já está atualizado."""
+    from .mcp.memory.schema import migrate_memory
+
+    root = root.resolve()
+    moved = migrate(root)
+    if state_path(root, "mcp", "memory", "instructions.sqlite3").exists():
+        migrate_memory(root, active=_active(root))
+    return moved
 
 
 def migrate(root: Path) -> list[str]:

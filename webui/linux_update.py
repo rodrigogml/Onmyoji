@@ -263,7 +263,7 @@ def run(root: Path, action: str) -> dict:
     """Executa a ação fixa e devolve o mesmo envelope do helper do Windows."""
     from onmyoji_daemon import management
     from onmyoji_daemon.setup_initial import InitialSetupError, initial_installation_lock
-    from onmyoji_daemon.state_layout import StateLayoutError, migrate
+    from onmyoji_daemon.state_layout import StateLayoutError, migrate_installation
 
     if action not in ACTIONS:
         return failure("invalid_action", "Operação de atualização Linux inválida.")
@@ -275,7 +275,7 @@ def run(root: Path, action: str) -> dict:
             with initial_installation_lock(root):
                 if lifecycle.inspect().status == "running":
                     return failure("service_still_running", "O daemon ainda está ativo. A migração do estado não foi iniciada.")
-                migrate(root)
+                migrate_installation(root)
         else:
             lifecycle.control(action)
         return {"ok": True}
