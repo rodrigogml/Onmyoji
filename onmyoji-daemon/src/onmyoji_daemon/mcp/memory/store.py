@@ -227,12 +227,13 @@ class MemoryStore:
             return self._replace(connection, identifier, row["scope"], row["applies_when"], row["instruction"],
                                  row["keywords_json"], 0, origin, evidence, "revoke")
 
-    def history(self, identifier: str) -> list[dict]:
+    def history(self, identifier: str, *, limit: int = -1, offset: int = 0, expected_revision: str | None = None) -> list[dict]:
         if self.project is not None:
             raise MemoryStoreError("Histórico restrito à administração.", code="not_found")
         with self.transaction() as db:
-            self._current(db, identifier)
-            rows = db.execute("SELECT * FROM instruction_history WHERE id=? ORDER BY version DESC", (identifier,))
+            self._current(db, identifier, expected_revision)
+            rows = db.execute("SELECT * FROM instruction_history WHERE id=? ORDER BY version DESC LIMIT ? OFFSET ?",
+                              (identifier, limit, offset))
             return [{**self._item(r), **{key: r[key] for key in ("version", "scope", "active", "operation",
                      "origin", "evidence", "changed_at")}} for r in rows]
 

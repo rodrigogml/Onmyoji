@@ -384,3 +384,95 @@ def test_extractor_is_separate_ephemeral_and_has_no_tools(unit, monkeypatch):
     assert unit.process()
     assert len(invoked) == 1 and not invoked[0].exists()
     assert unit.pending(OWNER, 0)["total"] == 1
+
+
+def next_daily():
+    local = time.localtime()
+    return time.mktime((local.tm_year, local.tm_mon, local.tm_mday + 1, 3, 0, 0, -1, -1, -1))
+
+
+def prepare_merge(unit, monkeypatch):
+    keeper = unit.reader.learn(RULE["applies_when"], RULE["instruction"], ["agrupar", "projeto", "setor"])
+    duplicate = dict(RULE, applies_when=RULE["applies_when"].rstrip("."), instruction=RULE["instruction"].rstrip("."))
+    monkeypatch.setattr(learning, "extract", lambda *a: {"changes": [duplicate]})
+    turn(unit)
+    request(unit)
+    assert unit.process()
+    row, = unit.pending(OWNER, 0)["items"]
+    unit.decide(OWNER, row["id"], 1, "approve")
+    monkeypatch.setattr(learning, "extract", lambda *a: pytest.fail("A consolidação não requer o modelo."))
+    now = next_daily()
+    assert learning.consolidate(unit, now - 60) == 0
+    assert learning.consolidate(unit, now) == 1
+    assert learning.consolidate(unit, now + 1) == 0
+    unit.auto_apply()
+    assert unit.reader.list(10, 0)["total"] == 2
+    suggestion, = unit.pending(OWNER, 0)["items"]
+    assert suggestion["keeper"] == keeper["instruction"] and suggestion["change"]["action"] == "merge"
+    assert not suggestion["change"]["auto"]
+    return suggestion
+
+
+def test_daily_merge_is_review_only_and_preserves_both_histories(unit, monkeypatch):
+    item = prepare_merge(unit, monkeypatch)
+    with pytest.raises(ValueError):
+        unit.decide(OWNER, item["id"], 1, "approve", edit={})
+    unit.decide(OWNER, item["id"], 1, "approve")
+    current, = unit.reader.list(10, 0)["instructions"]
+    assert current["id"] == item["keeper"]["id"]
+    assert set(current["keywords"]) == set(RULE["keywords"]) | {"setor"}
+    admin = MemoryStore(unit.root, project=None)
+    assert admin.history(item["change"]["target"])[0]["operation"] == "revoke"
+    assert admin.history(current["id"])[0]["origin"] == "consolidation"
+    assert learning.consolidate(unit, next_daily() + 86400) == 0
+    counts = unit.control(OWNER, {"action": "metrics"})
+    assert counts["approved"] == 2 and counts["last_consolidation"] and counts["estimated_tokens"] > 0
+
+
+@pytest.mark.parametrize("which", ["keeper", "target"])
+def test_daily_merge_refuses_either_concurrent_edit(unit, monkeypatch, which):
+    item = prepare_merge(unit, monkeypatch)
+    unit.reader.revise(item["change"][which], "Quando listar produtos.", "Agrupe por filial.", RULE["keywords"])
+    row, = unit.pending(OWNER, 0)["items"]
+    assert row["stale"]
+    with pytest.raises(MemoryStoreError):
+        unit.decide(OWNER, row["id"], 1, "approve")
+    assert unit.reader.list(10, 0)["total"] == 2
+    assert unit.decide(OWNER, row["id"], 1, "reject")
+
+
+def test_metrics_and_failed_batch_retry_are_owner_scoped(unit, monkeypatch):
+    turn(unit)
+    request(unit)
+    with monkeypatch.context() as error:
+        error.setattr(learning, "extract", lambda *a: None)
+        for _ in range(3):
+            with unit.db:
+                unit.db.execute("UPDATE learning_inputs SET retry_at=0")
+            assert unit.process()
+    metrics = unit.control(OWNER, {"action": "metrics"})
+    assert metrics["failed"] == 1 and metrics["failures"] == 3
+    assert TEXT not in json.dumps(metrics, ensure_ascii=False)
+    retry = {"action": "retry", "batch": metrics["retry"][0]["batch"]}
+    assert unit.control("b" * 64, {"action": "metrics"})["retry"] == []
+    with pytest.raises(ValueError, match="not_found"):
+        unit.control("b" * 64, retry)
+    assert unit.control(OWNER, retry)["queued"]
+    assert unit.process()
+    assert unit.control(OWNER, {"action": "metrics"})["failed"] == 0
+    unit.auto_apply()
+    assert unit.pending(OWNER, 0)["total"] == 1
+
+
+def test_daily_preserves_same_rule_in_other_project_and_distinct_negation(unit):
+    other = MemoryStore(unit.root, project="outro")
+    other.learn(RULE["applies_when"], RULE["instruction"], RULE["keywords"])
+    unit.reader.learn(RULE["applies_when"].rstrip("."), "Não agrupe os relatórios por projeto.", RULE["keywords"])
+    turn(unit)
+    request(unit)
+    assert unit.process()
+    row, = unit.pending(OWNER, 0)["items"]
+    unit.decide(OWNER, row["id"], 1, "approve")
+    assert not learning.consolidate(unit, next_daily())
+    assert unit.pending(OWNER, 0)["total"] == 0
+    assert unit.reader.list(10, 0)["total"] == 2 and other.list(10, 0)["total"] == 1

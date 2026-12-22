@@ -136,7 +136,7 @@ def test_memory_settings_and_catalog_browser(tmp_path: Path, monkeypatch) -> Non
             await click(`${discard} [value="keep"]`);
             await waitFor(`!${select(discard)} && ${select('#memory-instruction')}.value.includes('Rascunho')`, 'Continuar editando deve preservar o rascunho.');
             await press('Escape', 27);
-            await waitFor(visible(discard), 'O rascunho ainda deve exigir confirmação.');
+            await waitFor(`${visible(discard)} && ${visible(entry)}`, 'O segundo Escape deve manter o editor e confirmar o descarte.');
             await click(`${discard} [value="discard"]`);
             await waitFor(`!${select(entry)} && document.activeElement === ${select(row)}`, 'Descartar deve fechar a edição e devolver o foco à linha.');
 
@@ -194,3 +194,48 @@ def test_memory_settings_and_catalog_browser(tmp_path: Path, monkeypatch) -> Non
     assert len(saved.pop("learning_epoch")) == 32
     assert saved == {"schema_version": 1, "enabled": False, "max_results": 7}
     assert memory.invoke("list_instructions", {})["total"] == 20
+
+
+def test_memory_create_disable_and_restore_in_catalog(tmp_path, monkeypatch):
+    with memory_panel(tmp_path, monkeypatch) as (url, server, memory):
+        browser, cookies = new_browser()
+        sign_in(browser, url, server=server)
+        run_browser_check(tmp_path, url, cookies, r"""
+            const el = css => 'document.querySelector(' + JSON.stringify(css) + ')';
+            const click = css => evaluate(el(css) + '.click()');
+            const type = (css, text) => evaluate(`(() => {
+                const field = ${el(css)};
+                field.value = ${JSON.stringify(text)};
+                field.dispatchEvent(new Event('input',{bubbles:true}));
+            })()`);
+            await command('Emulation.setDeviceMetricsOverride', {width:320,height:780,deviceScaleFactor:1,mobile:false});
+            await command('Page.navigate', {url:base + '/?section=mcp-memory&tab=memorias'});
+            await waitFor(el('#memory-create') + '?.disabled === false', 'A criação não ficou disponível.');
+            await click('#memory-create');
+            await type('#memory-applies-when','Quando conferir mercadorias.');
+            await type('#memory-instruction','Compare o total com o comprovante.');
+            await type('#memory-keywords','comprovante\nmercadoria\ntotal');
+            await click('#memory-save');
+            const open = '#memory-table [data-memory-open]';
+            const meta = el('#memory-table [data-memory-meta]');
+            const ready = el('#memory-catalog') + ".getAttribute('aria-busy') === 'false'";
+            await waitFor(meta + "?.innerText.includes('Ativa') && " + ready, 'A memória não foi criada.');
+            await click(open);
+            await waitFor(el('#memory-revoke') + '?.checkVisibility()', 'Faltou desativar.');
+            await click('#memory-revoke');
+            await click('#memory-version-confirm');
+            await waitFor(meta + "?.innerText.includes('Desativada') && " + ready, 'A regra ainda está ativa.');
+            await click(open);
+            await waitFor(el('#memory-history') + '?.checkVisibility()', 'Histórico ausente.');
+            await click('#memory-history');
+            await waitFor("document.querySelectorAll('#memory-history-list summary').length === 2", 'Faltou uma versão.');
+            await click('#memory-history-list details:nth-child(2) summary');
+            await click('[data-restore="1"]');
+            if (!await evaluate("document.documentElement.scrollWidth <= innerWidth && " +
+                el('#memory-dialog') + ".getBoundingClientRect().right <= innerWidth")) throw Error('Histórico fora da tela.');
+            await click('#memory-version-confirm');
+            await waitFor(meta + "?.innerText.includes('Ativa') && " + meta + ".innerText.includes('v3') && " + ready,
+                'A restauração não preservou a sequência do histórico.');
+        """)
+        item, = memory.invoke("list_instructions", {})["instructions"]
+        assert [row["operation"] for row in memory.store.history(item["id"])] == ["restore", "revoke", "create"]

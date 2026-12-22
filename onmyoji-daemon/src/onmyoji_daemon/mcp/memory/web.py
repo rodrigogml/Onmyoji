@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import json
 from pathlib import Path
 import re
 import sqlite3
 import sys
 
+from ...state_layout import telegram_state_path
 from ..configuration import McpConfiguration, McpConfigurationError, MemoryConfigurationConflict, memory_configuration_revision
 from ..reconciliation import McpReconciliationError
 from .store import MemoryStore, MemoryStoreError
@@ -18,7 +20,11 @@ FIELDS = {
     "save": {"enabled", "max_results", "revision"},
     "list": {"query", "offset"},
     "get": {"id"},
-    "revise": {"id", "revision", "applies_when", "instruction", "keywords"},
+    "create": {"applies_when", "instruction", "keywords", "scope"},
+    "revise": {"id", "revision", "applies_when", "instruction", "keywords", "scope"},
+    "history": {"id", "revision", "offset"},
+    "restore": {"id", "revision", "version"},
+    "revoke": {"id", "revision"},
     "delete": {"id", "revision"},
 }
 PAGE_SIZE = 20
@@ -31,12 +37,24 @@ def _configuration(document: dict) -> dict:
     }
 
 
+def projects(root):
+    """Consulta o catálogo local só para o painel administrativo. O Gateway pode estar parado."""
+    path = telegram_state_path(root.resolve()) / "gateway.sqlite3"
+    if not path.is_file() or path.resolve() != path:
+        return {}
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as gateway:
+            return dict(gateway.execute("SELECT id,name FROM web_projects ORDER BY name,id"))
+    except sqlite3.Error:
+        return {}
+
+
 def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
     """Executa uma operação autorizada pelo portal, mesmo com o MCP desativado."""
     if action not in FIELDS or not isinstance(form, dict) or form.keys() - FIELDS[action]:
         raise MemoryStoreError("Operação de memória inválida.", code="invalid_form")
     revision = form.get("revision")
-    if action in {"save", "revise", "delete"} and (
+    if "revision" in FIELDS[action] and (
         not isinstance(revision, str) or re.fullmatch(r"[a-f0-9]{64}", revision) is None
     ):
         raise MemoryStoreError("Reabra os dados antes de continuar.", code="invalid_form")
@@ -57,15 +75,36 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
             raise MemoryStoreError("Use até 500 caracteres na busca.", code="invalid_query")
         if type(offset) is not int or not 0 <= offset <= (1 << 63) - 1:
             raise MemoryStoreError("Página inválida.", code="invalid_form")
-        return store.search_page(query, PAGE_SIZE, offset) if query.strip() else store.list(PAGE_SIZE, offset)
+        page = store.search_page(query, PAGE_SIZE, offset) if query.strip() else store.list(PAGE_SIZE, offset)
+        return {**page, "projects": projects(config.root)}
 
-    identifier = form.get("id")
+    if action in ("create", "revise") and "scope" in form:
+        if MemoryStore.scope(form["scope"]) and form["scope"] not in projects(config.root):
+            raise MemoryStoreError("Projeto indisponível. Atualize o catálogo.", code="invalid_scope")
+    if action == "create":
+        result = store.learn(form.get("applies_when"), form.get("instruction"), form.get("keywords"),
+                             scope=form.get("scope", ""))
+        if not result["created"]:
+            raise MemoryStoreError("Essa instrução já existe no catálogo.", code="duplicate_condition")
+        return result
+
+    identifier = store._text(form.get("id"), "id", 1, 100)
+    if action == "history":
+        offset = form.get("offset", 0)
+        if type(offset) is not int or not 0 <= offset <= 2**31:
+            raise MemoryStoreError("Página inválida.", code="invalid_form")
+        versions = store.history(identifier, limit=11, offset=offset, expected_revision=revision)
+        return {"versions": versions[:10], "more": len(versions) > 10}
+    if action == "revoke":
+        return store.revoke(identifier, expected_revision=revision)
+    if action == "restore":
+        return store.restore(identifier, form.get("version"), expected_revision=revision)
     if action == "get":
         return store.inspect(identifier)
     if action == "revise":
         result = store.revise(
             identifier, form.get("applies_when"), form.get("instruction"), form.get("keywords"),
-            expected_revision=revision,
+            expected_revision=revision, scope=form.get("scope"),
         )
         result.pop("revised")
         return result

@@ -10,6 +10,8 @@ import time
 
 from ..configuration import McpConfiguration
 from ..reconciliation import McpReconciliation
+from . import learning_metrics
+from .consolidation import consolidate
 from .extractor import INSTRUCTIONS, candidates, equivalent, extract, safe_text, validate_changes
 from .learning_queue import SUSPENDED, records
 from .store import MemoryStore, MemoryStoreError, normalize_text
@@ -34,7 +36,14 @@ class Learning:
             yield
 
     def _run(self):
+        daily_check = 0
         while not self.gateway.stop_event.is_set():
+            if time.monotonic() >= daily_check:
+                daily_check = time.monotonic() + 300
+                try:
+                    consolidate(self)
+                except Exception:
+                    self.gateway._diagnostic("learning.failed", reason="consolidation_unavailable")
             try:
                 self.auto_apply()
                 with self.gateway.reserve_web_title() as reserved:
@@ -120,8 +129,18 @@ class Learning:
                 saved = store.learn(*fields, scope=item["scope"], **options)
             elif item["action"] == "revise":
                 saved = store.revise(item["target"], *fields, expected_revision=item["revision"], **options)
-            else:
+            elif item["action"] == "merge":
+                keeper = store.inspect(item["keeper"], db=db)
+                if (keeper["revision"] != item["keeper_revision"] or not keeper["details"]["active"]
+                        or keeper["details"]["scope"] != item["scope"] or item["target"] == item["keeper"]):
+                    raise MemoryStoreError("A outra instrução mudou. Confira as duas versões.", code="stale_revision")
+                options.update(origin="consolidation", evidence="União de regras equivalentes aprovada pelo operador.")
+                saved = store.revise(item["keeper"], *fields, expected_revision=item["keeper_revision"], **options)
+                store.revoke(item["target"], expected_revision=item["revision"], **options)
+            elif item["action"] == "revoke":
                 saved = store.revoke(item["target"], expected_revision=item["revision"], **options)
+            else:
+                raise ValueError("invalid_request")
             identifier = saved["instruction"]["id"]
             db.execute("INSERT INTO learning_receipts VALUES (?,?)", (proposal["id"], identifier))
             return identifier
@@ -153,7 +172,7 @@ class Learning:
                     return False
                 if edit is not None:
                     if (not isinstance(edit, dict) or edit.keys() != {"applies_when", "instruction", "keywords"}
-                            or item["action"] == "revoke" or automatic):
+                            or item["action"] not in ("create", "revise") or automatic):
                         raise ValueError("invalid_request")
                     item["applies_when"], item["instruction"], item["keywords"] = MemoryStore.fields(**edit)
                 with McpReconciliation(self.root).configuration_update():
@@ -211,6 +230,14 @@ class Learning:
                 else:
                     row["current"] = current["instruction"]
                     row["stale"] = current["revision"] != body["revision"]
+            if body["action"] == "merge":
+                try:
+                    kept = store.inspect(body["keeper"])
+                except MemoryStoreError:
+                    row["stale"] = True
+                else:
+                    row["keeper"] = kept["instruction"]
+                    row["stale"] = row.get("stale") or kept["revision"] != body["keeper_revision"]
         return {"items": rows, "total": rows[0]["total"] if rows else 0}
 
     def control(self, owner, fields):
@@ -224,7 +251,7 @@ class Learning:
                 raise ValueError("invalid_request")
             self.decide(owner, fields["id"], fields.get("revision"), action, edit=fields.get("edit"))
             return {"saved": True}
-        reading = action in ("options", "draft", "settings", "pending")
+        reading = action in ("options", "draft", "settings", "pending", "metrics")
         with self.lock if reading else self._write():
             if conversation is not None:
                 if not isinstance(conversation, str) or not conversation:
@@ -248,6 +275,10 @@ class Learning:
                 return {**self.queue.effective("", project), "enabled": bool(self.queue.epoch()), "history": []}
             if action == "pending":
                 return self.pending(owner, fields.get("offset", 0))
+            if action == "metrics":
+                return learning_metrics.report(self, owner)
+            if action == "retry":
+                return learning_metrics.retry(self, owner, fields.get("batch"))
             key = "project:" + project if project else "*"
             if action == "save":
                 self.queue.update(key, fields.get("settings"), fields.get("revision"))

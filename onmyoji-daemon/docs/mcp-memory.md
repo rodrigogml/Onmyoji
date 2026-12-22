@@ -39,4 +39,10 @@ O [workflow de consulta](../resources/workflows/memory-decision.md) orienta o us
 
 A busca textual combina os termos por OU no índice FTS5 e tolera diferenças de caixa e acentuação. A comparação de condições normaliza caixa e espaços. Uma paráfrase pode precisar de revisão humana.
 
-A aba **Memórias** permite consultar, editar e excluir instruções mesmo com o MCP desativado. O catálogo mostra 20 registros por página. As alterações exigem a revisão vigente. A exclusão definitiva requer confirmação e remove o histórico associado.
+A aba **Memórias** permite consultar, criar, editar, mudar o escopo, desativar, restaurar e excluir instruções mesmo com o MCP desativado. O catálogo mostra 20 registros por página. A busca mostra as ativas. Limpe o filtro para incluir as desativadas. O histórico mostra dez versões por página. Cada restauração repõe conteúdo, estado e escopo em uma nova versão. A exclusão definitiva requer confirmação e remove o histórico associado.
+
+## Consolidação e acompanhamento
+
+O Gateway verifica novas regras aprovadas no primeiro ciclo diário a partir das 3h locais. Compara somente instruções ativas do mesmo escopo, sem reler conversas ou fazer uma nova chamada ao modelo. Propõe uma união quando condição e conduta coincidem após normalizar caixa, espaços e pontos finais e as palavras-chave combinadas cabem no limite de oito. A revisão é obrigatória. Ao aprovar, o serviço mantém o identificador mais antigo, preserva os termos e desativa a duplicata na mesma transação. Uma alteração em qualquer versão bloqueia a operação.
+
+Em **Aprendizado → Atividade e falhas** consulte análises, sugestões aprovadas e rejeitadas, gravações automáticas, falhas, tempo médio e estimativa de tokens dos últimos 30 dias. A estimativa divide os caracteres de entrada, instruções e saída por quatro. Não inclui as chamadas que falharam antes de devolver uma resposta nem representa faturamento. A fila atual mostra entradas pendentes, em análise, expiradas e com três tentativas esgotadas. Use **Tentar análise novamente** para reenviar o lote em modo de revisão.

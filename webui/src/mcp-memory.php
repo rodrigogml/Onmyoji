@@ -34,7 +34,11 @@ function handleMcpMemoryApi(string $root, string $method): never
         'save' => ['enabled', 'max_results', 'revision'],
         'list' => ['query', 'offset'],
         'get' => ['id'],
-        'revise' => ['id', 'revision', 'applies_when', 'instruction', 'keywords'],
+        'create' => ['applies_when', 'instruction', 'keywords', 'scope'],
+        'revise' => ['id', 'revision', 'applies_when', 'instruction', 'keywords', 'scope'],
+        'history' => ['id', 'revision', 'offset'],
+        'revoke' => ['id', 'revision'],
+        'restore' => ['id', 'revision', 'version'],
         'delete' => ['id', 'revision'],
         default => null,
     };
@@ -43,7 +47,7 @@ function handleMcpMemoryApi(string $root, string $method): never
     }
 
     session_write_close();
-    if (in_array($action, ['save', 'revise', 'delete'], true)) {
+    if (in_array($action, ['save', 'create', 'revise', 'revoke', 'restore', 'delete'], true)) {
         ignore_user_abort(true);
     }
     try {
@@ -56,7 +60,7 @@ function handleMcpMemoryApi(string $root, string $method): never
             'stale_revision', 'duplicate_condition' => 409,
             'not_found' => 404,
             'invalid_form' => 400,
-            'invalid_config', 'invalid_id', 'invalid_query', 'invalid_applies_when', 'invalid_instruction', 'invalid_keywords' => 422,
+            'invalid_config', 'invalid_id', 'invalid_query', 'invalid_applies_when', 'invalid_instruction', 'invalid_keywords', 'invalid_version', 'invalid_scope' => 422,
             default => 503,
         };
         portalJson(['ok' => false, 'code' => $error->reason, 'message' => $error->getMessage()], $status);

@@ -82,6 +82,13 @@ $memoryUrl = $sectionUrl('mcp-memory');
                     <button type="button" id="memory-reload-policy" class="primary-button secondary-button">Atualizar</button>
                 </div>
                 <p id="memory-learning-status" role="status" class="form-field-hint"></p>
+                <details class="memory-metrics">
+                    <summary>Atividade e falhas</summary>
+                    <p class="form-field-hint">As execuções e decisões cobrem os últimos 30 dias. A fila mostra a situação atual.</p>
+                    <dl id="memory-metrics" class="memory-metric-list"></dl>
+                    <p class="form-field-hint" id="memory-daily"></p>
+                    <div id="memory-failed"></div>
+                </details>
                 <h3 id="memory-pending-heading">Sugestões para revisar</h3>
                 <div id="memory-pending"></div>
                 <div class="memory-actions">
@@ -104,8 +111,9 @@ $memoryUrl = $sectionUrl('mcp-memory');
                 <div class="memory-actions">
                     <button id="memory-search-button" type="submit" class="primary-button" disabled>Buscar</button>
                     <button id="memory-clear-search" type="button" class="primary-button secondary-button" disabled>Limpar</button>
+                    <button id="memory-create" type="button" class="primary-button secondary-button" disabled>Nova memória</button>
                 </div>
-                <small class="form-field-hint" id="memory-search-hint">Busca por qualquer termo na condição, na instrução ou nas palavras-chave.</small>
+                <small class="form-field-hint" id="memory-search-hint">Busca nas regras ativas por condição, instrução ou palavra-chave. Limpe a busca para ver as desativadas.</small>
             </form>
             <div class="memory-feedback">
                 <p id="memory-results-status" class="form-field-hint" role="status">Carregando memórias…</p>
@@ -124,6 +132,7 @@ $memoryUrl = $sectionUrl('mcp-memory');
                 <tr>
                     <th scope="row">
                         <span data-memory-condition></span>
+                        <small class="catalog-row-detail memory-meta" data-memory-meta></small>
                         <small class="catalog-row-detail" data-memory-excerpt></small>
                         <small class="catalog-row-detail" data-memory-terms></small>
                     </th>
@@ -149,7 +158,29 @@ $memoryUrl = $sectionUrl('mcp-memory');
                 <div><dt>Instrução</dt><dd data-memory-value="instruction"></dd></div>
                 <div><dt>Palavras-chave</dt><dd data-memory-value="keywords"></dd></div>
             </dl>
+            <section id="memory-versions" class="form-fields" hidden>
+                <div class="memory-meta" id="memory-metadata"></div>
+                <p class="form-field-hint" id="memory-evidence" hidden></p>
+                <div class="memory-actions">
+                    <button type="button" id="memory-history" class="primary-button secondary-button" aria-expanded="false" aria-controls="memory-history-list">Histórico</button>
+                    <button type="button" id="memory-revoke" class="primary-button secondary-button">Desativar</button>
+                </div>
+                <div id="memory-history-list" hidden></div>
+                <div id="memory-version-prompt" hidden>
+                    <p id="memory-version-question"></p>
+                    <div class="memory-actions">
+                        <button type="button" id="memory-version-cancel" class="primary-button secondary-button">Cancelar</button>
+                        <button type="button" id="memory-version-confirm" class="primary-button">Confirmar</button>
+                    </div>
+                </div>
+            </section>
             <form id="memory-editor" class="form-fields" autocomplete="off" method="post" data-portal-guard-unsaved hidden>
+                <label class="form-field" for="memory-project">
+                    <span>Escopo</span>
+                    <select id="memory-project" name="scope"></select>
+                    <small class="form-field-hint memory-error" id="memory-scope-error" hidden></small>
+                    <small class="form-field-hint" id="memory-scope-warning" hidden>Ao salvar, a regra ficará disponível em todas as conversas que consultam a memória.</small>
+                </label>
                 <label class="form-field" for="memory-applies-when">
                     <span>Quando aplicar</span>
                     <textarea id="memory-applies-when" name="applies_when" rows="3" maxlength="1000" required
@@ -180,7 +211,7 @@ $memoryUrl = $sectionUrl('mcp-memory');
                 <button id="memory-review-current" type="button" class="primary-button secondary-button">Manter meu rascunho</button>
             </section>
             <div id="memory-delete-details" class="form-fields" hidden>
-                <p>Esta exclusão é irreversível.</p>
+                <p>Esta exclusão é irreversível e remove todas as versões da instrução.</p>
                 <p><strong>Quando aplicar</strong><br><span id="memory-delete-condition"></span></p>
             </div>
         </div>

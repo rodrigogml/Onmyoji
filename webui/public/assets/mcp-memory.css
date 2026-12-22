@@ -186,3 +186,17 @@
     .memory-tabs { overflow-x: auto; }
     .memory-tabs [role=tab] { padding-inline: .5rem; font-size: .8rem; }
 }
+
+.memory-meta { color: var(--muted); font-size: .85rem; font-weight: 600; overflow-wrap: anywhere; }
+.memory-metrics { border-block: 1px solid var(--border); padding-block: .9rem; }
+.memory-metrics summary, #memory-history-list summary { cursor: pointer; font-weight: 600; }
+.memory-metric-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap: .5rem; }
+.memory-metric-list div { border: 1px solid var(--border); border-radius: .65rem; padding: .7rem; min-width: 0; }
+.memory-metric-list dt { font-size: .82rem; color: var(--muted); }
+.memory-metric-list dd { margin: .3rem 0 0; font-size: 1.2rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+#memory-versions, #memory-history-list, #memory-failed { min-width: 0; overflow-wrap: anywhere; }
+#memory-history-list details { border-block-start: 1px solid var(--border); padding-block: .75rem; }
+#memory-history-list p, #memory-version-prompt p { margin-block: .5rem; }
+#memory-version-prompt { border: 1px solid var(--border); border-radius: .65rem; padding: .75rem; }
+.memory-workspace .memory-actions { flex-wrap: wrap; }
+#memory-editor select { width: 100%; max-width: 100%; }

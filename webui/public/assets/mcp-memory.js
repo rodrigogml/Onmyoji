@@ -141,6 +141,12 @@
         };
     }
 
+    const origins = {automatic: 'Automática', review: 'Revisada', operator: 'Manual', legacy: 'Legada',
+        consolidation: 'Consolidada'};
+    const operations = {create: 'Criação', revise: 'Edição', restore: 'Restauração', revoke: 'Desativação',
+        migration: 'Migração', import: 'Importação'};
+    const when = raw => raw ? new Date(raw.replace(' ', 'T') + 'Z').toLocaleString('pt-BR') : 'Data não registrada';
+
     function catalog(element, request) {
         const form = element('search-form');
         const input = element('query');
@@ -156,6 +162,10 @@
         const template = element('row-template');
         rows.id = 'memory-rows';
         let location = { query: '', offset: 0 };
+        let projects = {};
+        const scope = value => value ? projects[value] || 'Projeto indisponível' : 'Toda a instância';
+        const describe = details => [scope(details.scope), details.active ? 'Ativa' : 'Desativada',
+            'v' + details.version].join(' · ');
         let retryPage;
         let started = false;
         let loading = false;
@@ -164,11 +174,12 @@
             clear.disabled = loading || (!input.value && !location.query && !retryPage?.target.query);
         }
 
-        function render(entries) {
+        function render(entries, details) {
             const fragment = document.createDocumentFragment();
             for (const item of entries) {
                 const row = template.content.cloneNode(true);
                 row.querySelector('[data-memory-condition]').textContent = item.applies_when;
+                row.querySelector('[data-memory-meta]').textContent = describe(details[item.id]);
                 row.querySelector('[data-memory-excerpt]').textContent = item.instruction;
                 row.querySelector('[data-memory-terms]').textContent = item.keywords.join(' · ');
                 const open = row.querySelector('[data-memory-open]');
@@ -184,6 +195,7 @@
             if (loading) return;
             const trigger = document.activeElement;
             loading = true;
+            element('create').disabled = true;
             retry.hidden = true;
             message(errorBox);
             message(status, 'Carregando memórias…');
@@ -204,7 +216,8 @@
                 location = { query: target.query, offset: page.offset };
                 retryPage = null;
                 const returnFocus = operation.id && (rows.contains(document.activeElement) || document.activeElement === document.body);
-                render(page.instructions);
+                projects = page.projects || {};
+                render(page.instructions, page.details);
                 const present = page.instructions.some((item) => item.id === operation.id);
                 const range = page.count > 0
                     ? `${page.offset + 1}–${page.offset + page.count} de ${page.total} ${page.total === 1 ? 'memória' : 'memórias'}.`
@@ -235,6 +248,7 @@
             } finally {
                 loading = false;
                 element('catalog').setAttribute('aria-busy', 'false');
+                element('create').disabled = false;
                 element('search-button').disabled = false;
                 updateClear();
                 if (!element('panel-memorias').hidden) {
@@ -248,7 +262,10 @@
             }
         }
 
-        const openDetail = detail(element, request, (kind, id) => load(location, { kind, id }));
+        const openDetail = detail(element, request, (kind, id) => load(location, { kind, id }), describe, () => projects);
+        element('create').onclick = event => {
+            if (!loading) openDetail(event.currentTarget, true);
+        };
         rows.addEventListener('click', (event) => {
             const button = event.target.closest('[data-memory-open]');
             if (button && !loading) openDetail(button);
@@ -276,7 +293,7 @@
         };
     }
 
-    function detail(element, request, changed) {
+    function detail(element, request, changed, describe, projects) {
         const dialog = element('dialog');
         const panel = element('panel-memorias');
         const form = element('editor');
@@ -292,8 +309,12 @@
         const loadCurrent = element('load-current');
         const status = element('dialog-status');
         const errorBox = element('dialog-error');
+        const versions = element('versions'), history = element('history'), list = element('history-list');
+        const revoke = element('revoke'), confirm = element('version-prompt');
+        const cancelVersion = element('version-cancel'), applyVersion = element('version-confirm');
+        let creating = false, proposal, previousFocus;
         const fields = {
-            applies_when: element('applies-when'), instruction: element('instruction'), keywords: element('keywords'),
+            scope: element('project'), applies_when: element('applies-when'), instruction: element('instruction'), keywords: element('keywords'),
         };
         let opener, entry, latest, draft, requestNumber;
         let mode;
@@ -308,7 +329,22 @@
             const editing = mode === 'edit';
             const removing = mode === 'delete';
             dialog.dataset.memoryMode = mode;
-            element('dialog-title').textContent = editing ? 'Editar memória' : (removing ? 'Excluir memória' : 'Instrução de memória');
+            element('dialog-title').textContent = editing ? (creating ? 'Nova memória' : 'Editar memória')
+                : (removing ? 'Excluir memória' : 'Instrução de memória');
+            save.textContent = creating ? 'Criar memória' : 'Salvar alterações';
+            versions.hidden = !reading;
+            confirm.hidden = list.hidden = true;
+            history.setAttribute('aria-expanded', 'false');
+            list.replaceChildren();
+            proposal = null;
+            if (reading) {
+                const info = entry.details;
+                element('metadata').textContent = [describe(info), origins[info.origin] || 'Outra origem',
+                    when(info.updated_at || info.created_at)].join(' · ');
+                message(element('evidence'), info.evidence ? 'Evidência ou referência — ' + info.evidence : '');
+                revoke.hidden = !info.active;
+                history.textContent = info.active ? 'Histórico' : 'Histórico e restauração';
+            }
             view.hidden = edit.hidden = remove.hidden = !reading;
             form.hidden = save.hidden = !editing;
             element('delete-details').hidden = confirmRemove.hidden = cancelRemove.hidden = !removing;
@@ -325,7 +361,8 @@
         }
 
         function values() {
-            return { applies_when: fields.applies_when.value, instruction: fields.instruction.value, keywords: fields.keywords.value };
+            return { scope: fields.scope.value, applies_when: fields.applies_when.value,
+                instruction: fields.instruction.value, keywords: fields.keywords.value };
         }
 
         function hasDraft() {
@@ -334,6 +371,10 @@
 
         function updateControls() {
             for (const field of Object.values(fields)) field.readOnly = busy;
+            fields.scope.disabled = busy;
+            element('scope-warning').hidden = creating || !entry?.details?.scope || Boolean(fields.scope.value);
+            for (const button of [history, revoke, applyVersion, cancelVersion, edit, remove]) button.disabled = busy;
+            for (const button of list.querySelectorAll('button')) button.disabled = busy || stale || missing;
             save.disabled = busy || stale || missing || !hasDraft();
             confirmRemove.disabled = busy || stale || missing;
             cancelRemove.disabled = busy;
@@ -356,6 +397,12 @@
         }
 
         function rememberDraft(instruction) {
+            const options = projects();
+            const scope = entry?.details?.scope || '';
+            fields.scope.replaceChildren(new Option('Toda a instância', ''));
+            for (const [id, name] of Object.entries(options)) fields.scope.add(new Option(name, id));
+            if (scope && !options[scope]) fields.scope.add(new Option('Projeto indisponível', scope));
+            fields.scope.value = scope;
             fields.applies_when.value = instruction.applies_when;
             fields.instruction.value = instruction.instruction;
             fields.keywords.value = instruction.keywords.join('\n');
@@ -417,6 +464,7 @@
             updateControls();
         });
 
+        fields.scope.addEventListener('change', updateControls);
         function showWriteError(error) {
             if (error.code === 'stale_revision') {
                 stale = true;
@@ -427,7 +475,7 @@
                 message(errorBox, error.message);
             } else {
                 const invalid = {
-                    duplicate_condition: 'applies_when', invalid_applies_when: 'applies_when',
+                    invalid_scope: 'scope', duplicate_condition: 'applies_when', invalid_applies_when: 'applies_when',
                     invalid_instruction: 'instruction', invalid_keywords: 'keywords',
                 }[error.code];
                 if (invalid) {
@@ -442,12 +490,12 @@
             resetAlerts();
             busy = true;
             updateControls();
-            message(status, action === 'revise' ? 'Salvando memória…' : 'Excluindo memória…');
-            const id = entry.instruction.id;
+            message(status, action === 'delete' ? 'Excluindo memória…' : 'Salvando memória…');
+            const identity = creating ? {} : {id: entry.instruction.id, revision: entry.revision};
             try {
-                await request(action, { id, revision: entry.revision, ...fields });
+                const result = await request(action, { ...identity, ...fields });
                 dialog.close();
-                void changed(action === 'revise' ? 'saved' : 'deleted', id);
+                void changed(action === 'delete' ? 'deleted' : 'saved', identity.id || result.instruction?.id);
             } catch (error) {
                 message(status);
                 showWriteError(error);
@@ -462,7 +510,8 @@
             if (save.disabled) return;
             const input = values();
             const keywords = input.keywords.split('\n').map((part) => part.trim()).filter(Boolean);
-            void write('revise', { ...input, keywords });
+            if (!creating && input.scope === entry.details.scope) delete input.scope;
+            void write(creating ? 'create' : 'revise', { ...input, keywords });
         });
         confirmRemove.addEventListener('click', () => {
             if (!confirmRemove.disabled) void write('delete');
@@ -507,6 +556,95 @@
             fields.applies_when.focus();
         });
 
+        function askVersion(action, button, version) {
+            if (busy || stale || missing) return;
+            proposal = { action, version: version?.version };
+            previousFocus = button;
+            element('version-question').textContent = action === 'revoke'
+                ? 'Desativar esta regra? O agente deixará de consultá-la. Você poderá restaurá-la pelo histórico.'
+                : 'Restaurar ' + describe(version) + '? O conteúdo e o escopo dessa versão serão salvos como uma nova versão.';
+            confirm.hidden = false;
+            cancelVersion.focus();
+        }
+        revoke.onclick = () => askVersion('revoke', revoke);
+        cancelVersion.onclick = () => {
+            confirm.hidden = true;
+            proposal = null;
+            previousFocus?.focus();
+        };
+        applyVersion.onclick = () => {
+            if (!proposal || busy) return;
+            confirm.hidden = true;
+            const { action, version } = proposal;
+            proposal = null;
+            void write(action, version ? {version} : {});
+        };
+
+        async function showHistory(offset) {
+            if (busy) return;
+            busy = true;
+            updateControls();
+            resetAlerts();
+            message(status, 'Carregando histórico…');
+            try {
+                const data = await request('history', {id:entry.instruction.id, revision:entry.revision, offset});
+                if (!offset) list.replaceChildren();
+                list.querySelector('[data-more]')?.remove();
+                for (const version of data.versions) {
+                    const details = document.createElement('details');
+                    const summary = document.createElement('summary');
+                    summary.textContent = describe(version) + ' · ' + (operations[version.operation] || 'Registro');
+                    details.append(summary);
+                    for (const value of [[origins[version.origin] || 'Outra origem',when(version.changed_at)].join(' · '),
+                        version.applies_when, version.instruction, version.keywords.join(' · '),
+                        version.evidence && ('Evidência ou referência — ' + version.evidence)]) {
+                        if (!value) continue;
+                        const text = document.createElement('p');
+                        text.textContent = value;
+                        details.append(text);
+                    }
+                    if (version.version !== entry.details.version) {
+                        const restore = document.createElement('button');
+                        restore.type = 'button';
+                        restore.className = 'primary-button secondary-button';
+                        restore.textContent = 'Restaurar v' + version.version;
+                        restore.dataset.restore = version.version;
+                        restore.onclick = () => askVersion('restore', restore, version);
+                        details.append(restore);
+                    }
+                    list.append(details);
+                }
+                if (data.more) {
+                    const more = document.createElement('button');
+                    more.type = 'button';
+                    more.className = 'primary-button secondary-button';
+                    more.dataset.more = '';
+                    more.textContent = 'Ver versões anteriores';
+                    more.onclick = () => void showHistory(offset + data.versions.length);
+                    list.append(more);
+                }
+                list.hidden = false;
+                history.setAttribute('aria-expanded', 'true');
+                list.querySelectorAll('summary')[offset]?.focus();
+                message(status);
+            } catch (error) {
+                message(status);
+                showWriteError(error);
+            } finally {
+                busy = false;
+                updateControls();
+            }
+        }
+        history.onclick = () => {
+            confirm.hidden = true;
+            proposal = null;
+            if (list.hidden) void showHistory(0);
+            else {
+                list.hidden = true;
+                history.setAttribute('aria-expanded', 'false');
+            }
+        };
+
         dialog.addEventListener('close', () => {
             if (dialog.open) return;
             requestNumber = undefined;
@@ -532,8 +670,9 @@
             if (mode !== 'edit' || !hasDraft()) dialog.close();
             else if (status.hidden && errorBox.hidden) message(status, 'Salve ou descarte o rascunho para fechar a instrução.');
         }).observe(panel, { attributes: true, attributeFilter: ['hidden'] });
-        return (button) => {
+        return (button, create = false) => {
             if (dialog.open) return;
+            creating = create;
             opener = button;
             entry = latest = draft = undefined;
             stale = missing = refreshOnClose = false;
@@ -542,7 +681,11 @@
             form.dispatchEvent(new Event('portal:form-ready', { bubbles: true }));
             setMode('load');
             dialog.showModal();
-            void loadDetail();
+            if (creating) {
+                rememberDraft({applies_when: '', instruction: '', keywords: []});
+                setMode('edit');
+                fields.applies_when.focus();
+            } else void loadDetail();
         };
     }
 
@@ -588,16 +731,21 @@
             return child;
         }
         function card(item) {
-            const body = item.change, action = {create:'Criar', revise:'Revisar', revoke:'Revogar'}[body.action];
+            const body = item.change, action = {create:'Criar', revise:'Revisar', revoke:'Revogar', merge:'Unificar'}[body.action];
             const box = node(pending, 'article', undefined, 'memory-learning-card');
             node(box, 'h4', action + ' · ' + (body.scope ? item.project_name : 'Toda a instância'));
             node(box, 'p', item.title + ' · ' + new Date(item.created * 1000).toLocaleString('pt-BR'), 'form-field-hint');
-            node(box, 'blockquote', body.quote);
+            if (body.quote) node(box, 'blockquote', body.quote);
             node(box, 'p', body.reason);
             if (item.current) node(box, 'p', 'Regra vigente — ' + item.current.applies_when + ' ' + item.current.instruction +
                 ' · ' + item.current.keywords.join(' · '), 'form-field-hint');
+            if (item.keeper) {
+                node(box, 'p', 'Regra que será mantida — ' + item.keeper.applies_when + ' ' + item.keeper.instruction);
+                node(box, 'p', 'Termos após a união — ' + body.keywords.join(' · '), 'form-field-hint');
+            }
+            const editable = body.action === 'create' || body.action === 'revise';
             const fields = {};
-            if (body.action !== 'revoke') {
+            if (editable) {
                 for (const [key, label] of Object.entries({applies_when:'Quando aplicar', instruction:'Instrução', keywords:'Palavras-chave, uma por linha'})) {
                     const control = node(node(box, 'label', label, 'form-field'), 'textarea');
                     control.rows = key === 'applies_when' ? 2 : 4;
@@ -607,12 +755,13 @@
             }
             if (item.stale) node(box, 'p', 'A regra mudou. Descarte esta sugestão e revise a versão atual.', 'memory-error');
             const actions = node(box, 'div', undefined, 'memory-actions');
-            const approve = node(actions, 'button', body.action === 'revoke' ? 'Aprovar revogação' : 'Aprovar e salvar', 'primary-button');
+            const approve = node(actions, 'button', body.action === 'revoke' ? 'Aprovar revogação'
+                : body.action === 'merge' ? 'Unificar e desativar duplicata' : 'Aprovar e salvar', 'primary-button');
             const reject = node(actions, 'button', 'Rejeitar', 'primary-button secondary-button');
             approve.disabled = !!item.stale;
             approve.type = reject.type = 'button';
             const decide = action => run(async () => {
-                const edit = action === 'approve' && body.action !== 'revoke' ? {
+                const edit = action === 'approve' && editable ? {
                     applies_when: fields.applies_when.value, instruction: fields.instruction.value,
                     keywords: fields.keywords.value.split('\n').map(k => k.trim()).filter(Boolean)
                 } : undefined;
@@ -622,6 +771,43 @@
             });
             approve.onclick = () => decide('approve');
             reject.onclick = () => decide('reject');
+        }
+        async function metrics() {
+            const result = await send({action:'metrics'});
+            const list = element('metrics'), failed = element('failed');
+            list.replaceChildren();
+            failed.replaceChildren();
+            const decisions = result.approved + result.rejected;
+            for (const [label, value] of [
+                ['Análises', result.runs], ['Sem sugestões', result.no_change],
+                ['Falhas de execução', result.failures], ['Aprovadas', result.approved],
+                ['Rejeitadas', result.rejected], ['Salvas automaticamente', result.automatic],
+                ['Aprovação manual', decisions ? Math.round(result.approved / decisions * 100) + '%' : '—'],
+                ['Tokens estimados', result.estimated_tokens], ['Tempo médio', result.average_ms == null ? '—'
+                    : (result.average_ms / 1000).toLocaleString('pt-BR', {maximumFractionDigits: 2}) + ' s'],
+                ['Na fila', result.pending], ['Em análise', result.running],
+                ['Aguardam nova tentativa', result.failed], ['Expiradas', result.expired]
+            ]) {
+                const row = node(list, 'div');
+                node(row, 'dt', label);
+                node(row, 'dd', value.toLocaleString('pt-BR'));
+            }
+            const last = result.last_consolidation;
+            element('daily').textContent = 'A consolidação diária verifica regras equivalentes a partir das 3h, no horário do servidor. ' +
+                (last ? 'Última verificação em ' + last.split('-').reverse().join('/') + '. ' : '') +
+                'A fila conta entradas. O consumo é uma estimativa por caracteres enviados e recebidos, sem valor de cobrança.';
+            for (const row of result.retry) {
+                const card = node(failed, 'div', undefined, 'memory-learning-card');
+                node(card, 'p', row.title + ' · ' + new Date(row.completed * 1000).toLocaleString('pt-BR') +
+                    ' · ' + row.entries + ' entrada(s) após três tentativas.');
+                const retry = node(card, 'button', 'Tentar análise novamente', 'primary-button secondary-button');
+                retry.type = 'button';
+                retry.onclick = () => run(async () => {
+                    await send({action:'retry', batch:row.batch});
+                    await metrics();
+                    message(status, 'Análise solicitada. As sugestões exigirão revisão.');
+                });
+            }
         }
         async function proposals() {
             let page = await send({action: 'pending', offset});
@@ -635,6 +821,7 @@
             page.items.forEach(card);
             element('before').hidden = !offset;
             element('after').hidden = offset + page.items.length >= page.total;
+            await metrics();
         }
         async function run(work) {
             if (busy) return;

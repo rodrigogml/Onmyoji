@@ -1137,6 +1137,17 @@ import { initializeDaemon } from './daemon-controls.js';
         event.preventDefault();
         tabs[next].focus();
     });
+    // Em uma sequência rápida, o navegador pode emitir cancel não cancelável.
+    // Intercepte Escape ainda no editor para proteger o rascunho antes do fechamento nativo.
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+        if (discardDialog.open) {
+            if (event.repeat) event.preventDefault();
+            return;
+        }
+        const dialog = event.target.closest('dialog[data-portal-dialog][open]');
+        if (dialog && !canCloseDialog(dialog)) event.preventDefault();
+    });
     document.addEventListener('cancel', (event) => {
         if (event.target.open && !canCloseDialog(event.target)) event.preventDefault();
         if (event.target.hasAttribute('data-update-guide-dialog')) continueUpdateGuide = false;
