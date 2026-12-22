@@ -23,7 +23,10 @@ from .codex_model_catalog import fetch_models, model_identifier, preferred_reaso
 from .config_publication import write_instance_text
 from .linux_service import execution_profile_path, load_execution_profile, save_execution_profile
 from .mcp.reconciliation import McpReconciliation, McpReconciliationError
-from .state_layout import LAYOUT_VERSION, SETUP_VERSION, StateLayoutError, codex_home, migrate_installation as migrate_state_layout, version_path as state_version_path
+from .state_layout import (
+    LAYOUT_VERSION, SETUP_VERSION, MemoryMigrationBlocked, StateLayoutError, codex_home,
+    migrate_installation as migrate_state_layout, version_path as state_version_path,
+)
 
 SYSTEM_BEGIN = "# BEGIN ONMYOJI MANAGED CODEX SETTINGS"
 SYSTEM_END = "# END ONMYOJI MANAGED CODEX SETTINGS"
@@ -75,11 +78,13 @@ def system_path(root: Path) -> Path: return root / "configs" / "onmyoji-system.t
 def skill_state_path(root: Path) -> Path: return root / SHIKIGAMI_SKILLS_STATE
 
 
-def verify_state_layout(root: Path) -> tuple[bool, str]:
+def verify_state_layout(root: Path, *, signal_memory_stop: bool = False) -> tuple[bool, str]:
     """Aplica migrações de layout antes de qualquer serviço usar arquivos locais."""
     try:
         moved = migrate_state_layout(root)
     except StateLayoutError as error:
+        if signal_memory_stop and isinstance(error, MemoryMigrationBlocked):
+            raise
         return False, str(error)
     marker = state_version_path(root)
     if moved:

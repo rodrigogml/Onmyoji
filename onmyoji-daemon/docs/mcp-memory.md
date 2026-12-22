@@ -4,7 +4,9 @@ O Onmyōji mantém instruções reutilizáveis globais e de projeto. O agente co
 
 ## Atualização e armazenamento
 
-Com o daemon parado, execute o setup da versão publicada. A [migração](../../docs/state-layout.md) verifica a base, cria um backup do formato anterior e preserva os identificadores e textos. As instruções antigas ficam disponíveis como regras globais de origem legada.
+Após atualizar o código, abra o setup da versão publicada em um terminal independente. Se reconhecer o esquema antigo com o daemon em execução, o menu oferece parar, migrar e retomar o serviço. Termine as tarefas em andamento antes de confirmar. Enter ou X cancela. Se o daemon já estiver parado, ele permanece parado. Em modo não interativo, pare o daemon antes de executar a atualização.
+
+A [migração](../../docs/state-layout.md) verifica a base, cria um backup do formato anterior e preserva os identificadores e textos. As instruções antigas ficam disponíveis como regras globais de origem legada.
 
 O setup e a aba **Configurações** de **MCP → Memória** controlam a habilitação e o limite padrão de 1 a 50 resultados. Desativar a memória geral invalida a geração de captura. A reativação começa com novas entradas. A política de aprendizado, a fila, as métricas e as sugestões ficam na base do Gateway. As regras, versões e recibos de aplicação ficam em `state/mcp/memory/instructions.sqlite3`.
 

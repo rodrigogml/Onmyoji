@@ -9,7 +9,7 @@ import sqlite3
 from uuid import uuid4
 
 from ...config_publication import normalize_instance_file
-from ...state_layout import StateLayoutError, managed_state_path
+from ...state_layout import MemoryMigrationBlocked, StateLayoutError, managed_state_path
 
 
 VERSION = 1
@@ -102,7 +102,7 @@ def migrate_memory(root: Path, *, active: bool) -> Path | None:
             if version or tuple(r[1] for r in view.execute("PRAGMA table_info(instructions)")) != LEGACY:
                 raise StateLayoutError("Formato de memória desconhecido. A base foi preservada.")
         if active:
-            raise StateLayoutError("Pare o daemon antes de atualizar o banco de memória.")
+            raise MemoryMigrationBlocked("Pare o daemon antes de atualizar o banco de memória.")
         with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE")

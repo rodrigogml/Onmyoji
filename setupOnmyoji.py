@@ -45,7 +45,7 @@ from onmyoji_daemon import management as daemon_management
 from onmyoji_daemon.linux_service import DEDICATED_SETUP_ENVIRONMENT, ServiceLimits, account_command, account_name as linux_account_name, limits_json, limits_summary, linux_tool, load_execution_profile, provision_account, recommended_limits, save_execution_profile, validate_account
 from onmyoji_daemon.mcp.runtime import McpRuntimeError, ensure_mcp_runtime, mcp_runtime_python, mcp_runtime_ready
 from onmyoji_daemon.mcp.ocr.runtime import DocumentError, install_runtime as install_document_runtime
-from onmyoji_daemon.state_layout import SETUP_VERSION, cloudflared_bin_path, codex_home
+from onmyoji_daemon.state_layout import SETUP_VERSION, MemoryMigrationBlocked, cloudflared_bin_path, codex_home
 from onmyoji_daemon.telegram_commands import command_sync_is_current
 from onmyoji_daemon.setup_initial import (
     APPROVALS, SANDBOXES, InitialSetupError, Skill, catalog_model, change_skill_publication, codex_model_catalog,
@@ -718,6 +718,49 @@ def _resume_updated_daemon(root: Path, *, use_sudo: bool = False) -> tuple[bool,
         return daemon_management.daemon_action(root, "start", use_sudo=authorized)
     except (OSError, subprocess.SubprocessError) as error:
         return False, f"Não foi possível retomar o daemon: {error}"
+
+
+def _startup_layout(root: Path, *, interactive: bool) -> tuple[bool, str]:
+    """Oferece a parada só no console aberto pelo operador após uma atualização manual."""
+    try:
+        with initial_installation_lock(root):
+            if interactive:
+                return verify_state_layout(root, signal_memory_stop=True)
+            return verify_state_layout(root)
+    except MemoryMigrationBlocked:
+        if not interactive or daemon_management.supervised_caller(root):
+            return False, "Abra o setup em um terminal independente para atualizar a memória."
+
+    flow_heading("Atualização da memória")
+    note("A versão instalada precisa converter o banco de instruções. A parada interrompe as atividades do daemon.")
+    note("O setup guarda uma cópia do banco original e só retoma o daemon após validar a migração.")
+    if prompt("Parar o daemon, migrar a memória e retomar o serviço? [s/N]: ").strip().casefold() not in {"s", "sim"}:
+        return False, "Atualização da memória cancelada. O daemon continua em execução."
+    with initial_installation_lock(root):
+        # A situação pode ter mudado enquanto o operador avaliava a parada.
+        try:
+            return verify_state_layout(root, signal_memory_stop=True)
+        except MemoryMigrationBlocked:
+            pass
+        status = daemon_management.daemon_status(root)
+        if not (status.get("active") or status.get("reachable")) or daemon_management.supervised_caller(root):
+            return False, "Não foi possível confirmar o daemon ativo. Verifique o serviço antes de tentar novamente."
+        authorized = _authorize_update_service(root) if status.get("mode") == "service" else False
+        if authorized is None:
+            return False, "Parada cancelada. O banco de memória foi preservado."
+        note("Aguardando a parada do daemon...")
+        stopped, message = daemon_management.daemon_action(root, "stop", use_sudo=authorized)
+        if not stopped:
+            return False, "Não foi possível parar o daemon. " + message
+        note("Criando o backup e validando a migração da memória...")
+        migrated, message = verify_state_layout(root)
+        if not migrated:
+            return False, message + " O daemon permanece parado. Corrija a falha e reabra o setup."
+    started, detail = _resume_updated_daemon(root, use_sudo=authorized)
+    if not started:
+        return False, "Memória migrada. Confira a inicialização do daemon. " + detail
+    result(True, "Memória migrada e daemon retomado.")
+    return True, message
 
 
 def _restart_updated_setup(root: Path, executable: Path, *, restart_daemon: bool, use_sudo: bool = False) -> None:
@@ -4082,11 +4125,15 @@ def menu(skills: list[Skill], root: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(); parser.add_argument("--action", choices=["menu", "list", "enable", "disable", "configure", "status"], default="menu"); parser.add_argument("--skill"); parser.add_argument("--json", action="store_true"); parser.add_argument("--dedicated-phase", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--dedicated-menu", choices=["diagnostics", "git", "python", "codex", "keepass", "cloudflare", "mcp"], help=argparse.SUPPRESS); parser.add_argument("--dedicated-checks", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--resume-after-update", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--restart-daemon-after-update", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--update-service-sudo", action="store_true", help=argparse.SUPPRESS); args = parser.parse_args()
-    if args.action == "menu" and not (args.dedicated_phase or args.dedicated_menu or args.dedicated_checks or args.resume_after_update): opening_logo()
+    ordinary_menu = args.action == "menu" and not (
+        args.json or args.dedicated_phase or args.dedicated_menu or args.dedicated_checks
+        or args.resume_after_update or args.restart_daemon_after_update)
+    if ordinary_menu:
+        opening_logo()
     try:
-        with initial_installation_lock(ROOT):
-            migrated, migration_message = verify_state_layout(ROOT)
-    except (InitialSetupError, OSError) as error:
+        migrated, migration_message = _startup_layout(
+            ROOT, interactive=bool(ordinary_menu and sys.stdin and sys.stdin.isatty()))
+    except (InitialSetupError, OSError, subprocess.SubprocessError, EOFError) as error:
         migrated, migration_message = False, str(error)
     if not migrated:
         if args.json: print(json.dumps({"ok": False, "error": {"code": "state_migration_failed", "message": migration_message}}, ensure_ascii=False))

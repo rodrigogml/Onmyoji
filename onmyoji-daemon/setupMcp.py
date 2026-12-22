@@ -12,6 +12,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import tomllib
 from typing import Iterator
 
@@ -2383,6 +2384,24 @@ def memory_instructions_menu(config: McpConfiguration) -> None:
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
 
+@contextmanager
+def memory_preparation_progress() -> Iterator[None]:
+    """Sinaliza esperas longas sem publicar a saída privada dos instaladores."""
+    finished = threading.Event()
+
+    def report():
+        while not finished.wait(15):
+            note("Preparação da busca híbrida em andamento. Aguarde a conclusão desta etapa.")
+
+    thread = threading.Thread(target=report, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        finished.set()
+        thread.join()
+
+
 def configure_memory_vectors(config: McpConfiguration, data: dict, revision: str, choice: str) -> None:
     from onmyoji_daemon.mcp.memory import vector_runtime, vectors
     from onmyoji_daemon.mcp.memory.store import MemoryStore
@@ -2397,12 +2416,14 @@ def configure_memory_vectors(config: McpConfiguration, data: dict, revision: str
             note("As consultas e a geração de vetores são locais. A preparação pode demorar alguns minutos.")
             if prompt("Baixar, preparar o índice e ativar a busca híbrida? [s/N]: ").strip().casefold() not in {"s", "sim"}:
                 return
-            vector_runtime.install(config.root, note)
-        runtime = vector_runtime.encoder(config.root)
-        if choice in {"4", "6"}:
-            note("Gerando vetores das instruções ativas...")
-            total = vectors.rebuild(MemoryStore(config.root, project=None), runtime)
-            result(True, f"Índice vetorial reconstruído com {total} instrução(ões).")
+        with memory_preparation_progress():
+            if choice == "4":
+                vector_runtime.install(config.root, note)
+            runtime = vector_runtime.encoder(config.root)
+            if choice in {"4", "6"}:
+                note("Gerando vetores das instruções ativas...")
+                total = vectors.rebuild(MemoryStore(config.root, project=None), runtime)
+                result(True, f"Índice vetorial reconstruído com {total} instrução(ões).")
         if choice in {"4", "5"}:
             config.save_memory({**data, "hybrid": True}, expected_revision=revision)
             result(True, "Busca híbrida selecionada." + ("" if data["enabled"] else " O MCP de memória continua desativado."))

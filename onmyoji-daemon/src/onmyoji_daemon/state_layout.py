@@ -21,7 +21,7 @@ from .config_publication import operational_file_mode, publish_file
 
 
 LAYOUT_VERSION = 9
-SETUP_VERSION = "2026.12.22.8"
+SETUP_VERSION = "2026.12.22.9"
 APPS_DIRECTORY = Path("shikigami-miniapps")
 MINIAPPS_STATE = APPS_DIRECTORY / ".state"
 MINIAPPS_TMP = APPS_DIRECTORY / ".tmp"
@@ -48,6 +48,10 @@ OPERATIONAL_FILE_MOVES = {
 
 class StateLayoutError(RuntimeError):
     """Indica que não foi possível preservar o estado durante a migração."""
+
+
+class MemoryMigrationBlocked(StateLayoutError):
+    """O setup detectou uma base legada válida que exige parada do daemon."""
 
 
 def version_path(root: Path) -> Path:

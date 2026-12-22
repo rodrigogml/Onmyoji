@@ -145,3 +145,124 @@ def test_revoke_restore_preserves_identity_but_invalidates_previous_revision(tmp
     admin.delete(identifier, expected_revision=restored["revision"])
     with admin.transaction() as db:
         assert not db.execute("SELECT * FROM instruction_history").fetchall()
+
+
+@pytest.fixture
+def console(tmp_path, monkeypatch):
+    import setupOnmyoji as setup
+    from types import SimpleNamespace
+
+    state_layout.migrate(tmp_path)
+    path = schema.database_path(tmp_path)
+    legacy(path)
+    events = []
+    lab = SimpleNamespace(setup=setup, active=True, confirm="s", supervised=False, service=False,
+                          fail="", events=events, path=path)
+    management = setup.daemon_management
+    monkeypatch.setattr(state_layout, "_active", lambda root: lab.active)
+    monkeypatch.setattr(management, "supervised_caller", lambda root: lab.supervised)
+    monkeypatch.setattr(management, "daemon_status", lambda root: {
+        "active": lab.active, "mode": "service" if lab.service else "process"})
+    monkeypatch.setattr(management, "service_info", lambda root: {"scope": "user"} if lab.service else {})
+
+    def action(root, operation, *, use_sudo):
+        assert root == tmp_path and not use_sudo
+        events.append(operation)
+        if lab.fail == operation:
+            return False, "Erro simulado"
+        lab.active = operation == "start"
+        if lab.active:
+            assert len(list(path.parent.glob("instructions-before-*.sqlite3"))) == 1
+            assert MemoryStore(root).get("original")["instruction"] == RULE[1]
+        return True, "OK"
+
+    def confirm(label):
+        assert "[s/N]" in label
+        events.append("prompt")
+        return lab.confirm
+
+    monkeypatch.setattr(management, "daemon_action", action)
+    monkeypatch.setattr(setup, "prompt", confirm)
+    return lab
+
+
+@pytest.mark.parametrize("service", [False, True])
+def test_interactive_upgrade_confirms_once_and_starts_only_after_backup(tmp_path, console, service):
+    console.service = service
+    assert console.setup._startup_layout(tmp_path, interactive=True)[0]
+    assert console.active and console.events == ["prompt", "stop", "start"]
+    assert console.setup._startup_layout(tmp_path, interactive=True)[0]
+    assert console.events == ["prompt", "stop", "start"]
+
+
+@pytest.mark.parametrize("reply", ["", "n", "x", "inválido"])
+def test_cancelled_memory_upgrade_never_stops_a_service(tmp_path, console, reply):
+    console.confirm = reply
+    assert not console.setup._startup_layout(tmp_path, interactive=True)[0]
+    assert console.events == ["prompt"] and console.active
+    assert not list(console.path.parent.glob("instructions-before-*"))
+
+
+def test_supervised_and_noninteractive_startup_never_attempts_a_stop(tmp_path, console):
+    assert not console.setup._startup_layout(tmp_path, interactive=False)[0]
+    console.supervised = True
+    assert not console.setup._startup_layout(tmp_path, interactive=True)[0]
+    assert not console.events and console.active
+
+
+def test_stopped_daemon_stays_stopped_when_memory_is_migrated(tmp_path, console):
+    console.active = False
+    assert console.setup._startup_layout(tmp_path, interactive=True)[0]
+    assert MemoryStore(tmp_path).get("original")["instruction"] == RULE[1]
+    assert not console.events and not console.active
+
+
+def test_sudo_denied_does_not_stop_or_migrate(tmp_path, console, monkeypatch):
+    console.service = True
+    monkeypatch.setattr(console.setup, "_authorize_update_service", lambda root: None)
+    assert not console.setup._startup_layout(tmp_path, interactive=True)[0]
+    assert console.active and console.events == ["prompt"]
+    assert not list(console.path.parent.glob("instructions-before-*"))
+
+
+@pytest.mark.parametrize("where", ["stop", "migration", "start"])
+def test_interactive_migration_failure_keeps_daemon_and_database_consistent(tmp_path, console, where):
+    console.fail = where
+    if where == "migration":
+        with closing(sqlite3.connect(console.path)) as db, db:
+            db.execute("UPDATE instructions SET keywords_json='{'")
+    ok, message = console.setup._startup_layout(tmp_path, interactive=True)
+    assert not ok and message
+    assert console.events == ["prompt", "stop"] + (["start"] if where == "start" else [])
+    assert console.active == (where == "stop")
+    with closing(sqlite3.connect(console.path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == (schema.VERSION if where == "start" else 0)
+        assert db.execute("SELECT id,instruction FROM instructions").fetchone() == ("original", RULE[1])
+
+
+def test_no_interruption_if_already_migrated_during_prompt(tmp_path, console, monkeypatch):
+    def accepted(label):
+        schema.migrate_memory(tmp_path, active=False)
+        return "s"
+
+    monkeypatch.setattr(console.setup, "prompt", accepted)
+    assert console.setup._startup_layout(tmp_path, interactive=True)[0]
+    assert not console.events and console.active
+
+
+@pytest.mark.parametrize(("args", "tty", "expects_prompt"), [
+    ([], True, True), ([], False, False), (["--action", "status"], True, False),
+    (["--json"], True, False), (["--resume-after-update"], True, False),
+])
+def test_only_a_regular_terminal_menu_can_ask_to_stop(tmp_path, console, monkeypatch, args, tty, expects_prompt):
+    import sys
+    from types import SimpleNamespace
+
+    console.confirm = "x"
+    monkeypatch.setattr(console.setup, "ROOT", tmp_path)
+    monkeypatch.setattr(console.setup, "opening_logo", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["setupOnmyoji.py", *args])
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: tty))
+    assert console.setup.main() == 2
+    assert console.events == (["prompt"] if expects_prompt else [])
+    assert console.active
