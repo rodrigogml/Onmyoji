@@ -752,7 +752,7 @@ def test_read_state_survives_migration_and_reopening_and_keeps_new_replies_unrea
         _, execution = reserve_message(store, identifier)
         store.save_terminal_output(execution, "completed", "Primeira resposta", "item", "text", False)
         with db:
-            db.execute("DELETE FROM gateway_schema_migrations WHERE version=35")
+            db.execute("DELETE FROM gateway_schema_migrations WHERE version>=35")
             db.execute("ALTER TABLE web_conversations DROP COLUMN read_revision")
             db.execute("ALTER TABLE web_conversations DROP COLUMN last_read_sequence")
 

@@ -303,8 +303,14 @@ if ($chatLive ?? false) :
             <section class="chat-planning-questions" data-chat-planning-questions aria-label="Perguntas de planejamento" hidden></section>
             <div class="chat-composer-state">
                 <span class="chat-live-message-state" data-chat-composer-status role="status" hidden><span data-chat-composer-status-label></span></span>
+                <div class="chat-paused" data-chat-paused hidden>
+                    <span role="status" data-chat-pause-status>Fila pausada</span>
+                    <button type="button" class="chat-icon-button" data-chat-resume-queue>Retomar fila</button>
+                </div>
                 <div class="chat-queued" data-chat-queued role="group" aria-label="Mensagem na fila" hidden>
                     <span class="chat-queued-preview" data-chat-queued-preview></span>
+                    <span data-chat-queued-count hidden></span>
+                    <select data-chat-queued-items aria-label="Mensagens na fila, em ordem de envio" hidden></select>
                     <button class="chat-icon-button chat-queued-menu" type="button" data-chat-queued-menu popovertarget="chat-queued-actions"
                             aria-label="Opções da mensagem na fila" title="Opções da mensagem na fila"><?= $chatIcon('more') ?></button>
                     <div class="chat-composer-popup chat-queue-actions" id="chat-queued-actions" data-chat-queue-popover popover="auto"
@@ -353,6 +359,8 @@ if ($chatLive ?? false) :
                         <button class="chat-icon-button" type="button" data-chat-attach aria-label="Anexar arquivos" title="Anexar arquivos" disabled><?= $chatIcon('paperclip') ?></button>
                         <input type="file" data-chat-audio-picker accept="audio/*" hidden>
                         <button class="chat-icon-button" type="button" data-chat-record aria-label="Gravar áudio" title="Gravar áudio" disabled><?= $chatIcon('microphone') ?></button>
+                        <button class="chat-send" type="button" data-chat-stop aria-label="Interromper execução e pausar fila"
+                                title="Interromper execução e pausar fila" hidden><?= $chatIcon('stop') ?></button>
                         <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem"><?= $chatIcon('send') ?></button>
                     </div>
                 </div>

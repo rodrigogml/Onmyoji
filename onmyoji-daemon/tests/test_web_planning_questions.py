@@ -109,6 +109,30 @@ def test_web_planning_drops_rpc_when_resolution_arrives_before_request_worker(pl
     assert gateway.web_planning_questions("owner", "chat") is None
 
 
+@pytest.mark.parametrize("extend_before_prompt", [True, False])
+def test_questions_keep_the_effective_turn_deadline_after_limits_return(planning_gateway, extend_before_prompt):
+    from onmyoji_daemon.execution_gateway.runtime_limits import TurnDeadline
+
+    gateway, active = planning_gateway
+    active.deadline = TurnDeadline(30)
+    if extend_before_prompt:
+        active.deadline.extend(None)
+    gateway.settings.turn_timeout = 0
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        callback = worker.submit(_request, gateway)
+        try:
+            prompt = _wait_for_prompt(gateway)
+            with gateway.app_server_lock:
+                if not extend_before_prompt:
+                    active.deadline.extend(None)
+                active.deadline.start -= 60
+            assert gateway.web_planning_questions("owner", "chat") == prompt
+        finally:
+            active.cancel_requested = True
+        with pytest.raises(CodexServerRequestClosed):
+            callback.result(1)
+
+
 def test_web_planning_question_expires_with_turn_deadline(planning_gateway):
     gateway, _ = planning_gateway
     gateway.settings.turn_timeout = 0

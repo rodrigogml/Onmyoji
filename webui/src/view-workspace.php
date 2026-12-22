@@ -40,6 +40,9 @@ if ($message !== null && $message['kind'] !== 'pending') {
     <?php require __DIR__ . '/view-skills.php'; ?>
 <?php elseif ($section === 'notas') : ?>
     <?php require __DIR__ . '/view-notes.php'; ?>
+<?php elseif ($section === 'execucao') : ?>
+    <?php $renderPageHeader($current['icon'], $current['label']); ?>
+    <?php require __DIR__ . '/view-execution-settings.php'; ?>
 <?php elseif ($section === 'developer-instructions') : ?>
     <?php require __DIR__ . '/view-developer-instructions.php'; ?>
 <?php else : ?>

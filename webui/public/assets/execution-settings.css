@@ -1,0 +1,63 @@
+.execution-settings,
+.execution-panels {
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.execution-settings .form-fields {
+    align-items: start;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+}
+
+.execution-settings p {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: .925rem;
+    line-height: 1.5;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+}
+
+.execution-settings a {
+    color: var(--gold);
+}
+
+.execution-duration {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: min(100%, 28rem);
+    gap: .65rem;
+    min-width: 0;
+    border: 0;
+    padding: 0;
+    margin: 0;
+}
+
+.execution-duration legend {
+    margin-block-end: .5rem;
+    font-weight: 620;
+}
+
+.execution-duration:disabled {
+    opacity: .65;
+}
+
+.execution-settings .execution-warning {
+    border-inline-start: .2rem solid var(--gold);
+    padding-inline-start: .8rem;
+    color: var(--text);
+}
+
+.execution-settings [role=status] {
+    margin-inline-end: auto;
+    overflow-wrap: anywhere;
+}
+
+.execution-settings .form-footer {
+    padding-inline: 0;
+}

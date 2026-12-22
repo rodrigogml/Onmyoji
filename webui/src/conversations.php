@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/options|/transcribe|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser)?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/execution-settings|/options|/transcribe|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser|/stop|/resume-queue)?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 const WEB_TASKS_PATH = '~\A/api/tasks(?:/(?:settings|preview|dictation|tags|folders(?:/[a-f0-9]{32}|/inbox)?|[a-f0-9]{32}(?:/(?:run|postpone|complete|reopen|resolve))?))?\z~D';
@@ -168,6 +168,8 @@ function handleWebConversations(string $root, string $path, string $method, bool
         $path = '/api/conversations/transcribe';
     }
     $usage = $path === '/api/codex/usage';
+    $executionSettings = $path === '/api/conversations/execution-settings';
+    $turnControl = str_ends_with($path, '/stop') || str_ends_with($path, '/resume-queue');
     $codexSettings = $path === '/api/codex/settings';
     $codexLogin = $path === '/api/codex/login';
     $tasks = preg_match(WEB_TASKS_PATH, $path) === 1;
@@ -186,7 +188,8 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $browserSettings = $path === '/api/browser/settings';
     $browser = $browserSettings || str_ends_with($path, '/browser');
     $methods = match (true) {
-        $browser => ['GET', 'POST'],
+        $executionSettings, $browser => ['GET', 'POST'],
+        $turnControl => ['POST'],
         $transcription => ['POST'],
         $path === '/api/tasks' => ['GET', 'POST'],
         $path === '/api/tasks/settings' => ['GET', 'PATCH'],
@@ -287,7 +290,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
             $resume = true;
         }
     }
-    if (!$usage && !$codexSettings && !$codexLogin && !$tasks && !$browserSettings && !webConversationsConfigured($root)) {
+    if (!$usage && !$executionSettings && !$codexSettings && !$codexLogin && !$tasks && !$browserSettings && !webConversationsConfigured($root)) {
         webConversationsError(503, 'service_unavailable');
     }
     try {
@@ -309,6 +312,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         'header' => "Accept: application/json\r\nAuthorization: Bearer $token\r\nX-Onmyoji-Principal: $owner\r\nConnection: close\r\n",
         'timeout' => match (true) {
             $browserSettings => 36.0,
+            $executionSettings, $turnControl => 10.0,
             $browser => 8.0,
             $codexSettings, $usage && $method === 'POST' => 85.0,
             $file && $method === 'GET', $fork, $resume => 60.0,

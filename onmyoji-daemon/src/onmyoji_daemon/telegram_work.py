@@ -25,7 +25,10 @@ _CLOSED_STATES = ("cancelled", "consolidated", "indeterminate")
 
 
 class RelatedWorkMonitor:
-    """Consulta filhos com prazo finito e enfileira resultados idempotentes.
+    """Consulta filhos e enfileira resultados idempotentes.
+
+    Com ``timeout_seconds=None``, acompanha o prazo efetivo do turno principal,
+    inclusive quando ele foi ampliado ou removido. Cada RPC segue com prazo finito.
 
     ``client_getter`` devolve o cliente já existente sem iniciá-lo. O callback
     recebe conversa, geração, execução, trabalho, tentativa, dado e chave;
@@ -37,11 +40,11 @@ class RelatedWorkMonitor:
     def __init__(self, store: Any, capabilities_getter: Callable[[], Any],
                  client_getter: Callable[[], Any], current_generation: Callable[[str], int],
                  enqueue_result_callback: Callable[..., Any], *, enabled: bool = False,
-                 timeout_seconds: float = 900, poll_interval: float = 5,
+                 timeout_seconds: float | None = 900, poll_interval: float = 5,
                  clock: Callable[[], float] = time.time, rpc_timeout: float = 5,
                  batch_limit: int = 8, max_result_bytes: int = 128 * 1024,
                  max_enqueue_attempts: int = 8, diagnostic: Callable[..., Any] | None = None):
-        numbers = (timeout_seconds, poll_interval, rpc_timeout)
+        numbers = (poll_interval, rpc_timeout) if timeout_seconds is None else (timeout_seconds, poll_interval, rpc_timeout)
         counts = (batch_limit, max_result_bytes, max_enqueue_attempts)
         if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0 for value in numbers)
                 or any(isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in counts)):
@@ -84,14 +87,17 @@ class RelatedWorkMonitor:
 
     def _tracking(self, work: dict[str, Any], now: float) -> tuple[float, float, str | None]:
         deadline = work["parent_deadline"]
-        if not isinstance(deadline, (int, float)) or deadline <= 0:
-            deadline = float(work["updated_at"]) + self.timeout_seconds
-        deadline = min(float(deadline), float(work["updated_at"]) + self.timeout_seconds)
+        if self.timeout_seconds is not None:
+            cutoff = float(work["updated_at"]) + self.timeout_seconds
+            deadline = min(deadline, cutoff) if deadline and deadline > 0 else cutoff
+        # A tabela legada exige um número. Zero representa a ausência de vencimento.
+        if deadline is None:
+            deadline = 0
         with self.store.lock, self.store.db:
             self.store.db.execute("INSERT OR IGNORE INTO related_work_monitor VALUES (?,?,?,?)",
                                   (work["work_id"], deadline, now, work["process_epoch"]))
             row = self.store.db.execute("SELECT deadline,poll_after,last_process_epoch FROM related_work_monitor WHERE work_id=?", (work["work_id"],)).fetchone()
-        return float(row[0]), float(row[1]), row[2]
+        return float(row[0]) if row[0] else math.inf, float(row[1]), row[2]
 
     def _close(self, work: dict[str, Any], state: str, reason: str) -> None:
         with self.store.lock, self.store.db:

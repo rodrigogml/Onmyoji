@@ -121,7 +121,7 @@ Para script, use `[action]`, `type = "script"`, `path = "rotinas/resumo.py"`, `a
 
 Edite, renomeie ou remova o TOML para administrar definições. `task resolve <ocorrencia> --reason <motivo> --confirm` registra conferência manual sem repetir a ação. Autoria remota/MCP não integra a versão 1. `notification submit --file <evento.json>` permanece como adaptador compatível para o ingresso.
 
-A configuração local de eventos está em `configs/daemon/services/telegram/notification.json`; os limites de execução continuam no `config.toml` desse serviço. O agendador usa `max_parallel_actions=4` e `script_timeout_seconds=900` em `configs/daemon/services/task-scheduler/config.toml`; alterações exigem reinício. Não edite o SQLite.
+A configuração local de eventos está em `configs/daemon/services/telegram/notification.json`; o [Gateway de execução](daemon.md#execução-das-conversas) compartilha os limites de turno e fila entre as origens em `configs/daemon/services/gateway/execution.toml`. O agendador usa `max_parallel_actions=4` e `script_timeout_seconds=900` em `configs/daemon/services/task-scheduler/config.toml`; alterações exigem reinício. Não edite o SQLite.
 
 ### Recuperação e ativação
 

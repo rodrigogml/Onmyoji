@@ -402,6 +402,9 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
 
     return {
         close,
+        refresh(owner) {
+            if (owner === thread && states.has(owner)) void read(owner, states.get(owner));
+        },
         sync(owner, visible) {
             if (owner !== thread) {
                 cancelPrefetch();

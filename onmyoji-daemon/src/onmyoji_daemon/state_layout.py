@@ -21,7 +21,7 @@ from .config_publication import operational_file_mode, publish_file
 
 
 LAYOUT_VERSION = 9
-SETUP_VERSION = "2026.12.22.2"
+SETUP_VERSION = "2026.12.22.3"
 APPS_DIRECTORY = Path("shikigami-miniapps")
 MINIAPPS_STATE = APPS_DIRECTORY / ".state"
 MINIAPPS_TMP = APPS_DIRECTORY / ".tmp"
@@ -43,7 +43,6 @@ OPERATIONAL_FILE_MOVES = {
     "configs/mcp/codex-registration.json": "state/mcp/codex-registration.json",
     "configs/mcp/codex-registration.lock": "state/mcp/legacy/codex-registration.lock",
     "configs/daemon/services/telegram/contacts.json": "state/daemon/services/telegram/contacts.json",
-    "configs/daemon/services/telegram/config-before-delegation-v1.toml": "state/daemon/services/telegram/config-before-delegation-v1.toml",
 }
 
 
@@ -57,6 +56,11 @@ def version_path(root: Path) -> Path:
 
 def state_path(root: Path, *parts: str) -> Path:
     return root.resolve() / "state" / Path(*parts)
+
+
+def execution_policy_path(root: Path) -> Path:
+    """Localiza a política do executor, independente da porta do Gateway HTTP."""
+    return root.resolve() / "configs" / "daemon" / "services" / "gateway" / "execution.toml"
 
 
 def skill_editor_reviews_path(root: Path) -> Path:
@@ -354,13 +358,18 @@ def _move_operational_state(root: Path, migrations: list[tuple[Path, Path, bool]
 
 
 def migrate_installation(root: Path) -> list[str]:
-    """Confere também os bancos locais quando o layout já está atualizado."""
+    """Confere os bancos e a política de execução mesmo no layout atual."""
+    from .execution_gateway.execution_policy import migrate_policy
     from .mcp.memory.schema import migrate_memory
 
     root = root.resolve()
     moved = migrate(root)
     if state_path(root, "mcp", "memory", "instructions.sqlite3").exists():
         migrate_memory(root, active=_active(root))
+    try:
+        migrate_policy(root)
+    except (OSError, ValueError) as error:
+        raise StateLayoutError("Não foi possível publicar a configuração de execução do Gateway.") from error
     return moved
 
 

@@ -23,6 +23,7 @@ PROJECT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT / "src"))
 from onmyoji_daemon.management import applied_configuration_revision, configuration_revision, daemon_python, daemon_reachable, is_installed, runtime_ready, service_info
 from onmyoji_daemon.instance import identity, instructions_path, telegram_configuration_path
+from onmyoji_daemon.execution_gateway.execution_policy import ensure_policy, publish_configuration, read_policy, save_policy
 from onmyoji_daemon.mcp.configuration import McpConfiguration
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
 from onmyoji_daemon.config_publication import copy_instance_file, write_instance_text
@@ -99,6 +100,7 @@ def bootstrap_daemon(root: Path) -> Path:
 
 def bootstrap(root: Path) -> Path:
     if daemon_target(root).is_file(): bootstrap_daemon(root)
+    ensure_policy(root)
     path = target(root)
     if not path.exists(): copy_instance_file(root, MODEL, path)
     return path
@@ -133,24 +135,31 @@ def save_telegram(root: Path, profile: str, entry: str, data: dict | None = None
     data = data or telegram_data(root)
     if type(data.get("schema_version")) is not int or data["schema_version"] not in {1, 2}:
         raise ValueError("Versão de configuração do Gateway não suportada; não regravar com este setup.")
+    ensure_policy(root)
     telegram = data.setdefault("telegram", {}); telegram["vault_profile"] = profile; telegram["token_entry"] = entry
     agent, limits, totp, voice = data.setdefault("agent", {}), data.setdefault("limits", {}), data.setdefault("totp", {}), data.setdefault("voice_reply", {})
     # A permissão de enviar mídia pertence ao gateway, não ao provedor EccoVox.
     telegram["agent_outbound_media"] = bool(telegram.get("agent_outbound_media", voice.pop("agent_outbound_media", False)))
     telegram["default_share_thoughts"] = bool(telegram.get("default_share_thoughts", True))
     telegram["default_delete_thoughts"] = bool(telegram.get("default_delete_thoughts", True))
-    lines = ["schema_version = 2", f"enabled = {str(bool(data.get('enabled', False))).lower()}", "", "[telegram]", f"vault_profile = {json.dumps(profile, ensure_ascii=False)}", f"token_entry = {json.dumps(entry, ensure_ascii=False)}", f"poll_timeout_seconds = {int(telegram.get('poll_timeout_seconds', 30))}", f"agent_outbound_media = {str(bool(telegram['agent_outbound_media'])).lower()}", f"default_share_thoughts = {str(bool(telegram['default_share_thoughts'])).lower()}", f"default_delete_thoughts = {str(bool(telegram['default_delete_thoughts'])).lower()}", "", "[agent]", f"max_parallel_conversations = {int(agent.get('max_parallel_conversations', 1))}", f"turn_timeout_seconds = {int(agent.get('turn_timeout_seconds', 900))}", "", "[limits]", f"max_attachment_bytes = {int(limits.get('max_attachment_bytes', 20971520))}", f"max_batch_attachment_bytes = {int(limits.get('max_batch_attachment_bytes', 52428800))}", f"max_pending_items = {int(limits.get('max_pending_items', 50))}", f"max_retained_attachment_bytes = {int(limits.get('max_retained_attachment_bytes', 262144000))}", f"max_outbound_media_bytes = {int(limits.get('max_outbound_media_bytes', 20971520))}", f"max_outbound_media_per_turn = {int(limits.get('max_outbound_media_per_turn', 3))}", "", "[voice_reply]", f"enabled = {str(bool(voice.get('enabled', False))).lower()}", f"eccovox_profile = {json.dumps(str(voice.get('eccovox_profile', '')), ensure_ascii=False)}", f"language = {json.dumps(str(voice.get('language', '')), ensure_ascii=False)}", f"voice = {json.dumps(str(voice.get('voice', '')), ensure_ascii=False)}", f"speed = {float(voice.get('speed', 1.0))}", f"response_format = {json.dumps(str(voice.get('response_format', 'opus')), ensure_ascii=False)}", f"max_text_characters = {int(voice.get('max_text_characters', 3500))}", f"auto_off_minutes = {int(voice.get('auto_off_minutes', 15))}", f"fallback_to_text = {str(bool(voice.get('fallback_to_text', True))).lower()}", "", "[totp]", f"enabled = {str(bool(totp.get('enabled', False))).lower()}", f"real_password_entry = {json.dumps(str(totp.get('real_password_entry', '')), ensure_ascii=False)}", f"fake_password_entry = {json.dumps(str(totp.get('fake_password_entry', '')), ensure_ascii=False)}", f"period_seconds = {int(totp.get('period_seconds', 30))}", ""]
+    lines = ["schema_version = 2", f"enabled = {str(bool(data.get('enabled', False))).lower()}",
+             "", "[telegram]", f"vault_profile = {json.dumps(profile, ensure_ascii=False)}", f"token_entry = {json.dumps(entry, ensure_ascii=False)}", f"poll_timeout_seconds = {int(telegram.get('poll_timeout_seconds', 30))}", f"agent_outbound_media = {str(bool(telegram['agent_outbound_media'])).lower()}", f"default_share_thoughts = {str(bool(telegram['default_share_thoughts'])).lower()}", f"default_delete_thoughts = {str(bool(telegram['default_delete_thoughts'])).lower()}", f"user_roles_enabled = {str(bool(telegram.get('user_roles_enabled', False))).lower()}",
+             "", "[agent]",
+             "", "[limits]", f"max_attachment_bytes = {int(limits.get('max_attachment_bytes', 20971520))}", f"max_batch_attachment_bytes = {int(limits.get('max_batch_attachment_bytes', 52428800))}", f"max_retained_attachment_bytes = {int(limits.get('max_retained_attachment_bytes', 262144000))}", f"max_outbound_media_bytes = {int(limits.get('max_outbound_media_bytes', 20971520))}", f"max_outbound_media_per_turn = {int(limits.get('max_outbound_media_per_turn', 3))}",
+             "", "[voice_reply]", f"enabled = {str(bool(voice.get('enabled', False))).lower()}", f"eccovox_profile = {json.dumps(str(voice.get('eccovox_profile', '')), ensure_ascii=False)}", f"language = {json.dumps(str(voice.get('language', '')), ensure_ascii=False)}", f"voice = {json.dumps(str(voice.get('voice', '')), ensure_ascii=False)}", f"speed = {float(voice.get('speed', 1.0))}", f"response_format = {json.dumps(str(voice.get('response_format', 'opus')), ensure_ascii=False)}", f"max_text_characters = {int(voice.get('max_text_characters', 3500))}", f"auto_off_minutes = {int(voice.get('auto_off_minutes', 15))}", f"fallback_to_text = {str(bool(voice.get('fallback_to_text', True))).lower()}",
+             "", "[totp]", f"enabled = {str(bool(totp.get('enabled', False))).lower()}", f"real_password_entry = {json.dumps(str(totp.get('real_password_entry', '')), ensure_ascii=False)}", f"fake_password_entry = {json.dumps(str(totp.get('fake_password_entry', '')), ensure_ascii=False)}", f"period_seconds = {int(totp.get('period_seconds', 30))}", ""]
     agent_end = lines.index("", lines.index("[agent]") + 1)
     policy = agent.get("busy_input_policy", "queue")
-    lines[agent_end:agent_end] = [f"busy_input_policy = {json.dumps(policy if isinstance(policy, str) and policy in {'queue', 'steer'} else 'queue')}", f"interrupt_grace_seconds = {int(agent.get('interrupt_grace_seconds', 15))}", f"post_turn_results = {str(agent.get('post_turn_results') is True).lower()}"]
+    lines[agent_end:agent_end] = [f"busy_input_policy = {json.dumps(policy if isinstance(policy, str) and policy in {'queue', 'steer'} else 'queue')}"]
     limits_end = lines.index("", lines.index("[limits]") + 1)
-    lines[limits_end:limits_end] = [f"preparation_workers = {int(limits.get('preparation_workers', 4))}"]
-    write_instance_text(root, target(root), "\n".join(lines))
-    path = target(root)
-    rendered = path.read_text(encoding="utf-8")
-    marker = f"max_outbound_media_per_turn = {int(limits.get('max_outbound_media_per_turn', 3))}"
-    context = f"context_max_messages = {int(limits.get('context_max_messages', 100))}\ncontext_max_age_seconds = {int(limits.get('context_max_age_seconds', 604800))}\ncontext_max_bytes = {int(limits.get('context_max_bytes', 512 * 1024))}\ncontext_compaction_message_interval = {int(limits.get('context_compaction_message_interval', 16))}"
-    write_instance_text(root, path, rendered.replace(marker, marker + "\n" + context))
+    lines[limits_end:limits_end] = [
+        f"preparation_workers = {int(limits.get('preparation_workers', 4))}",
+        f"context_max_messages = {int(limits.get('context_max_messages', 100))}",
+        f"context_max_age_seconds = {int(limits.get('context_max_age_seconds', 604800))}",
+        f"context_max_bytes = {int(limits.get('context_max_bytes', 512 * 1024))}",
+        f"context_compaction_message_interval = {int(limits.get('context_compaction_message_interval', 16))}",
+    ]
+    publish_configuration(root, target(root), "\n".join(lines))
 
 
 def entry_exists(root: Path, profile: str, entry: str) -> tuple[bool, str]:
@@ -228,12 +237,9 @@ def save_default_thought_preferences(root: Path, share: bool, delete: bool) -> N
 
 def save_max_parallel_conversations(root: Path, maximum: int) -> None:
     """Define quantas conversas distintas o gateway pode processar simultaneamente."""
-    if not 1 <= maximum <= 16:
+    if type(maximum) is not int or not 1 <= maximum <= 16:
         raise ValueError("O máximo de conversas em paralelo deve estar entre 1 e 16.")
-    data = telegram_data(root); agent = data.setdefault("agent", {})
-    agent["max_parallel_conversations"] = maximum
-    telegram = data.get("telegram", {})
-    save_telegram(root, str(telegram.get("vault_profile") or ""), str(telegram.get("token_entry") or ""), data)
+    save_policy(root, read_policy(root) | {"max_parallel_conversations": maximum})
 
 
 def save_context_limits(root: Path, messages: int, age_seconds: int, maximum_bytes: int, compact_interval: int) -> None:
@@ -264,7 +270,10 @@ def save_gateway_execution(root: Path, policy: str, preparation_workers: int, in
         raise ValueError("A preferência de entrega pós-turno deve ser booleana.")
     data = telegram_data(root)
     agent, limits = data.setdefault("agent", {}), data.setdefault("limits", {})
-    agent.update({"busy_input_policy": policy, "interrupt_grace_seconds": interrupt_grace_seconds, "post_turn_results": post_turn_results})
+    save_policy(root, read_policy(root) | {
+        "interrupt_grace_seconds": interrupt_grace_seconds, "post_turn_results": post_turn_results,
+    })
+    agent["busy_input_policy"] = policy
     limits["preparation_workers"] = preparation_workers
     telegram = data.get("telegram", {})
     save_telegram(root, str(telegram.get("vault_profile") or ""), str(telegram.get("token_entry") or ""), data)
@@ -682,7 +691,7 @@ def main() -> int:
         bootstrap(root); save_default_thought_preferences(root, args.share_thoughts == "true", args.delete_thoughts == "true"); print("Padrão de pensamentos salvo."); return 0
     if args.action == "set-max-parallel-conversations":
         if args.max_parallel_conversations is None: parser.error("--max-parallel-conversations é obrigatório")
-        bootstrap(root); save_max_parallel_conversations(root, args.max_parallel_conversations); print("Limite de conversas em paralelo salvo."); return 0
+        save_max_parallel_conversations(root, args.max_parallel_conversations); print("Limite de conversas em paralelo salvo."); return 0
     if args.action == "set-context-limits":
         values = (args.context_max_messages, args.context_max_age_seconds, args.context_max_bytes, args.context_compaction_message_interval)
         if any(value is None for value in values): parser.error("todos os limites de contexto são obrigatórios")

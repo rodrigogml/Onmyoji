@@ -8,6 +8,7 @@ import secrets
 import threading
 
 from ..config_publication import write_instance_text
+from ..execution_gateway.execution_policy import ensure_policy
 from ..rpc import RpcError
 
 # ``smtp_account`` é aceito somente para abrir configurações v1 anteriores;
@@ -64,7 +65,8 @@ class NotificationConfiguration:
             self.validate(value)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             write_instance_text(self.root, self.path, json.dumps(value, ensure_ascii=False, indent=2))
-            execution = self.path.parent / "config.toml"
-            if not execution.exists():
-                write_instance_text(self.root, execution, 'schema_version = 2\n[telegram]\n[agent]\nmax_parallel_conversations = 1\nturn_timeout_seconds = 900\ninterrupt_grace_seconds = 15\n')
+            ensure_policy(self.root)
+            channel = self.path.parent / "config.toml"
+            if not channel.exists():
+                write_instance_text(self.root, channel, 'schema_version = 2\n[telegram]\n')
             return {**value, "restart_required": bool(set(changes) & {"port", "long_limit", "max_request_bytes", "telegram_receiver_enabled"})}

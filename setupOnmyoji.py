@@ -34,6 +34,7 @@ from onmyoji_daemon.gitignore_policy import (
 )
 from onmyoji_daemon.shikigami_agents import ShikigamiAgentMaterializationError, ShikigamiAgentMaterializer
 from onmyoji_daemon.instance import telegram_configuration_path
+from onmyoji_daemon.execution_gateway.execution_policy import read_policy as read_execution_policy
 from onmyoji_daemon.mcp.configuration import McpConfiguration, McpConfigurationError
 from onmyoji_daemon.mcp.reconciliation import McpReconciliationError
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
@@ -2031,12 +2032,16 @@ def configure_gateway_execution(root: Path) -> bool:
         agent, limits = settings.get("agent", {}), settings.get("limits", {})
         policy = str(agent.get("busy_input_policy") or "queue")
         workers = min(16, max(1, int(limits.get("preparation_workers", 4))))
-        grace = min(60, max(1, int(agent.get("interrupt_grace_seconds", 15))))
-        post_turn = agent.get("post_turn_results") is True
     except FileNotFoundError:
-        policy, workers, grace, post_turn = "queue", 4, 15, False
+        policy, workers = "queue", 4
     except (OSError, ValueError, TypeError, AttributeError):
         result(False, "A configuração do Gateway está inválida; corrija-a antes de salvar."); return False
+    try:
+        execution = read_execution_policy(root)
+    except OSError:
+        result(False, "Não foi possível consultar a configuração de execução do Gateway."); return False
+    grace = execution["interrupt_grace_seconds"]
+    post_turn = execution["post_turn_results"]
     capabilities = CapabilitySet.from_instance(root)
     effective = "steer" if policy == "steer" and capabilities.supports("steering") else "queue"
     note(f"Política configurada: {policy if policy in {'queue', 'steer'} else 'queue'} · efetiva: {effective}.")
@@ -3143,14 +3148,11 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
 
     def configure_parallel_responses() -> None:
         """Define o limite global de turnos simultâneos em conversas distintas."""
-        telegram_path = telegram_configuration_path(root)
-        command([sys.executable, str(script), "--onmyoji-root", str(root), "--action", "bootstrap"], quiet=True)
         try:
-            agent = tomllib.loads(telegram_path.read_text(encoding="utf-8")).get("agent", {})
-            current = int(agent.get("max_parallel_conversations", 1))
-            current = min(16, max(1, current))
-        except (OSError, tomllib.TOMLDecodeError, TypeError, ValueError):
-            current = 1
+            current = read_execution_policy(root)["max_parallel_conversations"]
+        except OSError:
+            result(False, "Não foi possível consultar a configuração de execução do Gateway.")
+            return
         note("O limite distribui processamento entre conversas diferentes. Mensagens da mesma conversa continuam em ordem.")
         raw = prompt(f"Máximo de conversas processadas em paralelo [{current}] (1 a 16): ").strip()
         if raw.casefold() in {"x", "\x1b"}:
@@ -3166,7 +3168,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
         changed = command([sys.executable, str(script), "--onmyoji-root", str(root), "--action", "set-max-parallel-conversations", "--max-parallel-conversations", str(maximum)], quiet=True)
         result(changed.returncode == 0, (changed.stdout or changed.stderr).strip())
         if changed.returncode == 0:
-            note("O novo limite será usado após reiniciar o gateway Telegram.")
+            note("O novo limite será usado pelo Gateway de execução após reiniciar o daemon.")
             offer_restart()
 
     def configure_context_compaction() -> None:

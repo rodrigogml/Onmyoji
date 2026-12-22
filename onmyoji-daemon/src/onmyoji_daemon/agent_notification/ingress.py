@@ -192,7 +192,7 @@ class NotificationIngress:
         context = {"notification": event, "source_trust": "AUTHORIZED_USER", "has_text": True}
         if channel["type"] == "telegram":
             context["conversation_kind"] = self._conversation_kind(destination)
-        identifier = self.store.enqueue(destination, generation, event["prompt"], [], context, origin="event", receipt=receipt, limit=50, global_limit=1024)
+        identifier = self.store.enqueue(destination, generation, event["prompt"], [], context, origin="event", receipt=receipt)
         try:
             self.notification_log.flush()
         except OSError:

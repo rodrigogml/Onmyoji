@@ -9,6 +9,7 @@ from ..codex_app_server import CodexProtocolError
 from ..telegram_delivery import DeliverySuppressed
 from ..web_conversations.goals import goal_revision
 from ..web_conversations.repository import WebConversationError
+from .runtime_limits import TurnDeadline, begin_turn
 
 
 _NATIVE_GOAL_METHODS = frozenset({"thread/goal/updated", "thread/goal/cleared"})
@@ -33,8 +34,8 @@ class _GoalRun:
     resume_project: bool = False
 
 
-def _read_goal(client, epoch: str, thread: str) -> dict | None:
-    result = client.request("thread/goal/get", {"threadId": thread}, timeout=8, process_epoch=epoch)
+def _read_goal(client, epoch: str, thread: str, *, timeout: float = 8) -> dict | None:
+    result = client.request("thread/goal/get", {"threadId": thread}, timeout=timeout, process_epoch=epoch)
     if not isinstance(result, dict) or "goal" not in result:
         raise CodexProtocolError("O App Server não confirmou a meta da conversa.")
     goal = result["goal"]
@@ -141,7 +142,7 @@ class WebGoalExecution:
                     with self.app_server_lock:
                         if run.closing or self._goal_runs().get(gateway_id) is not run:
                             raise WebConversationError("goal_conflict", "A execução da meta mudou. Atualize a conversa.")
-                        if action == "resume" and (run.project_changed.is_set() or run.resume_project):
+                        if action == "resume" and (run.project_changed.is_set() or run.resume_project or run.slot.cancel_requested):
                             raise WebConversationError("goal_busy", "A meta está atualizando o contexto do projeto.")
                 goal = _read_goal(client, epoch, thread)
                 fields = _mutation_fields(action, objective, goal, expected, confirm)
@@ -302,6 +303,14 @@ class WebGoalExecution:
                 self.store.bind(active.execution_id, run.epoch, thread, turn_id)
                 self.store.operation_result(active.operation_id, "accepted")
             active.turn_id = turn_id
+            if run.slot.cancel_requested:
+                active.cancel_requested = True
+                with self.store.db:
+                    self.store.db.execute("UPDATE execution_turns SET web_stop_requested=1 WHERE execution_id=?",
+                                          (active.execution_id,))
+            # O prazo de ativação da meta termina quando o Codex anuncia o turno.
+            active.deadline = TurnDeadline(self.settings.turn_timeout)
+            begin_turn(self, active)
             with self.app_server_lock:
                 run.active = run.slot.active = active
                 self.app_turns[thread] = active
@@ -383,13 +392,19 @@ class WebGoalExecution:
             if run is not None and pending_rpc:
                 self._wait_for_web_goal(run, pause_now=True)
         finally:
+            retained = False
             if run is not None:
                 with run.control, self.app_server_lock:
                     run.closing = True
                     if self._goal_runs().get(slot.conversation_id) is run:
                         self._goal_runs().pop(slot.conversation_id, None)
                     if self.app_turns.get(run.thread) is run.active:
-                        self.app_turns.pop(run.thread, None)
+                        if pending_rpc and run.active.turn_id and not run.active.completed.is_set() and run.client.running():
+                            run.active.detached = True
+                            self._uncertain_permits[run.active.execution_id] = run.epoch
+                            retained = True
+                        else:
+                            self.app_turns.pop(run.thread, None)
                 if not pending_rpc or (run.status not in ("starting", "active")
                                        and (not run.active.turn_id or run.active.completed.is_set())):
                     self.store.web.release_native_goal(slot.conversation_id, run.thread, epoch=run.epoch)
@@ -404,7 +419,8 @@ class WebGoalExecution:
                     self.store.fail_input(inbox, "not_started")
                     self.store.save_terminal_output(execution, "not_started", None, "", "text", False)
             self._execution_local.active = None
-            self.work.release()
+            if not retained:
+                self.work.release()
             if (run is not None and run.resume_project and run.status == "paused"
                     and not slot.cancel_requested and not self.stop_event.is_set()
                     and slot.generation == self._generation(slot.conversation_id)):
@@ -429,20 +445,22 @@ class WebGoalExecution:
             self.store.finish_web_execution(active.execution_id, state="uncertain")
 
     def _wait_for_web_goal(self, run: _GoalRun, *, pause_now: bool) -> None:
-        marker = None
-        deadline = time.monotonic() + self.settings.turn_timeout
-        stop_requested = False
+        stopping_until = None
+        previous = None
         while run.client.running():
-            active = run.active
-            finished = active.completed.is_set()
-            progress = (active.execution_id, active.turn_id, finished)
-            now = time.monotonic()
-            if progress != marker:
-                marker = progress
-                deadline = now + self.settings.turn_timeout
+            with self.app_server_lock:
+                active = run.active
+                finished = active.completed.is_set()
+                if active.deadline is None or finished and previous is not active:
+                    active.deadline = TurnDeadline(self.settings.turn_timeout)
+                if finished:
+                    previous = active
             if run.status not in ("starting", "active") and (not active.turn_id or finished):
+                if stopping_until is not None and time.monotonic() >= stopping_until:
+                    return
                 drain = getattr(run.client, "wait_events", None)
-                if not callable(drain) or drain(run.epoch, timeout=0.4):
+                timeout = 0.4 if stopping_until is None else max(0.01, min(0.4, stopping_until - time.monotonic()))
+                if not callable(drain) or drain(run.epoch, timeout=timeout):
                     with run.control, self.app_server_lock:
                         if run.active is active and run.status not in ("starting", "active"):
                             run.closing = True
@@ -457,29 +475,52 @@ class WebGoalExecution:
                 run.resume_project = self._pause_native_web_goal(run)
                 if run.status == "active" and not run.resume_project:
                     run.project_changed.set()
-            if pause_now or run.slot.cancel_requested or generation_lost or now >= deadline:
-                pause_now = False
-                deadline = now + self.settings.interrupt_grace_seconds
+            with self.app_server_lock:
+                if run.active is not active:
+                    continue
+                expired = active.deadline.remaining() <= 0
+                initiating = stopping_until is None and (pause_now or run.slot.cancel_requested or generation_lost or expired)
+                if initiating:
+                    stopping_until = time.monotonic() + self.settings.interrupt_grace_seconds
+                    run.resume_project = False
+                dispatch = (stopping_until is not None and active.turn_id and not active.completed.is_set()
+                            and not active.interrupt_started)
+                if dispatch:
+                    active.interrupt_started = active.cancel_requested = True
+            if initiating:
+                if expired and not run.slot.cancel_requested and not finished:
+                    self._record_web_interrupt(active.execution_id, "turn_timed_out")
                 if run.status in ("starting", "active"):
-                    self._pause_native_web_goal(run)
-                if active.turn_id and not finished and not stop_requested:
-                    stop_requested = True
-                    try:
-                        run.client.request("turn/interrupt", {"threadId": run.thread, "turnId": active.turn_id},
-                                           timeout=5, process_epoch=run.epoch)
-                    except CodexProtocolError:
-                        pass
-            run.changed.wait(0.1)
+                    self._pause_native_web_goal(run, deadline=stopping_until)
+            if dispatch and not active.completed.is_set():
+                try:
+                    run.client.request("turn/interrupt", {"threadId": run.thread, "turnId": active.turn_id},
+                                       timeout=max(0.01, min(5, stopping_until - time.monotonic())), process_epoch=run.epoch)
+                except CodexProtocolError:
+                    pass
+            with self.app_server_lock:
+                # Uma continuação pode ter começado dentro da RPC de pausa ou interrupção.
+                if run.active is not active:
+                    continue
+            remaining = 0.1 if stopping_until is None else stopping_until - time.monotonic()
+            if remaining <= 0:
+                return
+            run.changed.wait(min(0.1, remaining))
             run.changed.clear()
 
-    def _pause_native_web_goal(self, run: _GoalRun) -> bool:
+    def _pause_native_web_goal(self, run: _GoalRun, *, deadline: float | None = None) -> bool:
+        def budget(calls: int) -> float:
+            if deadline is None:
+                return 8
+            return max(0.01, min(8, (deadline - time.monotonic()) / calls))
+
         try:
             with run.control:
-                goal = _read_goal(run.client, run.epoch, run.thread)
+                goal = _read_goal(run.client, run.epoch, run.thread, timeout=budget(3))
                 paused = bool(goal and goal["status"] == "active")
                 if paused:
                     response = run.client.request("thread/goal/set", {"threadId": run.thread, "origin": "automatic", "status": "paused"},
-                                                  timeout=8, process_epoch=run.epoch)
+                                                  timeout=budget(2), process_epoch=run.epoch)
                     goal = response.get("goal")
                     if not isinstance(goal, dict) or goal.get("status") != "paused":
                         return False

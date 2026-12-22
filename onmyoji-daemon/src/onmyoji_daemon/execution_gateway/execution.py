@@ -34,6 +34,7 @@ from ..telegram_commands import CONTROL_COMMANDS, REGISTERED_COMMANDS
 from .mcp_activity import mcp_activity_details
 from .media_policy import channel_audio, validate_telegram_media
 from .recovery import ExecutionRecovery
+from .runtime_limits import begin_turn
 from .turn_telemetry import TurnTelemetry, normalize_context_usage, normalize_file_changes, normalize_plan, normalize_turn_diff
 from .web_attachments import remove_web_execution_staging, stage_web_attachment, web_execution_staging
 from .web_goals import WebGoalExecution, _NATIVE_GOAL_METHODS
@@ -474,6 +475,11 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
                 slot.budget_reserved = False
                 self.work.release()
             with self.database_lock, self.database:
+                if web and slot.cancel_requested:
+                    self.database.execute("""UPDATE execution_turns SET user_cancelled=1
+                        WHERE execution_id=? AND web_stop_requested=1 AND state!='terminal'
+                        AND NOT EXISTS (SELECT 1 FROM input_operations WHERE execution_id=?)""",
+                        (slot.identifier, slot.identifier))
                 if self.stop_event.is_set():
                     self.database.execute("UPDATE inbox_items SET state='pending',execution_id=NULL WHERE execution_id=? AND state='running' AND EXISTS (SELECT 1 FROM execution_turns e JOIN conversations c ON c.chat_id=e.conversation_id WHERE e.execution_id=? AND e.user_cancelled=0 AND e.generation=c.generation AND NOT EXISTS (SELECT 1 FROM input_operations o WHERE o.execution_id=e.execution_id))", (slot.identifier, slot.identifier))
                     self.database.execute("UPDATE execution_turns SET state='terminal',result='not_sent',completed_at=? WHERE execution_id=? AND user_cancelled=0 AND NOT EXISTS (SELECT 1 FROM input_operations WHERE execution_id=?)", (time.time(), slot.identifier, slot.identifier))
@@ -1149,14 +1155,7 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
             with self.workers_changed:
                 self.workers_changed.notify_all()
             self._execution_local.failure_stage = "turn_execution"
-            if not active.completed.wait(self.settings.turn_timeout):
-                active.cancel_requested = True
-                if web:
-                    self._record_web_interrupt(active.execution_id, "turn_timed_out")
-                deadline = time.monotonic() + self.settings.interrupt_grace_seconds
-                client.request("turn/interrupt", {"threadId": thread, "turnId": identifier}, timeout=self.settings.interrupt_grace_seconds)
-                if not active.completed.wait(max(0.0, deadline - time.monotonic())):
-                    raise CodexProtocolError("Interrupção sem terminalidade confirmada.", kind="uncertain")
+            self._await_turn(active, client)
             if active.status == "completed" and not web and not managed:
                 self._mark_external(conversation, external_ids)
                 self._schedule_context_compaction(conversation, thread, client)
@@ -1220,6 +1219,36 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
             # Entrega/cleanup pertencem ao fechamento em _turn_serial.
             # Chamada direta mantém registro de recursos até esse fechamento explícito.
 
+    def _await_turn(self, active: Any, client: CodexAppServer) -> None:
+        """Serializa a decisão de interromper com ampliações do prazo e pedidos de parada."""
+        clock = begin_turn(self, active)
+        while not active.completed.is_set():
+            with self.app_server_lock:
+                if active.completed.is_set():
+                    return
+                remaining = clock.remaining()
+                if active.cancel_requested or remaining <= 0:
+                    timed_out = not active.cancel_requested
+                    active.cancel_requested = True
+                    dispatch = not active.interrupt_started
+                    active.interrupt_started = True
+                    grace = self.settings.interrupt_grace_seconds
+                    break
+            # A conclusão acorda a espera imediatamente. STOP também precisa funcionar sem prazo.
+            if active.completed.wait(min(0.1, remaining)):
+                return
+            if callable(getattr(client, "running", None)) and not client.running():
+                raise CodexProtocolError("O App Server encerrou durante o turno.", kind="transport_lost")
+        else:
+            return
+        deadline = time.monotonic() + grace
+        if dispatch and not active.completed.is_set():
+            if timed_out and active.origin == "web":
+                self._record_web_interrupt(active.execution_id, "turn_timed_out")
+            client.request("turn/interrupt", {"threadId": active.thread_id, "turnId": active.turn_id}, timeout=grace)
+        if not active.completed.wait(max(0.0, deadline - time.monotonic())):
+            raise CodexProtocolError("Interrupção sem terminalidade confirmada.", kind="uncertain")
+
     def _app_notification(self, method: str, params: dict[str, Any]) -> None:
         self._app_event(method, params, None)
 
@@ -1273,6 +1302,7 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
             active.turn_id = turn
             if active.inbox_id:
                 self.store.bind(active.execution_id, active.process_epoch, active.thread_id, turn)
+                begin_turn(self, active)
         # A correlação também admite terminalidade antiga para drenar recursos.
         # Cada consumidor valida a geração antes de produzir efeitos no canal.
         return active
@@ -1388,6 +1418,8 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
                 detached = getattr(active, "detached", False)
                 if detached and self.app_turns.get(active.thread_id) is active:
                     self.app_turns.pop(active.thread_id, None)
+            if detached and active.staging_goal:
+                self.store.web.release_native_goal(active.conversation_id, active.thread_id, epoch=active.process_epoch)
             self._release_uncertain_permit(active.execution_id)
             if detached:
                 self._wake_worker(active.conversation_id)
@@ -1697,9 +1729,6 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
         if self.stop_event.is_set() or slot and (slot.cancel_requested or slot.generation != self._generation(conversation)):
             self.work.release()
             return
-        if slot:
-            with self.database_lock, self.database:
-                self.database.execute("UPDATE execution_turns SET deadline=? WHERE execution_id=?", (time.time() + self.settings.turn_timeout, slot.identifier))
         typing_stop = threading.Event()
         def renew() -> None:
             while not typing_stop.is_set():
@@ -2084,10 +2113,15 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
                 self._diagnostic("web.interrupt_diagnosis_unavailable", execution_id=execution, code=type(error).__name__)
 
     def _interrupt(self, active: Any, *, web_failure_code: str | None = None) -> None:
-        active.cancel_requested = True
+        with self.app_server_lock:
+            active.cancel_requested = True
+            client = self.app_server
+            dispatch = (active.turn_id and client and not active.completed.is_set()
+                        and not active.interrupt_started)
+            if dispatch:
+                active.interrupt_started = True
         self._invalidate_menus(active)
-        client = self.app_server
-        if not active.turn_id or not client:
+        if not dispatch:
             return
         def invoke() -> None:
             try:

@@ -45,6 +45,7 @@ from .channel_instructions import compose_telegram, compose_web
 from .telegram_login import TelegramLogin
 from .instructions import InstructionComposer, TelegramTurnContext
 from .instance import identity_with_source, telegram_configuration_path
+from .execution_gateway.runtime_limits import ConversationCapacity, TurnDeadline
 from .execution_gateway.media_policy import (AttachmentPolicy, AudioPolicy, MediaPolicyError, TELEGRAM_DOWNLOAD_BYTES,
                                               channel_audio, channel_files, read_policy, validate_telegram_media,
                                               with_channel_policies)
@@ -98,7 +99,7 @@ class Settings:
     sandbox: str
     approval: str
     poll_timeout: int
-    turn_timeout: int
+    turn_timeout: float | None
     parallel: int
     instructions_file: str
     instructions_enabled: bool
@@ -137,6 +138,7 @@ class Settings:
     telegram_files: AttachmentPolicy | None = None
     web_audio: AudioPolicy | None = None
     telegram_audio: AudioPolicy | None = None
+    max_global_pending_items: int = 1024
 
     @property
     def state_dir(self) -> Path:
@@ -146,15 +148,20 @@ class Settings:
     @classmethod
     def load(cls, root: Path, data_dir: Path, *, verify_vault: bool = True, media_document: dict | None = None,
              allow_uninstalled: bool = False) -> "Settings":
+        from .execution_gateway.execution_policy import read_policy as read_execution_policy
+
+        execution = read_execution_policy(root)
         path = telegram_configuration_path(root)
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            if verify_vault:
-                raise
             data = {"schema_version": 2}
         if type(data.get("schema_version")) is not int or data.get("schema_version") not in {1, 2}: raise ValueError("unsupported telegram schema")
         telegram, agent, limits, voice, totp = data.get("telegram", {}), data.get("agent", {}), data.get("limits", {}), data.get("voice_reply", {}), data.get("totp", {})
+        if not isinstance(agent, dict):
+            agent = {}
+        if not isinstance(limits, dict):
+            limits = {}
         try:
             platform = tomllib.loads((root / "configs" / "daemon" / "daemon.toml").read_text(encoding="utf-8"))
         except FileNotFoundError as error:
@@ -176,7 +183,7 @@ class Settings:
         if verify_vault and (not profile or not entry) and notification["telegram_receiver_enabled"]: raise ValueError("Perfil de vault MCP e entrada do token são obrigatórios")
         idle = int(app_server.get("idle_timeout_seconds") or 1800)
         if idle < 60: raise ValueError("App Server idle timeout must be at least 60 seconds")
-        per_file, batch, pending, retained = int(limits.get("max_attachment_bytes") or 20 * 1024 * 1024), int(limits.get("max_batch_attachment_bytes") or 50 * 1024 * 1024), int(limits.get("max_pending_items") or 50), int(limits.get("max_retained_attachment_bytes") or 250 * 1024 * 1024)
+        per_file, batch, retained = int(limits.get("max_attachment_bytes") or 20 * 1024 * 1024), int(limits.get("max_batch_attachment_bytes") or 50 * 1024 * 1024), int(limits.get("max_retained_attachment_bytes") or 250 * 1024 * 1024)
         if not 1 <= per_file <= batch <= retained: raise ValueError("Telegram attachment limits are invalid")
         output_bytes, output_count = int(limits.get("max_outbound_media_bytes") or 20 * 1024 * 1024), max(1, int(limits.get("max_outbound_media_per_turn") or 3))
         context_messages, context_age = int(limits.get("context_max_messages", 100)), int(limits.get("context_max_age_seconds", 7 * 24 * 3600))
@@ -201,7 +208,21 @@ class Settings:
                         raise ValueError("TOTP habilitado exige senhas real e falsa existentes no vault MCP.")
             except CredentialError as error:
                 raise ValueError("Não foi possível validar as senhas TOTP no vault MCP.") from error
-        value = cls(root, data_dir, profile, entry, project, str(system.get("executable") or "codex"), str(system.get("model") or ""), str(system.get("model_reasoning_effort", "medium") or ""), str(system.get("sandbox_mode") or "workspace-write"), str(system.get("approval_policy") or "never"), int(telegram.get("poll_timeout_seconds") or 30), int(agent.get("turn_timeout_seconds") or 900), max(1, int(agent.get("max_parallel_conversations") or 1)), str(instructions.get("shikigami_file") or "instructions.md"), bool(instructions.get("enabled", True)), bool(app_server.get("enabled", False)), idle, per_file, batch, max(1, pending), retained, output_bytes, output_count, context_messages, context_age, context_bytes, compact_interval, enabled, voice_profile, str(voice.get("language") or ""), str(voice.get("voice") or ""), float(voice.get("speed") or 1.0), voice_format, voice_text, auto_off, bool(voice.get("fallback_to_text", True)), outbound_media, bool(totp.get("enabled", False)), bool(telegram.get("default_share_thoughts", True)), bool(telegram.get("default_delete_thoughts", True)))
+        timeout = execution["turn_timeout_seconds"] if execution["turn_timeout_enabled"] else None
+        value = cls(
+            root, data_dir, profile, entry, project, str(system.get("executable") or "codex"),
+            str(system.get("model") or ""), str(system.get("model_reasoning_effort", "medium") or ""),
+            str(system.get("sandbox_mode") or "workspace-write"), str(system.get("approval_policy") or "never"),
+            int(telegram.get("poll_timeout_seconds") or 30), timeout, execution["max_parallel_conversations"],
+            str(instructions.get("shikigami_file") or "instructions.md"), bool(instructions.get("enabled", True)),
+            bool(app_server.get("enabled", False)), idle, per_file, batch, execution["max_pending_items"],
+            retained, output_bytes, output_count, context_messages, context_age, context_bytes, compact_interval,
+            enabled, voice_profile, str(voice.get("language") or ""), str(voice.get("voice") or ""),
+            float(voice.get("speed") or 1.0), voice_format, voice_text, auto_off, bool(voice.get("fallback_to_text", True)),
+            outbound_media, bool(totp.get("enabled", False)), bool(telegram.get("default_share_thoughts", True)),
+            bool(telegram.get("default_delete_thoughts", True)), interrupt_grace_seconds=execution["interrupt_grace_seconds"],
+            post_turn_results=execution["post_turn_results"], max_global_pending_items=execution["max_global_pending_items"],
+        )
         user_roles_enabled = telegram.get("user_roles_enabled", False)
         if type(user_roles_enabled) is not bool:
             raise ValueError("user_roles_enabled deve ser booleano.")
@@ -209,7 +230,9 @@ class Settings:
         service_tier = system.get("service_tier", "")
         if not valid_service_tier(service_tier):
             raise ValueError("Velocidade configurada para o Codex inválida.")
-        value = replace(value, busy_input_policy=policy if policy in {"queue", "steer"} else "queue", preparation_workers=max(1, min(16, int(limits.get("preparation_workers") or 4))), interrupt_grace_seconds=max(0.1, min(60.0, float(agent.get("interrupt_grace_seconds", 15)))), post_turn_results=bool(agent.get("post_turn_results", False)), user_roles_enabled=user_roles_enabled, service_tier=service_tier)
+        value = replace(value, busy_input_policy=policy if policy in {"queue", "steer"} else "queue",
+                        preparation_workers=max(1, min(16, int(limits.get("preparation_workers") or 4))),
+                        user_roles_enabled=user_roles_enabled, service_tier=service_tier)
         return with_channel_policies(value, read_policy(root) if media_document is None else media_document)
 
 
@@ -292,6 +315,8 @@ class AppServerTurn:
     browser_event_allowed: bool = False
     web_plan: str = ""
     staging_goal: str | None = None
+    deadline: TurnDeadline | None = None
+    interrupt_started: bool = False
 
     def __post_init__(self) -> None:
         if not self.conversation_id:
@@ -558,10 +583,11 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         self.instructions = InstructionComposer(settings.root, settings.data_dir, settings.instructions_file, settings.instructions_enabled)
         self.activity_root = settings.project / ".onmyoji" / "telegram"; self.archive_root = self.activity_root / "attachments"; self.staging_root = self.activity_root / "staging"
         self.archive_root.mkdir(parents=True, exist_ok=True); self.staging_root.mkdir(parents=True, exist_ok=True)
-        self.api: TelegramApi | None = None; self.bot_id: int | None = None; self.pair: tuple[str, float] | None = None; self.offset = 0; self.work = threading.BoundedSemaphore(settings.parallel); self.totp_sessions: dict[int, dict[str, Any]] = {}; self.config_sessions: dict[str, dict[str, Any]] = {}; self.config_lock = threading.RLock(); self.menu_sessions: dict[str, MenuSession] = {}; self.channel_identify_sessions: dict[str, dict[str, Any]] = {}; self.menu_lock = threading.RLock(); self.last_error: str | None = None; self.cleanup_path = settings.state_dir / "totp-cleanup.json"; self.pending_deletions = json_file(self.cleanup_path, {}); self.app_server: CodexAppServer | None = None; self.app_server_lock = threading.RLock(); self.app_turns: dict[str, AppServerTurn] = {}; self.last_app_activity = time.monotonic(); self.turn_locks: dict[str, threading.Lock] = {}; self.turn_locks_lock = threading.Lock(); self.workers: set[str] = set(); self.workers_lock = threading.Lock()
+        self.api: TelegramApi | None = None; self.bot_id: int | None = None; self.pair: tuple[str, float] | None = None; self.offset = 0; self.work = ConversationCapacity(settings.parallel); self.totp_sessions: dict[int, dict[str, Any]] = {}; self.config_sessions: dict[str, dict[str, Any]] = {}; self.config_lock = threading.RLock(); self.menu_sessions: dict[str, MenuSession] = {}; self.channel_identify_sessions: dict[str, dict[str, Any]] = {}; self.menu_lock = threading.RLock(); self.last_error: str | None = None; self.cleanup_path = settings.state_dir / "totp-cleanup.json"; self.pending_deletions = json_file(self.cleanup_path, {}); self.app_server: CodexAppServer | None = None; self.app_server_lock = threading.RLock(); self.app_turns: dict[str, AppServerTurn] = {}; self.last_app_activity = time.monotonic(); self.turn_locks: dict[str, threading.Lock] = {}; self.turn_locks_lock = threading.Lock(); self.workers: set[str] = set(); self.workers_lock = threading.Lock()
         self.workers_changed = threading.Condition(self.workers_lock)
+        self.execution_settings_lock = threading.RLock()
         self._initialize_login()
-        self.related_work = RelatedWorkMonitor(self.store, lambda: self.capabilities, lambda: self.app_server, self._generation, self._enqueue_related_result, enabled=settings.post_turn_results, timeout_seconds=settings.turn_timeout, diagnostic=self._diagnostic)
+        self.related_work = RelatedWorkMonitor(self.store, lambda: self.capabilities, lambda: self.app_server, self._generation, self._enqueue_related_result, enabled=settings.post_turn_results, timeout_seconds=None, diagnostic=self._diagnostic)
         self._init_notifications()
         from .mcp.browser.service import BrowserService
 
@@ -598,6 +624,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         self._init_channel_tables(); self._init_external_table()
         self.store = GatewayStore(self.database, self.database_lock)
         self.store.project_settings = lambda: self.settings
+        self.store.queue_limits = lambda: (self.settings.max_pending_items, self.settings.max_global_pending_items)
         # Phase 1: registry is read/write-ready, but no inbound/outbound path uses it yet.
         self.users = TelegramUserRegistry(self.database, self.database_lock, self.contacts.owners,
                                           user_roles_enabled=settings.user_roles_enabled)

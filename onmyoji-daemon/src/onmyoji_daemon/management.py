@@ -153,6 +153,9 @@ def is_installed(root: Path) -> bool:
 
 
 def prepare_instance(root: Path) -> tuple[bool, str]:
+    from .execution_gateway.execution_policy import ensure_policy
+
+    ensure_policy(root)
     path = manifest_path(root)
     created = not path.exists()
     if created:

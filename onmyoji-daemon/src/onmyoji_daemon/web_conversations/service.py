@@ -37,6 +37,7 @@ from .projects import PROJECT_OPTIONS, validate_project_workspace
 from .repository import WebConversationError
 from .skills import web_skill_catalog
 from .titles import WebConversationTitles
+from .turn_control import resume_queue, stop
 from .usage import WebCodexUsage
 from .voice import WebVoiceReplies
 
@@ -57,6 +58,7 @@ PROJECT_BROWSER_PATH = "/api/projects/workspace/browse"
 USAGE_PATH = "/api/codex/usage"
 CODEX_LOGIN_PATH = "/api/codex/login"
 CODEX_SETTINGS_PATH = "/api/codex/settings"
+EXECUTION_SETTINGS_PATH = "/api/conversations/execution-settings"
 _OPTIONS_WAIT = 0.9
 _OPTIONS_TTL = 30
 _OPTIONS_FAILURE_TTL = 4
@@ -65,12 +67,14 @@ CONVERSATION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})")
 PROJECT_PATH = re.compile(rf"/api/projects/({IDENTIFIER})")
 HISTORY_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages(?:/({IDENTIFIER}))?")
 QUEUE_ACTION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages/({IDENTIFIER})/queue")
+TURN_CONTROL_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/(stop|resume-queue)")
 PLANNING_ANSWER_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/planning-questions/({IDENTIFIER})/answer")
 READ_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages/({IDENTIFIER})/read")
 RESUME_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages/({IDENTIFIER})/resume")
 FORK_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/fork/({IDENTIFIER})")
 ATTACHMENT_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/attachments(?:/({IDENTIFIER}))?")
 ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict": 409, "revision_conflict": 409,
+                "turn_changed": 409, "queue_changed": 409, "turn_busy": 409,
                 "conversation_archived": 409, "conversation_busy": 409, "conversation_sync_pending": 409,
                 "invalid_attachments": 400, "attachment_already_sent": 409, "attachment_too_large": 413,
                 "attachment_quota_exceeded": 429,
@@ -601,6 +605,12 @@ class _Handler(BaseHTTPRequestHandler):
     def _dispatch(self, owner, path, query):
         from ..mcp.browser.service import CONVERSATION_PATH as BROWSER_SESSION_PATH, SETTINGS_PATH as BROWSER_SETTINGS_PATH
 
+        if path == EXECUTION_SETTINGS_PATH:
+            from .execution_settings import execution_settings
+
+            if query:
+                raise ValueError
+            return 200, execution_settings(self.server.gateway, self._json() if self.command == "POST" else None)
         browser_session = BROWSER_SESSION_PATH.fullmatch(path)
         if path == BROWSER_SETTINGS_PATH or browser_session:
             browser = self.server.gateway.browser
@@ -784,6 +794,15 @@ class _Handler(BaseHTTPRequestHandler):
                 if fields["archived"] and getattr(gateway, "browser", None):
                     gateway.browser.revoke(conversation="web:" + resource[1])
             return 200, {"conversation": conversation}
+        control = TURN_CONTROL_PATH.fullmatch(path)
+        if control:
+            if query:
+                raise ValueError
+            fields = self._json()
+            action, field = (stop, "token") if control[2] == "stop" else (resume_queue, "revision")
+            if fields.keys() != {field}:
+                raise ValueError
+            return 200, action(gateway, owner, control[1], fields[field])
         queued = QUEUE_ACTION_PATH.fullmatch(path)
         if queued:
             if query:
@@ -927,7 +946,7 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError
             task_path = TASK_PATH.fullmatch(target.path)
             if (not task_path and not self.server.conversations_enabled
-                    and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH, CODEX_LOGIN_PATH, BROWSER_SETTINGS_PATH)):
+                    and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, CODEX_LOGIN_PATH, BROWSER_SETTINGS_PATH)):
                 self._error(404, "not_found")
                 return
             allowed = None
@@ -936,9 +955,10 @@ class _Handler(BaseHTTPRequestHandler):
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
             elif (target.path in (PROJECT_WORKSPACE_PATH, PROJECT_BROWSER_PATH, TRANSCRIPTION_PATH) or FORK_PATH.fullmatch(target.path)
                   or QUEUE_ACTION_PATH.fullmatch(target.path) or RESUME_PATH.fullmatch(target.path)
+                  or TURN_CONTROL_PATH.fullmatch(target.path)
                   or READ_PATH.fullmatch(target.path) or PLANNING_ANSWER_PATH.fullmatch(target.path)):
                 allowed = "POST"
-            elif target.path in ("/api/conversations", PROJECTS_PATH, CODEX_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+            elif target.path in ("/api/conversations", PROJECTS_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
             elif target.path == OPTIONS_PATH:
                 allowed = "GET"

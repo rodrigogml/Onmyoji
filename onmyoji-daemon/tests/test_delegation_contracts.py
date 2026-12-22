@@ -239,23 +239,23 @@ def test_unknown_newer_schema_refuses_downgrade_without_modifying_marker(tmp_pat
         database.close()
 
 
-def test_config_upgrade_preserves_bytes_backup_and_is_idempotent(tmp_path):
+def test_config_upgrade_preserves_other_bytes_without_a_backup_and_is_idempotent(tmp_path):
     configuration = tmp_path / "configs" / "gateway.toml"
     configuration.parent.mkdir()
     original = 'schema_version = 1 # configuração atual\r\n\r\n[telegram]\r\nvault_profile = "fixture"\r\n'.encode("utf-8")
     configuration.write_bytes(original)
     protect_legacy_gateway(tmp_path, configuration)
     backup = (tmp_path / "state/daemon/services/telegram/config-before-delegation-v1.toml")
-    assert backup.read_bytes() == original
+    assert not backup.exists()
     assert configuration.read_bytes() == original.replace(b"schema_version = 1", b"schema_version = 2", 1)
     assert not configuration.read_bytes().startswith(b"\xef\xbb\xbf")
     first = configuration.read_bytes()
     protect_legacy_gateway(tmp_path, configuration)
-    assert configuration.read_bytes() == first and backup.read_bytes() == original
+    assert configuration.read_bytes() == first and not backup.exists()
     assert list((tmp_path / "tmp").glob("gateway-config-*")) == []
 
 
-def test_failed_config_publication_keeps_original_backup_and_cleans_staging(tmp_path, monkeypatch):
+def test_failed_config_publication_keeps_original_and_cleans_staging(tmp_path, monkeypatch):
     configuration = tmp_path / "configs" / "gateway.toml"
     configuration.parent.mkdir()
     original = b'schema_version=1\n[telegram]\nvault_profile="fixture"\n'
@@ -269,7 +269,7 @@ def test_failed_config_publication_keeps_original_backup_and_cleans_staging(tmp_
     with pytest.raises(PermissionError):
         protect_legacy_gateway(tmp_path, configuration)
     assert configuration.read_bytes() == original
-    assert (tmp_path / "state/daemon/services/telegram/config-before-delegation-v1.toml").read_bytes() == original
+    assert not (tmp_path / "state/daemon/services/telegram/config-before-delegation-v1.toml").exists()
     assert list((tmp_path / "tmp").glob("gateway-config-*")) == []
 
 

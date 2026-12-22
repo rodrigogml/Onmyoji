@@ -2,6 +2,7 @@ import { renderMessageText, messageDaySeparator, bindCodeActions, copyMessageTex
 import { renderResponseBlocks } from './chat-response-blocks.js';
 import { bindComposerSize } from './chat-composer.js';
 import { bindChatGoals } from './chat-goals.js';
+import { bindTurnControls } from './chat-turn-controls.js';
 import { bindPlanningQuestions } from './chat-planning.js';
 import { bindChatSkills } from './chat-skills.js';
 import { bindChatProjects } from './chat-projects.js';
@@ -523,6 +524,10 @@ export function initializeChat(chat) {
         syncThreadContextMenu();
     }
 
+    const turnControls = bindTurnControls(chat, {
+        active: () => active, request, conversationEndpoint, sync: syncControls, refresh: refreshHistory, feedback: setSendFeedback, goals,
+    });
+
     function syncControls() {
         browser.sync(active);
         const draft = composerThread();
@@ -578,7 +583,8 @@ export function initializeChat(chat) {
         const thread = active?.record.archived ? null : active;
         const keepEnd = !thread?.hasNewer && distanceFromEnd() <= 2;
         const viewportHeight = timeline.clientHeight;
-        const queued = thread?.queuedMessage;
+        const turnLabel = turnControls.render(thread);
+        const queued = turnControls.selected(thread);
         if (shownQueue !== queued?.id && queuePopover.matches(':popover-open')) queuePopover.hidePopover();
         shownQueue = queued?.id;
         queue.hidden = !queued;
@@ -597,19 +603,20 @@ export function initializeChat(chat) {
         }
 
         const last = thread?.composerStatus;
-        const canRedirect = Boolean(queued) && Boolean(queued.planning) === Boolean(last?.planning);
+        const canRedirect = Boolean(queued) && !thread.queuePaused && !thread.turnRequest
+            && Boolean(queued.planning) === Boolean(last?.planning);
         redirectQueued.disabled = !canRedirect;
-        redirectQueued.title = canRedirect ? '' : 'O turno atual está em outro modo.';
+        redirectQueued.title = canRedirect ? '' : thread?.queuePaused ? 'A fila está pausada.' : 'O turno atual está em outro modo.';
         const state = last?.failure_code === 'cancelled' ? 'cancelled' : last?.state;
         const voice = thread?.composerVoiceState;
-        const label = state === 'failed' && last.failure_code === 'input_not_sent' ? 'Não enviada'
+        const label = turnLabel || (state === 'failed' && last.failure_code === 'input_not_sent' ? 'Não enviada'
             : (queuedStates.has(state) ? '' : states[state]) || (voice === 'pending' ? 'Preparando áudio…'
-                : voice === 'unavailable' ? 'Áudio indisponível' : '');
+                : voice === 'unavailable' ? 'Áudio indisponível' : ''));
         composerStatus.hidden = !label;
         composerStatus.dataset.state = label ? (states[state] ? state : voice) : '';
         if (composerStatusLabel.textContent !== label) composerStatusLabel.textContent = label;
         composerStatusLabel.toggleAttribute('data-chat-context-active', state === 'running' || state === 'active');
-        syncPlanningQuestions(thread);
+        syncPlanningQuestions(thread?.turnRequest === 'stop' || ['stopping', 'uncertain'].includes(thread?.turnControl?.state) ? null : thread);
         if (keepEnd && timeline.clientHeight !== viewportHeight) timeline.scrollTop = timeline.scrollHeight;
     }
 
@@ -1062,13 +1069,15 @@ export function initializeChat(chat) {
         const previous = thread.messages.get(message.id);
         if (previous?.updated_at > message.updated_at) return false;
         observeDirectedQueue(thread, message);
+        const queued = !message.queue_removed && isQueuedMessage(message) && (Number.isFinite(message.queue_revision) || message.queue_routing);
+        turnControls.observe(thread, message, queued);
         if (message.queue_removed) {
             if (thread.queuedMessage?.id === message.id) thread.queuedMessage = null;
             thread.messageNodes.delete(message.id);
             attachments.refreshDirectory(thread);
             return thread.messages.delete(message.id);
         }
-        if (isQueuedMessage(message) && (Number.isFinite(message.queue_revision) || message.queue_routing)) {
+        if (queued) {
             if (!thread.queuedMessage || thread.queuedMessage.id === message.id) thread.queuedMessage = message;
         } else if (thread.queuedMessage?.id === message.id) {
             thread.queuedMessage = null;
@@ -1098,6 +1107,7 @@ export function initializeChat(chat) {
     }
 
     function applyComposerSnapshot(thread, page) {
+        turnControls.snapshot(thread, page);
         thread.browser = page.browser;
         if (thread === active) browser.sync(thread);
         if (typeof page.planning_available === 'boolean') planningAvailable = page.planning_available;
@@ -1205,7 +1215,7 @@ export function initializeChat(chat) {
     async function refreshHistory(thread, {
         latest: jumpToEnd = false, retrying = false, background = thread?.loaded && !jumpToEnd && !retrying,
     } = {}) {
-        if (!thread || thread.deleted || thread.sending || thread.mutating || thread.queueAction || thread.recoveringDraft) return;
+        if (!thread || thread.deleted || thread.sending || thread.mutating || thread.queueAction || thread.turnRequest || thread.recoveringDraft) return;
         const inFlight = thread.historyRequest;
         if (inFlight && !(jumpToEnd && !inFlight.jumpToEnd) && !(inFlight.background && !background)) return;
         const opening = jumpToEnd || !thread.loaded;
@@ -1255,7 +1265,7 @@ export function initializeChat(chat) {
             if (!opening && current() && thread === active) await pollTrackedMessage(thread, current);
             if (!current()) return;
             thread.failures = 0;
-            const changing = thread.planningQuestions || thread.queuedMessage || liveStates.has(thread.composerStatus?.state) || unsettledMessages(thread).length;
+            const changing = thread.turnControl || thread.planningQuestions || thread.queuedMessage || liveStates.has(thread.composerStatus?.state) || unsettledMessages(thread).length;
             thread.pollAfter = Date.now() + (thread.record.sync_pending || changing ? 1900 : 6000);
         } catch (error) {
             if (!current()) return;
@@ -1303,6 +1313,13 @@ export function initializeChat(chat) {
 
     function clearHistoryWindow(thread) {
         thread.historyRequest = null;
+        thread.turnControl = null;
+        thread.queuedMessage = null;
+        thread.queuedItems = null;
+        thread.selectedQueuedId = undefined;
+        thread.queuedCount = 0;
+        thread.queuePaused = false;
+        thread.queueRevision = '';
         thread.prefetched = null;
         thread.failedHistoryEdge = null;
         thread.pendingHistoryEdge = null;
@@ -1327,7 +1344,7 @@ export function initializeChat(chat) {
 
     async function loadAdjacent(direction, automatic = false) {
         const thread = active;
-        if (!thread?.loaded || (thread.historyRequest && !thread.historyRequest.background) || thread.sending || thread.mutating
+        if (!thread?.loaded || thread.turnRequest || (thread.historyRequest && !thread.historyRequest.background) || thread.sending || thread.mutating
             || (automatic && thread.failedHistoryEdge === direction)) return;
         const before = direction === 'older';
         const cursor = before ? thread.previousCursor : thread.hasNewer ? thread.nextCursor : null;
@@ -2154,7 +2171,7 @@ export function initializeChat(chat) {
 
     async function chooseQueueAction(action) {
         const thread = active;
-        const message = thread?.queuedMessage;
+        const message = turnControls.selected(thread);
         if (!thread || !Number.isFinite(message?.queue_revision) || queueMenu.disabled) return;
         if (action === 'steer' && redirectQueued.disabled) return;
         queuePopover.hidePopover();
@@ -2187,7 +2204,7 @@ export function initializeChat(chat) {
         await attachments.restoreDraft(thread);
         if (thread.deleted || thread.record.archived || thread.sending || thread.recoveringDraft) return;
         if (attachments.transcribing(thread)) return;
-        if (!queued && (thread.draft.trim() || thread.attachmentDraft.length || attachments.recorder.active(thread))) {
+        if ((!queued || thread.queuePaused) && (thread.draft.trim() || thread.attachmentDraft.length || attachments.recorder.active(thread))) {
             setSendFeedback(thread, 'Conclua o rascunho atual antes de recuperar a mensagem.', 'send', 'warning');
             input.focus({ preventScroll: true });
             return;

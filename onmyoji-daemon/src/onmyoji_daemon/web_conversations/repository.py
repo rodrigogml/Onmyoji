@@ -262,7 +262,7 @@ _QUEUE_STATUS = f"""CASE WHEN m.role='user' AND m.state='pending'
         CASE WHEN {_STEERING_WEB_INPUT} THEN 'steer'
              WHEN {_QUEUED_WEB_INPUT} AND i.route='queue' AND {_MUTABLE_WEB_INPUT} THEN 'queue' END END"""
 _RESUMABLE_WEB_TURN = """m.role='user' AND i.route='queue' AND i.origin='web' AND e.thread_id IS NOT NULL
-    AND e.user_cancelled=0 AND e.generation=i.generation
+    AND e.user_cancelled=0 AND e.web_stop_requested=0 AND e.generation=i.generation
     AND i.generation=(SELECT generation FROM conversations WHERE chat_id=w.gateway_id)
     AND ((m.state='failed' AND m.failure_code='gateway_stopped' AND e.state='terminal' AND e.result='interrupted')
         OR (m.state IN ('pending','uncertain') AND e.state IN ('uncertain','reconciling')
@@ -518,6 +518,7 @@ class WebConversationRepository:
 
         self.store, self.db = store, store.db
         self.attachments = WebAttachmentRepository(self)
+        self._native_goal_epoch: str | None = None
         self.db.create_function("web_preview", 1, lambda value: _short_text(value, MAX_PREVIEW), deterministic=True)
 
     @contextmanager
@@ -1299,11 +1300,52 @@ class WebConversationRepository:
             WHERE u.gateway_id=? AND u.generation=?""", (gateway_id, generation)).fetchone()
         return dict(zip(("used_tokens", "context_window", "percent_used"), row)) if row is not None else None
 
-    def _composer_snapshot(self, conversation: str, generation: int) -> dict[str, Any]:
-        queued = self.db.execute(f"""SELECT {_MESSAGE_COLUMNS} {_MESSAGE_FROM}
+    def queue_revision(self, gateway_id: str, generation: int) -> str:
+        """A revisão muda a cada nova parada, inclusive quando a fila já estava pausada."""
+        row = self.db.execute("SELECT revision FROM web_queue_pauses WHERE gateway_id=? AND generation=?",
+                              (gateway_id, generation)).fetchone()
+        return row[0] if row else ""
+
+    def turn_control(self, gateway_id: str, generation: int) -> dict:
+        """Projeta a execução da geração corrente sem expor a thread ou a época do Codex."""
+        revision = self.queue_revision(gateway_id, generation)
+        row = self.db.execute("""SELECT e.execution_id,e.state,e.web_stop_requested OR e.web_interrupt_code IS NOT NULL,
+                json_type(i.turn_context,'$.web_goal')='object' OR json_extract(i.turn_context,'$.web_goal_continuation')=1,
+                EXISTS (SELECT 1 FROM gateway_checkpoints g WHERE g.key='web_goal:'||e.conversation_id
+                    AND e.process_epoch=?
+                    AND json_extract(g.value,'$.thread')=e.thread_id AND json_extract(g.value,'$.epoch')=e.process_epoch
+                    AND json_extract(g.value,'$.generation')=e.generation)
+            FROM execution_turns e JOIN inbox_items i ON i.execution_id=e.execution_id
+            WHERE e.conversation_id=? AND e.generation=? AND i.origin='web' AND i.route!='steer'
+            AND i.chat_id=e.conversation_id AND i.generation=e.generation
+            ORDER BY e.rowid DESC LIMIT 1""", (self._native_goal_epoch, gateway_id, generation)).fetchone()
+        control = None
+        if row:
+            execution, state, interrupt, goal, goal_reserved = row
+            # Uma meta nativa conserva a vaga também entre dois turnos automáticos.
+            if state != "terminal" or (goal and goal_reserved):
+                if state in ("uncertain", "reconciling"):
+                    status = "uncertain"
+                elif state == "interrupting" or interrupt:
+                    status = "stopping"
+                else:
+                    status = "running"
+                control = {"token": execution, "state": status, "kind": "goal" if goal else "turn"}
+        return {"queue_paused": bool(revision), "queue_revision": revision, "turn_control": control}
+
+    def _composer_snapshot(self, conversation: str, gateway_id: str, generation: int) -> dict[str, Any]:
+        pending = self.db.execute(f"""SELECT {_MESSAGE_COLUMNS},COUNT(*) OVER () {_MESSAGE_FROM}
             WHERE m.conversation_id=? AND i.generation=?
             AND (({_QUEUED_WEB_INPUT} AND i.route='queue') OR ({_STEERING_WEB_INPUT}))
-            ORDER BY (i.route='steer'),m.sequence LIMIT 1""", (conversation, generation)).fetchone()
+            ORDER BY (i.route='steer'),m.sequence""", (conversation, generation))
+        queued, count, remaining = [], 0, MAX_HISTORY_BYTES
+        for row in pending:
+            count = row[-1]
+            message = self._project_message(row[:-1])
+            remaining -= len(json.dumps(message, ensure_ascii=False).encode("utf-8")) + 1
+            if queued and remaining < 0:
+                break
+            queued.append(message)
         latest = self.db.execute(f"""SELECT {_MESSAGE_PUBLIC_COLUMNS},json_extract(i.turn_context,'$.web_planning') {_MESSAGE_FROM}
             WHERE m.conversation_id=? AND i.generation=? AND {_WEB_USER_INPUT} AND m.state!='removed'
             ORDER BY CASE WHEN m.state NOT IN ('completed','failed')
@@ -1314,7 +1356,9 @@ class WebConversationRepository:
         if status is not None and latest[-1] == 1:
             status["planning"] = True
         return {
-            "queued_message": self._project_message(queued) if queued else None,
+            **self.turn_control(gateway_id, generation),
+            "queued_message": queued[0] if queued else None,
+            "queued_messages": queued, "queued_count": count,
             "composer_status": {key: status[key] for key in ("id", "sequence", "state", "failure_code", "planning") if key in status}
             if status else None,
         }
@@ -1360,7 +1404,7 @@ class WebConversationRepository:
                 if position is not None:
                     has_newer = self.db.execute(f"SELECT 1 FROM ({history_query}) WHERE sequence>? LIMIT 1",
                                                 (conversation, conversation, last)).fetchone() is not None
-            composer = {} if export_activity else self._composer_snapshot(conversation, owned[-1])
+            composer = {} if export_activity else self._composer_snapshot(conversation, owned[-2], owned[-1])
         return {"conversation": self._conversation(owned), "messages": messages, "context_usage": context_usage,
                 **composer, "next_cursor": messages[-1]["sequence"] if messages else after or 0,
                 "previous_cursor": previous, "has_older": previous is not None, "has_newer": has_newer}
@@ -1434,6 +1478,8 @@ class WebConversationRepository:
             return None
         message, updated, inbox, old_text, old_attachments, raw_context, _ = queued
         context = json.loads(raw_context)
+        if context.get("web_separate"):
+            return None
         if any(context.get(key) != submitted.get(key) for key in ("web_execution", "web_project", "web_instructions", "web_planning")):
             return None
         combined = "\n\n".join(part for part in (old_text, text) if part.strip())
@@ -1487,6 +1533,8 @@ class WebConversationRepository:
                 JOIN inbox_items i ON i.id=m.inbox_id WHERE m.id=?""", (message,)).fetchone()
             now = max(time.time(), math.nextafter(float(revision), math.inf))
             if action == "steer":
+                if self.queue_revision(owned[-2], owned[-1]):
+                    raise WebConversationError("steer_unavailable", "A fila desta conversa está pausada.")
                 target = self.db.execute(f"""SELECT e.execution_id, (SELECT COALESCE(json_extract(i.turn_context,'$.web_planning'),0)
                     FROM inbox_items i JOIN web_messages m ON m.inbox_id=i.id
                     WHERE i.execution_id=e.execution_id AND i.generation=e.generation AND {_WEB_USER_INPUT}
@@ -1622,7 +1670,9 @@ class WebConversationRepository:
                     context["web_execution"]["reasoning_summary"] = preferences["reasoning_summary"]
             elif model is not None or effort is not None or speed is not None:
                 raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
-            if block_reply is None:
+            if self.queue_revision(gateway_id, generation):
+                context["web_separate"] = True
+            elif block_reply is None:
                 if appended := self._append_to_queue(conversation, generation, client_message_id, fingerprint, text, identifiers,
                                                      context, attachment_batch_limit, attachment_count_limit):
                     return appended
@@ -1772,6 +1822,7 @@ class WebConversationRepository:
                 raise WebConversationError("goal_conflict", "A conversa mudou antes da ativação da meta.")
             self.db.execute("INSERT OR REPLACE INTO gateway_checkpoints VALUES (?,?)",
                             ("web_goal:" + gateway_id, json.dumps({"generation": generation, "thread": thread, "epoch": epoch})))
+            self._native_goal_epoch = epoch
 
     def release_native_goal(self, gateway_id: str, thread: str, *, epoch: str | None = None) -> None:
         with self._write():
@@ -1779,7 +1830,7 @@ class WebConversationRepository:
                 AND (? IS NULL OR json_extract(value,'$.epoch')=?)""", ("web_goal:" + gateway_id, thread, epoch, epoch))
 
     def native_goal_turn(self, owner: str, conversation: str, generation: int, thread: str, epoch: str, turn: str,
-                         timeout: float, *, execution_context: dict | None = None) -> tuple[str, str, str] | None:
+                         timeout: float | None, *, execution_context: dict | None = None) -> tuple[str, str, str] | None:
         """Materializa uma continuação já iniciada pelo Codex, com a mesma identidade do Gateway."""
         with self._write():
             owned = self._owned(owner, conversation)
@@ -1799,6 +1850,8 @@ class WebConversationRepository:
             return inbox, execution, operation
 
     def _goal_input(self, conversation: str, gateway_id: str, generation: int, text: str, context: dict, *, limit: int = 50) -> str:
+        if revision := self.queue_revision(gateway_id, generation):
+            context["web_goal_pause"] = revision
         identifier = secrets.token_urlsafe(18)
         try:
             inbox = self.store._enqueue(gateway_id, generation, text, [], context,

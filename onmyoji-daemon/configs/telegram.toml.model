@@ -12,18 +12,13 @@ user_roles_enabled = false
 
 [agent]
 # O workspace, o sandbox, a aprovação e os padrões de modelo e esforço vêm de configs/onmyoji-system.toml.
-max_parallel_conversations = 1
-turn_timeout_seconds = 900
-# Steering e entrega pós-turno dependem de gates de runtime comprovados.
+# O direcionamento depende do suporte do Codex em uso.
 busy_input_policy = "queue"
-interrupt_grace_seconds = 15
-post_turn_results = false
 
 [limits]
 preparation_workers = 4
 max_attachment_bytes = 20971520
 max_batch_attachment_bytes = 52428800
-max_pending_items = 50
 max_retained_attachment_bytes = 262144000
 max_outbound_media_bytes = 20971520
 max_outbound_media_per_turn = 3

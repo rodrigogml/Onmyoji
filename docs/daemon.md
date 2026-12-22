@@ -106,7 +106,44 @@ encerrar um órfão conhecido ou abrir outro App Server. PID reutilizado é
 preservado; identidade inacessível mantém a abertura bloqueada para não deixar
 duas execuções sem coordenação. O mecanismo não reconecta stdio perdido.
 
-`[agent].post_turn_results` começa `false`. Quando habilitada e certificada, a
+## Execução das conversas
+
+Em **Configurações → Geral → Execução das conversas**, o administrador ajusta o
+Gateway que coordena a Web, o Telegram e os eventos enviados ao agente. As
+alterações salvas na tela entram em vigor sem reinício. A API administrativa
+`/api/conversations/execution-settings` entrega a revisão junto com os valores
+e exige essa revisão ao salvar. Se outra aba já salvou, recarregue antes de editar.
+
+O arquivo `configs/daemon/services/gateway/execution.toml` tem as opções abaixo.
+O transporte HTTP usa o arquivo separado `gateway/config.toml`. O tempo ocioso
+do App Server e os prazos das chamadas de transporte continuam independentes.
+
+| Opção | Padrão | Efeito |
+| --- | --- | --- |
+| `max_parallel_conversations` | 1 | De 1 a 16 conversas distintas. Cada conversa executa um turno de cada vez. |
+| `turn_timeout_enabled` | `true` | **Sem limite** desativa o encerramento automático e conserva a duração configurada. |
+| `turn_timeout_seconds` | 900 | Duração positiva contada desde o início do turno, inclusive ao aguardar uma resposta no planejamento. |
+| `interrupt_grace_seconds` | 15 | De 1 a 60 segundos de espera pela confirmação da interrupção. |
+| `max_pending_items` | 50 | Capacidade por destino, somando todas as origens. |
+| `max_global_pending_items` | 1024 | Capacidade de toda a instância. |
+| `post_turn_results` | `false` | Permite entregar resultados tardios de subagentes nos fluxos compatíveis fora da Web. |
+
+Ampliar ou remover o prazo favorece os turnos em andamento sem reiniciar o
+relógio. Reduções, inclusive reativar um prazo finito, valem a partir do próximo
+turno. Reduzir vagas preserva execuções atuais. Os dois limites de fila contam
+itens pendentes, em execução, aceitos e incertos. Ao reduzir esses limites, os
+itens admitidos permanecem e o Gateway recusa novas entradas até haver espaço.
+
+> [!WARNING]
+> Com uma única vaga e **Sem limite**, um turno pode bloquear todas as outras
+> conversas até concluir ou ser interrompido. Mesmo nesse modo, a espera pela
+> confirmação da parada é finita. Em caso de dúvida, a vaga continua ocupada
+> até o Gateway confirmar o desfecho ou a perda do processo.
+
+Consulte [os controles da Web](../webui/docs/ui-guide.md#acompanhar-uma-resposta-em-conversas)
+para interromper um turno e retomar a fila ou a meta separadamente.
+
+Quando habilitada e certificada, a
 continuidade pós-turno acompanha somente filhos ligados ao principal pelo
 runtime e entrega resultados como dados para uma continuação coordenada. O
 runtime validado permite filho terminar depois do turno enquanto o processo
@@ -119,13 +156,21 @@ permanece incerto e não causa reenvio automático. Consulte os
 [contratos detalhados e controles](../onmyoji-daemon/docs/Telegram.md) e o
 [relatório de compatibilidade](../onmyoji-daemon/docs/validation/delegacao-app-server.md).
 
-A migração eleva a configuração do Gateway para esquema 2 antes de gravar o
-banco novo, preservando backup privado do TOML e snapshot SQLite anterior quando
-há dados. O binário antigo recusa a configuração nova. A volta de versão deve
-ser feita por modo fila/recuperação ou por restauração consistente com o serviço
-parado, após reconciliar efeitos externos; restaurar banco não desfaz envios.
+### Migração das opções de execução
 
-O banco integrado está no esquema 3, preservando localização estruturada na
-fila durável e no redirecionamento. Isso não muda o esquema 2 da configuração.
+Com o serviço parado, a atualização prioriza cada valor válido de
+`execution.toml` (esquema 1), depois o valor compatível em `[agent]` ou
+`[limits]` do Telegram e, por fim, o padrão da tabela. A publicação do arquivo
+do Gateway precede a limpeza do Telegram (esquema 2). Uma nova execução após
+falha entre as duas etapas completa a limpeza.
+
+> [!IMPORTANT]
+> A migração é automática e definitiva. Remove as chaves transferidas e as
+> cópias antigas `config-before-delegation-v1.toml`, sem confirmação nem backup
+> de configuração. Valores incompatíveis podem ser perdidos. A proteção dos
+> bancos operacionais por snapshot permanece independente.
+
+O banco integrado preserva a localização estruturada na fila durável e no
+redirecionamento desde o esquema 3. A pausa da fila Web também fica nesse banco.
 O [registro de integração](../onmyoji-daemon/docs/implementation/integracao-delegacao-gateway.md)
 distingue a validação do projeto da aplicação posterior à instância.

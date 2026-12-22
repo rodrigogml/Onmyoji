@@ -5,10 +5,10 @@ from collections import deque
 from dataclasses import dataclass, field
 import secrets
 import threading
-import time
 from typing import Any
 
 from ..codex_app_server import CodexServerRequestClosed
+from .runtime_limits import TurnDeadline
 from ..web_conversations.repository import WebConversationError
 
 
@@ -16,7 +16,7 @@ from ..web_conversations.repository import WebConversationError
 class _PlanningQuestionRequest:
     identifier: str
     questions: list[dict[str, Any]]
-    deadline: float
+    deadline: TurnDeadline
     changed: threading.Event = field(default_factory=threading.Event)
     answers: dict[str, Any] | None = None
     closed: bool = False
@@ -99,7 +99,7 @@ class WebPlanningQuestions:
             active = self._owned_web_planning_turn(owner, conversation)
             pending = getattr(active, "web_question_requests", {})
             for request in pending.values():
-                if not request.closed and request.answers is None and time.monotonic() < request.deadline:
+                if not request.closed and request.answers is None and request.deadline.remaining() > 0:
                     return {"id": request.identifier, "questions": request.questions}
         return None
 
@@ -109,7 +109,7 @@ class WebPlanningQuestions:
             pending = getattr(active, "web_question_requests", {})
             for request in pending.values():
                 if (request.identifier == identifier and not request.closed and request.answers is None
-                        and time.monotonic() < request.deadline):
+                        and request.deadline.remaining() > 0):
                     request.answers = _answers(request.questions, answers)
                     request.changed.set()
                     return {"answered": True}
@@ -119,9 +119,10 @@ class WebPlanningQuestions:
         if not getattr(active, "web_planning", False):
             raise RuntimeError("Perguntas indisponíveis neste turno Web.")
         request_id = event["request_id"]
-        request = _PlanningQuestionRequest(secrets.token_urlsafe(24), _questions(params.get("questions")),
-                                           time.monotonic() + self.settings.turn_timeout)
         with self.app_server_lock:
+            if active.deadline is None:
+                active.deadline = TurnDeadline(self.settings.turn_timeout)
+            request = _PlanningQuestionRequest(secrets.token_urlsafe(24), _questions(params.get("questions")), active.deadline)
             if request_id in getattr(active, "web_question_resolved", ()) or not self._web_planning_turn_open(active):
                 raise CodexServerRequestClosed()
             if not hasattr(active, "web_question_requests"):
@@ -134,7 +135,8 @@ class WebPlanningQuestions:
                         raise CodexServerRequestClosed()
                     if request.answers is not None:
                         return {"answers": request.answers}
-                    remaining = request.deadline - time.monotonic()
+                    request.changed.clear()
+                    remaining = request.deadline.remaining()
                     if remaining <= 0:
                         raise TimeoutError("O prazo para responder às perguntas de planejamento venceu.")
                 request.changed.wait(min(0.2, remaining))

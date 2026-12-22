@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import os
 import threading
+import time
 import tomllib
 from pathlib import Path
 
@@ -11,13 +12,32 @@ from .instance import telegram_configuration_path
 from .telegram import CodexAppServer, CodexProtocolError, Settings
 from .codex_execution import CodexLaunch
 from .config_publication import copy_instance_file
+from .execution_gateway.execution_policy import ensure_policy, read_policy
 
 
 def _bootstrap(root: Path, data_dir: Path) -> None:
     """Permite iniciar a sessão local antes de configurar o Telegram."""
+    ensure_policy(root)
     config = telegram_configuration_path(root)
     if not config.exists():
         copy_instance_file(root, Path(__file__).resolve().parents[2] / "configs" / "telegram.toml.model", config)
+
+
+def _wait_for_turn(root: Path, client: CodexAppServer, completed: threading.Event) -> bool:
+    """O cliente local acompanha ampliações do prazo e detecta a perda do processo."""
+    started = time.monotonic()
+    duration = 0
+    while not completed.is_set():
+        if not client.running():
+            raise CodexProtocolError("O App Server encerrou antes de confirmar o fim do turno.")
+        if duration is not None:
+            policy = read_policy(root)
+            duration = max(duration, policy["turn_timeout_seconds"]) if policy["turn_timeout_enabled"] else None
+        remaining = started + duration - time.monotonic() if duration is not None else 1
+        if remaining <= 0:
+            return completed.is_set()
+        completed.wait(min(remaining, 1))
+    return True
 
 
 def _approval_policy(settings: Settings) -> str:
@@ -106,7 +126,7 @@ def _approval_response(method: str, params: dict, active_thread_id: str, read=in
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__); parser.add_argument("--onmyoji-root", type=Path, required=True); args = parser.parse_args(argv)
     root = args.onmyoji_root.resolve(); data_dir = root / "configs" / "daemon" / "services" / "telegram"; _bootstrap(root, data_dir)
-    settings = Settings.load(root, data_dir)
+    settings = Settings.load(root, data_dir, verify_vault=False)
     from .instance import identity
     bundle = CodexLaunch.from_system(root).developer_instructions()
     client = CodexAppServer(settings); completed, final, active_thread = threading.Event(), {"text": ""}, {"id": ""}
@@ -142,7 +162,12 @@ def main(argv: list[str] | None = None) -> int:
             except CodexProtocolError as error:
                 print(f"! Não foi possível iniciar o turno: {error}")
                 continue
-            if not completed.wait(settings.turn_timeout): print("! O turno excedeu o tempo configurado.")
+            try:
+                finished = _wait_for_turn(root, client, completed)
+            except (CodexProtocolError, OSError):
+                print("! Não foi possível acompanhar o turno no App Server.")
+                break
+            if not finished: print("! O turno excedeu o tempo configurado.")
             elif final["text"]: print("\n" + final["text"] + "\n")
             else: print("\n! O agente concluiu sem resposta textual.\n")
     finally: client.stop()

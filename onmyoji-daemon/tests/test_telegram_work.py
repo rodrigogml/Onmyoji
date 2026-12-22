@@ -198,6 +198,18 @@ def test_incomplete_history_or_wrong_thread_never_implies_completion(lab, respon
     assert lab.callbacks == []
 
 
+@pytest.mark.parametrize("parent_deadline", [None, 2000])
+def test_monitor_uses_effective_parent_deadline_without_its_own_cutoff(lab, parent_deadline):
+    lab.database.execute("UPDATE execution_turns SET deadline=?", (parent_deadline,))
+    lab.clock[0] = 1500
+    monitor = RelatedWorkMonitor(lab.store, lambda: SimpleNamespace(supports=lambda _: True),
+                                 lambda: lab.client, lambda _: 1, lambda *args: lab.callbacks.append(args),
+                                 enabled=True, timeout_seconds=None, clock=lambda: lab.clock[0])
+    assert monitor.tick() == 1
+    assert lab.calls[0][0] == "thread/read"
+    assert lab.callbacks[0][5]["status"] == "completed"
+
+
 def test_poll_failure_keeps_deadline_and_interval_without_retrying_external_work(lab):
     def failed(method, params, timeout):
         lab.calls.append((method, params, timeout))

@@ -1567,6 +1567,39 @@ a.chat-file-card {
     color: var(--text);
 }
 
+.chat-composer-state:has(.chat-paused:not([hidden])) {
+    flex-wrap: wrap;
+}
+
+.chat-paused {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .45rem;
+    color: var(--text);
+}
+
+.chat-paused button {
+    padding-inline: .7rem;
+    min-height: 2rem;
+    color: var(--gold);
+    font: inherit;
+}
+
+.chat-queued [data-chat-queued-count] {
+    flex: none;
+    color: var(--muted);
+}
+
+.chat-queued select {
+    min-width: 0;
+    width: auto;
+    min-height: 2rem;
+    padding: .2rem;
+    font: inherit;
+    text-overflow: ellipsis;
+}
+
 .chat-queued-menu {
     anchor-name: --chat-queued-menu;
     min-width: 2rem;
@@ -1676,6 +1709,7 @@ a.chat-file-card {
 }
 
 .chat-compose-row {
+    container: chat-actions / inline-size;
     display: grid;
     flex-shrink: 0;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1695,6 +1729,17 @@ a.chat-file-card {
 .chat-compose-tools .chat-icon-button {
     min-width: 2.35rem;
     min-height: 2.35rem;
+}
+
+@container chat-actions (max-width: 21rem) {
+    [data-chat-live] .chat-compose-row:has([data-chat-stop]:not([hidden])) .chat-compose-tools {
+        gap: .18rem;
+    }
+
+    [data-chat-live] .chat-compose-row:has([data-chat-stop]:not([hidden])) .chat-icon-button {
+        min-width: clamp(1.65rem, calc((100cqi - 7rem) / 5), 2.35rem);
+        padding-inline: .1rem;
+    }
 }
 
 .chat-composer-popup {

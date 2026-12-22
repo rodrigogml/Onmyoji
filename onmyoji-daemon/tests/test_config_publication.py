@@ -135,7 +135,7 @@ def test_other_filesystem_errors_propagate_immediately(tmp_path, monkeypatch, er
 
 
 @pytest.mark.parametrize("publisher", ["json", "migration"])
-def test_configuration_publishers_retry_then_clean_staging_without_changing_backup(tmp_path, monkeypatch, publisher):
+def test_configuration_publishers_retry_then_clean_staging_without_a_backup(tmp_path, monkeypatch, publisher):
     from onmyoji_daemon.telegram import json_file, write_json
     from onmyoji_daemon.telegram_persistence import protect_legacy_gateway
 
@@ -147,7 +147,7 @@ def test_configuration_publishers_retry_then_clean_staging_without_changing_back
     calls = []
     def publish(source, target):
         calls.append((source, target))
-        assert source.parent == Path(target).parent
+        assert source.parent == (Path(target).parent if publisher == "json" else tmp_path / "tmp")
         if len(calls) == 1:
             assert destination.read_bytes() == original
             raise windows_error(5)
@@ -160,7 +160,7 @@ def test_configuration_publishers_retry_then_clean_staging_without_changing_back
     else:
         protect_legacy_gateway(tmp_path, destination)
         assert destination.read_bytes() == original.replace(b"schema_version=1", b"schema_version=2", 1)
-        assert (tmp_path / "state/daemon/services/telegram/config-before-delegation-v1.toml").read_bytes() == original
-    assert len(calls) == (2 if publisher == "json" else 3)
-    assert not (tmp_path / "tmp").exists()
+        assert not (tmp_path / "state/daemon/services/telegram/config-before-delegation-v1.toml").exists()
+    assert len(calls) == 2
+    assert not list((tmp_path / "tmp").glob("gateway-config-*"))
     assert not destination.read_bytes().startswith(b"\xef\xbb\xbf")

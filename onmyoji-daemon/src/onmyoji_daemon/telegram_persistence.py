@@ -17,8 +17,7 @@ import re
 import tomllib
 from typing import Any
 
-from .config_publication import write_instance_bytes, write_instance_text
-from .state_layout import telegram_state_path
+from .execution_gateway.execution_policy import publish_configuration
 from .telegram_thread_lifecycle import migrate_telegram_thread_lifecycle
 from .telegram_user_schema import migrate_telegram_users
 from .web_conversations.attachments import DEFAULT_ATTACHMENT_BATCH, migrate_web_attachments
@@ -33,7 +32,15 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 35
+SCHEMA_VERSION = 36
+
+# Uma ação explícita de meta tem sua própria retomada e não consome a fila pausada.
+_QUEUE_READY = """NOT EXISTS (
+    SELECT 1 FROM web_queue_pauses p WHERE p.gateway_id=i.chat_id AND p.generation=i.generation
+    AND NOT (i.origin='web' AND json_extract(i.turn_context,'$.web_goal_pause') IS p.revision
+        AND (json_type(i.turn_context,'$.web_goal') IS 'object'
+             OR json_type(i.turn_context,'$.web_goal_continuation') IS 'true'))
+)"""
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
 
@@ -46,11 +53,13 @@ def protect_legacy_gateway(root: Path, configuration: Path) -> None:
     """Eleva o contrato de configuração antes de introduzir o banco novo.
 
     O Gateway antigo exige schema 1 e assim recusa startup em vez de ignorar
-    os registros de incerteza. O backup original é persistente e privado;
-    somente o arquivo de publicação transitório fica em ``root/tmp``.
+    os registros de incerteza. A atualização substitui somente a versão
+    e preserva o conteúdo restante, sem manter cópias da configuração.
     """
-    raw = configuration.read_bytes()
-    text = raw.decode("utf-8")
+    try:
+        text = configuration.read_bytes().decode("utf-8")
+    except FileNotFoundError:
+        return
     version = tomllib.loads(text).get("schema_version")
     if version == 2:
         return
@@ -60,10 +69,7 @@ def protect_legacy_gateway(root: Path, configuration: Path) -> None:
     updated, count = re.subn(pattern, lambda match: match[1] + "2", text, count=1)
     if count != 1:
         raise GatewayPersistenceError("Não foi possível preservar a configuração ao atualizar seu esquema.")
-    backup = telegram_state_path(root) / "config-before-delegation-v1.toml"
-    if not backup.exists():
-        write_instance_bytes(root, backup, raw)
-    write_instance_text(root, configuration, updated)
+    publish_configuration(root, configuration, updated)
 
 
 class GatewayStore:
@@ -79,6 +85,7 @@ class GatewayStore:
         self.migrate()
         self.projects = WebProjectRepository(self)
         self.project_settings = None
+        self.queue_limits = None
         self.web = WebConversationRepository(self)
 
     @staticmethod
@@ -249,6 +256,14 @@ class GatewayStore:
                 migrate_web_read_state(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (35,?)", (time.time(),))
 
+            if version <= 35:
+                if "web_stop_requested" not in {column[1] for column in self.db.execute("PRAGMA table_info(execution_turns)")}:
+                    self.db.execute("ALTER TABLE execution_turns ADD COLUMN web_stop_requested INTEGER NOT NULL DEFAULT 0")
+                self.db.execute("""CREATE TABLE IF NOT EXISTS web_queue_pauses(
+                    gateway_id TEXT PRIMARY KEY REFERENCES web_conversations(gateway_id) ON DELETE CASCADE,
+                    generation INTEGER NOT NULL, revision TEXT NOT NULL, execution_id TEXT NOT NULL)""")
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (36,?)", (time.time(),))
+
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
         for name, definition in (("source_key", "TEXT"), ("sequence", "INTEGER"), ("route", "TEXT NOT NULL DEFAULT 'auto'"), ("execution_id", "TEXT"), ("failure_reason", "TEXT")):
@@ -295,7 +310,10 @@ class GatewayStore:
 
     def candidates(self) -> list[str]:
         with self.lock:
-            return list(dict.fromkeys(row[0] for row in self.db.execute("SELECT chat_id FROM inbox_items WHERE state='pending' AND (origin!='event' OR NOT EXISTS (SELECT 1 FROM notification_log_journal WHERE flushed=0)) ORDER BY priority,global_sequence").fetchall()))
+            return list(dict.fromkeys(row[0] for row in self.db.execute(f"""SELECT i.chat_id FROM inbox_items i
+                WHERE i.state='pending' AND {_QUEUE_READY}
+                AND (i.origin!='event' OR NOT EXISTS (SELECT 1 FROM notification_log_journal WHERE flushed=0))
+                ORDER BY i.priority,i.global_sequence""")))
 
     def _migrate_terminal_outputs(self) -> None:
         attachment_columns = {row[1] for row in self.db.execute("PRAGMA table_info(conversation_attachments)")}
@@ -328,6 +346,8 @@ class GatewayStore:
             unsent = """SELECT e.execution_id FROM execution_turns e
                 WHERE (e.state IN ('starting','active') OR e.state='uncertain' AND e.result='gateway_restarted')
                 AND NOT EXISTS (SELECT 1 FROM input_operations o WHERE o.execution_id=e.execution_id)"""
+            self.db.execute(f"""UPDATE execution_turns SET user_cancelled=1
+                WHERE web_stop_requested=1 AND execution_id IN ({unsent})""")
             self.db.execute(f"""UPDATE inbox_items SET state='cancelled',failure_reason='recovery_cancelled'
                 WHERE state IN ('running','uncertain') AND execution_id IN ({unsent})
                 AND NOT EXISTS (SELECT 1 FROM execution_turns e JOIN conversations c ON c.chat_id=e.conversation_id
@@ -511,12 +531,21 @@ class GatewayStore:
                 UNION ALL SELECT 1 FROM telegram_thread_deletions WHERE conversation_id=? AND generation=?""",
                 (conversation, generation, conversation, generation)).fetchone():
             raise GatewayPersistenceError("A conversa Telegram está arquivada ou com uma operação de contexto pendente.")
-        count = self.db.execute("SELECT COUNT(*) FROM inbox_items WHERE chat_id=? AND generation=? AND state IN ('pending','running','accepted','uncertain','uncertain_legacy')", (conversation, generation)).fetchone()[0]
-        if count >= limit:
-            raise GatewayPersistenceError("A fila desta conversa atingiu o limite configurado.")
-        total = self.db.execute("SELECT COUNT(*) FROM inbox_items WHERE state IN ('pending','running','accepted','uncertain','uncertain_legacy')").fetchone()[0]
-        if total >= global_limit:
-            raise GatewayPersistenceError("A fila global atingiu o limite configurado.")
+        # O Codex informa turnos de uma meta já admitida depois de iniciá-los.
+        # Mesmo com redução de capacidade, registre o turno para poder interrompê-lo.
+        continuing = (origin == "web" and context.get("web_goal_continuation") is True
+                      and self.db.execute("""SELECT 1 FROM gateway_checkpoints
+                          WHERE key=? AND json_extract(value,'$.generation')=?""",
+                          ("web_goal:" + conversation, generation)).fetchone())
+        if not continuing:
+            if self.queue_limits is not None:
+                limit, global_limit = self.queue_limits()
+            count = self.db.execute("SELECT COUNT(*) FROM inbox_items WHERE chat_id=? AND generation=? AND state IN ('pending','running','accepted','uncertain','uncertain_legacy')", (conversation, generation)).fetchone()[0]
+            if count >= limit:
+                raise GatewayPersistenceError("A fila desta conversa atingiu o limite configurado.")
+            total = self.db.execute("SELECT COUNT(*) FROM inbox_items WHERE state IN ('pending','running','accepted','uncertain','uncertain_legacy')").fetchone()[0]
+            if total >= global_limit:
+                raise GatewayPersistenceError("A fila global atingiu o limite configurado.")
         sequence = self.db.execute("SELECT COALESCE(MAX(sequence),0)+1 FROM inbox_items WHERE chat_id=?", (conversation,)).fetchone()[0]
         identifier = secrets.token_urlsafe(18)
         self.db.execute("INSERT INTO inbox_items(id,chat_id,generation,text,attachment_ids,turn_context,structured_content,state,created_at,source_key,sequence,route) VALUES (?,?,?,?,?,?,?,'pending',?,?,?,?)", (identifier, conversation, generation, text, json.dumps(attachments), json.dumps(context, ensure_ascii=False), json.dumps(structured_content or {}, ensure_ascii=False, allow_nan=False), time.time(), source, sequence, route))
@@ -614,7 +643,9 @@ class GatewayStore:
 
     def next_input(self, conversation: str, generation: int) -> dict[str, Any] | None:
         with self.lock:
-            row = self.db.execute("SELECT id,text,attachment_ids,turn_context,route,sequence,structured_content,origin FROM inbox_items WHERE chat_id=? AND generation=? AND state='pending' ORDER BY priority,(route='result'),global_sequence LIMIT 1", (conversation, generation)).fetchone()
+            row = self.db.execute(f"""SELECT id,text,attachment_ids,turn_context,route,sequence,structured_content,origin
+                FROM inbox_items i WHERE chat_id=? AND generation=? AND state='pending' AND {_QUEUE_READY}
+                ORDER BY priority,(route='result'),global_sequence LIMIT 1""", (conversation, generation)).fetchone()
         value = dict(zip(("id", "text", "attachment_ids", "turn_context", "route", "sequence", "structured_content", "origin"), row)) if row else None
         if value and value["origin"] == "event":
             value["notification"] = True
@@ -702,13 +733,17 @@ class GatewayStore:
     def blocked(self, conversation: str) -> bool:
         return any(name != "uncertain_deliveries" for name in self.block_reasons(conversation))
 
-    def reserve(self, conversation: str, generation: int, inbox: str, timeout: float) -> str:
+    def reserve(self, conversation: str, generation: int, inbox: str, timeout: float | None) -> str:
         identifier = secrets.token_urlsafe(18)
         with self.lock, self.db:
-            row = self.db.execute("SELECT 1 FROM inbox_items i JOIN conversations c ON c.chat_id=i.chat_id WHERE i.id=? AND i.chat_id=? AND i.generation=? AND c.generation=? AND i.state='pending'", (inbox, conversation, generation, generation)).fetchone()
+            row = self.db.execute(f"""SELECT 1 FROM inbox_items i JOIN conversations c ON c.chat_id=i.chat_id
+                WHERE i.id=? AND i.chat_id=? AND i.generation=? AND c.generation=? AND i.state='pending'
+                AND {_QUEUE_READY}""", (inbox, conversation, generation, generation)).fetchone()
             if not row:
                 raise GatewayPersistenceError("Entrada não está pronta na geração vigente.")
-            self.db.execute("INSERT INTO execution_turns(execution_id,conversation_id,generation,state,created_at,deadline) VALUES (?,?,?,'starting',?,?)", (identifier, conversation, generation, time.time(), time.time() + timeout))
+            now = time.time()
+            self.db.execute("INSERT INTO execution_turns(execution_id,conversation_id,generation,state,created_at,deadline) VALUES (?,?,?,'starting',?,?)",
+                            (identifier, conversation, generation, now, now + timeout if timeout is not None else None))
             self.db.execute("""UPDATE inbox_items SET state='running',execution_id=?,
                 route=CASE WHEN origin='web' AND route='steer' THEN 'queue' ELSE route END WHERE id=? AND state='pending'""", (identifier, inbox))
             self.web.position_input(inbox)
@@ -786,7 +821,8 @@ class GatewayStore:
             raise GatewayPersistenceError("Resultado de input inválido.")
         with self.lock, self.db:
             row = self.db.execute("""SELECT o.inbox_id,o.execution_id,o.state,o.method,
-                e.state,e.result,e.turn_id,i.state,i.origin,e.user_cancelled,e.generation,c.generation FROM input_operations o
+                e.state,e.result,e.turn_id,i.state,i.origin,e.user_cancelled,e.generation,c.generation,e.web_stop_requested
+                FROM input_operations o
                 JOIN execution_turns e ON e.execution_id=o.execution_id JOIN inbox_items i ON i.id=o.inbox_id
                 JOIN conversations c ON c.chat_id=e.conversation_id
                 WHERE o.operation_id=?""", (operation,)).fetchone()
@@ -804,7 +840,8 @@ class GatewayStore:
             if state == "accepted" and row[4] == "terminal":
                 inbox_state = "done"
             if row[3] == "turn/steer" and row[8] == "web" and state in {"rejected", "not_sent"}:
-                inbox_state = "cancelled" if row[9] or row[10] != row[11] else "pending"
+                # O STOP Web cancela só o turno. Uma orientação comprovadamente não enviada continua na fila.
+                inbox_state = "cancelled" if (row[9] and not row[12]) or row[10] != row[11] else "pending"
                 self.db.execute("""UPDATE inbox_items SET state=?,failure_reason=?,execution_id=NULL,route='queue'
                     WHERE id=? AND state!='cancelled'""", (inbox_state, reason, row[0]))
                 self._touch_web_queue_revision(row[0])
@@ -819,7 +856,10 @@ class GatewayStore:
 
     def terminal(self, execution: str, result: str) -> None:
         with self.lock, self.db:
-            self.db.execute("UPDATE execution_turns SET state='terminal',result=?,completed_at=? WHERE execution_id=? AND state NOT IN ('uncertain','terminal')", (result, time.time(), execution))
+            self.db.execute("""UPDATE execution_turns SET state='terminal',result=?,completed_at=?,
+                user_cancelled=CASE WHEN web_stop_requested=1 AND ? IN ('interrupted','not_started','not_sent')
+                    THEN 1 ELSE user_cancelled END
+                WHERE execution_id=? AND state NOT IN ('uncertain','terminal')""", (result, time.time(), result, execution))
             self.db.execute("UPDATE inbox_items SET state='done' WHERE execution_id=? AND state='accepted'", (execution,))
 
     def record_web_interrupt(self, execution: str, failure_code: str) -> None:
@@ -843,7 +883,7 @@ class GatewayStore:
         with self.lock, self.db:
             previous = self.db.execute("""SELECT e.state,e.result,e.turn_id,e.delivery_state,
                 EXISTS(SELECT 1 FROM inbox_items i WHERE i.execution_id=e.execution_id AND i.origin='web'),
-                e.silent_completion,e.web_interrupt_code
+                e.silent_completion,e.web_interrupt_code,e.web_stop_requested
                 FROM execution_turns e WHERE e.execution_id=?""", (execution,)).fetchone()
             if previous and previous[0] == "terminal" and previous[1] == "owner_discarded":
                 return
@@ -882,7 +922,10 @@ class GatewayStore:
                     self.web.finish(execution, state="completed", text=text or "", media_final=result == "completed_silent",
                                     response=web_response, recover_gateway_stop=bool(correction))
                 else:
-                    if result == "interrupted":
+                    if previous[7] and result in ("interrupted", "not_started", "not_sent"):
+                        failure = "cancelled"
+                        self.db.execute("UPDATE execution_turns SET user_cancelled=1 WHERE execution_id=?", (execution,))
+                    elif result == "interrupted":
                         failure = previous[6] or ("gateway_stopped" if previous[1] == "gateway_restarted" else "turn_interrupted")
                     else:
                         failure = web_failure_code or "turn_failed"

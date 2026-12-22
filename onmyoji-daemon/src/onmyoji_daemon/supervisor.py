@@ -334,10 +334,9 @@ class Supervisor:
             try:
                 grace = 5
                 if name == "telegram":
-                    import tomllib
+                    from .execution_gateway.execution_policy import read_policy
                     try:
-                        configuration = tomllib.loads((self.root / "services" / "telegram" / "config.toml").read_text(encoding="utf-8"))
-                        grace = float(configuration.get("agent", {}).get("interrupt_grace_seconds", 15)) + 5
+                        grace = read_policy(self.onmyoji_root)["interrupt_grace_seconds"] + 5
                     except (OSError, ValueError):
                         grace = 20
                 self._call_service(name, "shutdown", {}, timeout=grace, skip_busy=True)

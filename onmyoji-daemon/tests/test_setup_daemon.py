@@ -22,15 +22,18 @@ def test_gateway_execution_defaults_and_preservation_across_other_actions(tmp_pa
     module = setup_module(); module.bootstrap(tmp_path)
     initial = module.telegram_data(tmp_path)
     assert initial["agent"]["busy_input_policy"] == "queue"
-    assert initial["agent"]["interrupt_grace_seconds"] == 15
-    assert initial["agent"]["post_turn_results"] is False
+    assert initial["agent"] == {"busy_input_policy": "queue"}
+    assert module.read_policy(tmp_path)["interrupt_grace_seconds"] == 15
+    assert module.read_policy(tmp_path)["post_turn_results"] is False
     assert initial["limits"]["preparation_workers"] == 4
     module.save_gateway_execution(tmp_path, "steer", 6, 20, True)
     module.save_default_thought_preferences(tmp_path, False, True)
     saved = module.telegram_data(tmp_path)
     assert saved["agent"]["busy_input_policy"] == "steer"
-    assert saved["agent"]["interrupt_grace_seconds"] == 20
-    assert saved["agent"]["post_turn_results"] is True
+    assert saved["agent"] == {"busy_input_policy": "steer"}
+    assert module.read_policy(tmp_path)["interrupt_grace_seconds"] == 20
+    assert module.read_policy(tmp_path)["post_turn_results"] is True
+    assert "max_pending_items" not in saved["limits"]
     assert saved["limits"]["preparation_workers"] == 6
     assert saved["telegram"]["default_share_thoughts"] is False
 
@@ -167,7 +170,8 @@ def test_max_parallel_conversations_is_persisted_with_safe_limits(tmp_path):
     module.save_max_parallel_conversations(tmp_path, 4)
 
     saved = tomllib.loads(module.target(tmp_path).read_text(encoding="utf-8"))
-    assert saved["agent"]["max_parallel_conversations"] == 4
+    assert "max_parallel_conversations" not in saved["agent"]
+    assert module.read_policy(tmp_path)["max_parallel_conversations"] == 4
 
     try:
         module.save_max_parallel_conversations(tmp_path, 17)

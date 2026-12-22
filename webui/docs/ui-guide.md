@@ -191,13 +191,39 @@ O aplicativo aceita qualquer tipo de arquivo que o sistema entregar, inclusive P
 
 Você pode recarregar a tela de um compartilhamento pendente nesse navegador por até 24 horas. Depois de acrescentado, ele segue a mesma persistência local dos demais rascunhos da conta. Use **Enviar mensagem** para enviar os arquivos juntos e, se for uma conversa nova, criá-la nesse momento.
 
+## Configurar a execução das conversas
+
+Em **Configurações → Geral → Execução das conversas**, defina a quantidade de
+conversas simultâneas, escolha a duração por turno ou **Sem limite** e ajuste
+a fila por destino e para toda a instância. Em **Avançado**, configure a espera
+pela confirmação de parada e a entrega de resultados após o turno. A página
+indica se o Codex oferece esse recurso e dá acesso às opções do Telegram.
+
+Ao salvar, a Web, o Telegram e os eventos passam a usar os
+[limites do Gateway](../../docs/daemon.md#execução-das-conversas). Aumentar ou
+remover a duração vale imediatamente, contando desde o início do turno. Reduzir
+o prazo ou reativar o limite afeta só os próximos turnos. Com uma única vaga,
+um turno sem limite pode deixar todas as outras conversas esperando.
+
 ## Acompanhar uma resposta em Conversas
 
 Falhas e avisos de execução aparecem no centro da linha do tempo, junto ao turno que os gerou.
 
 Use **Copiar mensagem** abaixo do seu balão para copiar o texto original, incluindo as quebras de linha e a sintaxe Markdown.
 
-O estado da execução aparece à esquerda, acima do campo de mensagem. À direita, a cápsula mostra a primeira linha da mensagem que aguarda envio. Novos envios com as mesmas preferências de execução acrescentam texto separado por uma linha em branco e reúnem os anexos na mesma mensagem da fila. Mudanças de modelo, esforço ou velocidade preservam a ordem dos envios.
+O estado da execução aparece à esquerda, acima do campo de mensagem. À direita, a cápsula mostra a primeira linha da mensagem que aguarda envio. Com a fila em andamento, novos envios com as mesmas preferências de execução acrescentam texto separado por uma linha em branco e reúnem os anexos na mesma mensagem da fila. Mudanças de modelo, esforço ou velocidade preservam a ordem dos envios.
+
+Durante o processamento, pressione o quadrado de parada à esquerda de **Enviar**
+para interromper o turno e pausar a fila da conversa aberta. Aguarde a confirmação
+de **Interrompendo…**. Se houver uma meta em andamento, seu objetivo fica salvo
+e a meta também é pausada. Uma parada automática por tempo e o comando
+`/cancel` no Telegram conservam o comportamento próprio de cada fluxo.
+
+A pausa permanece mesmo com a fila vazia, ao abrir outra aba ou após reiniciar
+o serviço. **Enviar** acrescenta cada mensagem separadamente ao fim da fila.
+A quantidade de pendências inclui esses envios, que continuam separados depois
+de **Retomar fila**. Para retomar a meta, use o painel de metas. Uma retomada
+preserva a pausa da outra.
 
 Abra **Opções da mensagem na fila** para devolver o texto e os anexos ao compositor com **Editar**, remover a mensagem da fila com **Descartar** ou enviá-la ao turno atual do Codex com **Direcionar**. Ao editar, um rascunho que já estiver no compositor é preservado ao final. Se o turno não aceitar o redirecionamento, a mensagem permanece na fila.
 

@@ -424,11 +424,12 @@ Referência: [Telegram Bot API — comandos e escopos](https://core.telegram.org
 
 ## Paralelismo de respostas
 
-O menu `Gateway Telegram` permite definir de 1 a 16 conversas processadas em
-paralelo. O limite distribui capacidade entre conversas distintas; cada conversa
-conserva um único turno coordenador não terminal, sua ordem de entradas e seu
-contexto. Entradas elegíveis podem direcionar esse mesmo turno conforme abaixo.
-Reinicie o Gateway depois de alterar esse valor para aplicar o novo limite.
+Use **Configurações → Geral → Execução das conversas** para ajustar de 1 a 16
+vagas compartilhadas com a Web e os eventos. Cada conversa conserva um único
+turno coordenador, sua ordem de entradas e seu contexto. A tela também controla
+duração, espera pela interrupção, capacidades da fila e resultados pós-turno.
+Veja [opções do Gateway](../../docs/daemon.md#execução-das-conversas) para os
+valores e efeitos de cada ajuste em tempo real.
 
 ## Mensagens durante trabalho em andamento
 
@@ -439,13 +440,12 @@ ordem por conversa; callbacks e controles têm caminho próprio. A fila durável
 Novas entradas durante um turno são persistidas e roteadas sem notificação
 automática de recebimento ou enfileiramento.
 
-Em `configs/daemon/services/telegram/config.toml`:
+A política de entradas e o número de preparadores continuam em
+`configs/daemon/services/telegram/config.toml`.
 
 ```toml
 [agent]
 busy_input_policy = "queue"
-post_turn_results = false
-interrupt_grace_seconds = 15
 
 [limits]
 preparation_workers = 4
@@ -538,9 +538,9 @@ que aguardavam entrega, mesmo quando o filho já terminou. Se ocorrer durante
 síntese de voz ou antes da admissão do envio final, o Gateway entrega o aviso
 de cancelamento. Um envio externo já iniciado pode exigir conferência.
 
-`post_turn_results = true` é opcional e ainda depende dos gates G3, G5 e G7.
+A opção `post_turn_results` do Gateway ainda depende dos gates G3, G5 e G7.
 Quando habilitado, resultados tardios de filhos conhecidos são acompanhados
-com prazo e enviados como dados para continuação do principal na mesma geração.
+segundo o prazo do turno e enviados ao principal na mesma geração.
 O certificado atual reprova G6: filhos ativos não sobrevivem à perda do
 processo; a próxima interação pode reconciliar o estado interrompido, sem replay
 automático. Um resultado já consultado e salvo no Gateway é dado durável: pode
@@ -615,14 +615,10 @@ manualmente em `/channel` continua sendo apenas a identificação local do canal
 
 ## Migração e rollback local
 
-Na primeira abertura desta evolução, a configuração do Gateway passa de
-`schema_version = 1` para `2` antes de introduzir o banco novo. O original é
-preservado em `config-before-delegation-v1.toml`, ao lado da configuração. Quando
-o banco anterior contém dados, um snapshot consistente
-`gateway-before-delegation-v<versão>.sqlite3` é preservado junto ao banco em
-`state/`. Esses arquivos são estado privado da instância, sem credenciais novas
-nem versionamento. A publicação transitória da configuração usa somente `tmp/`
-da instância e conserva os demais bytes, comentários e encoding.
+A [migração das opções de execução](../../docs/daemon.md#migração-das-opções-de-execução)
+preserva as opções válidas do canal e elimina os backups da configuração
+substituída. O snapshot `gateway-before-delegation-v<versão>.sqlite3` de um
+banco anterior com dados continua em `state/`. O snapshot é privado da instância.
 
 A abertura reserva exclusividade antes de migrar e recusa um banco de versão
 futura antes de alterar configuração ou tabelas. No desligamento, essa posse
@@ -630,7 +626,7 @@ permanece até a saída do processo: callbacks, preparadores e HTTP antigos aind
 podem terminar. Uma nova instância deve aguardar essa saída. Entradas reservadas
 que comprovadamente não chegaram ao transporte permanecem na fila para a retomada.
 
-O banco integrado usa esquema 3 para preservar também localização estruturada
+Desde o esquema 3, o banco integrado preserva também localização estruturada
 na fila, inclusive após reinício e no redirecionamento ao turno ativo. A
 configuração continua no esquema 2. A migração de um banco 2 com entradas
 preserva seu snapshot antes de acrescentar essa coluna; um leitor anterior

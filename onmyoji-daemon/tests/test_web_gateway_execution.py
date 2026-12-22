@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import base64
 from dataclasses import replace
+from contextlib import closing
+from http.client import HTTPConnection
 import io
 import json
 import os
@@ -18,12 +20,17 @@ import pytest
 
 from onmyoji_daemon.agent_notification.configuration import NotificationConfiguration
 from onmyoji_daemon.codex_app_server import CodexProtocolError
+from onmyoji_daemon.execution_gateway.execution_policy import DEFAULTS
+from onmyoji_daemon.execution_gateway.runtime_limits import apply_policy
 from onmyoji_daemon.execution_gateway.turn_telemetry import MAX_DIFF_TEXT, normalize_context_usage, normalize_turn_diff
 from onmyoji_daemon.execution_gateway.web_attachments import stage_web_attachment, web_execution_staging
-from onmyoji_daemon.telegram import Gateway, Settings
+from onmyoji_daemon.telegram import ConversationExecution, Gateway, Settings
 from onmyoji_daemon.web_conversations.attachments import WebAttachmentFiles
+from onmyoji_daemon.web_conversations.goals import goal_revision
 from onmyoji_daemon.web_conversations.repository import WebConversationError
-from onmyoji_daemon.web_conversations.service import WebConversationsServer, _ExecutionOptions
+from onmyoji_daemon.web_conversations.service import WebConversationsServer, _ExecutionOptions, _LocalServer
+from onmyoji_daemon.web_conversations.turn_control import resume_queue, stop
+from onmyoji_daemon.telegram_persistence import GatewayPersistenceError, GatewayStore
 from onmyoji_daemon.web_conversations.titles import WebConversationTitles
 
 
@@ -155,6 +162,262 @@ def web_gateway(tmp_path, monkeypatch):
 def wait_idle(gateway):
     with gateway.workers_changed:
         assert gateway.workers_changed.wait_for(lambda: not gateway.workers, timeout=3)
+
+
+def _wait_active_web_turn(gateway, destination):
+    def started():
+        with gateway.app_server_lock:
+            slot = gateway._slots.get(destination)
+            return slot and slot.active and slot.active.turn_id
+
+    with gateway.workers_changed:
+        assert gateway.workers_changed.wait_for(started, timeout=3)
+
+
+def test_stop_web_only_interrupts_displayed_turn_and_resume_preserves_the_queue(web_gateway, monkeypatch):
+    gateway, app = web_gateway
+    gateway.app_server = app
+    gateway.settings = replace(gateway.settings, turn_timeout=None)
+    monkeypatch.setattr(gateway, "web_planning_available", lambda: False)
+    app.hold_turn = True
+    owner = "b" * 64
+    store = gateway.store
+    conversation = store.web_create(owner)["id"]
+    other = store.web_create(owner)["id"]
+    destination = "web:" + conversation
+    store.web_submit(owner, conversation, "a" * 16, "Revisar o relatório")
+    gateway._wake_worker(destination)
+    _wait_active_web_turn(gateway, destination)
+    first = store.web_submit(owner, conversation, "b" * 16, "Conferir os totais")
+    with _LocalServer(gateway, conversations_enabled=True) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+
+        def request(action, fields=None, *, principal=owner, target=conversation):
+            with closing(HTTPConnection("127.0.0.1", server.server_address[1], timeout=3)) as connection:
+                connection.request("GET" if fields is None else "POST", f"/api/conversations/{target}/{action}",
+                                   json.dumps(fields) if fields is not None else None,
+                                   {"Authorization": "Bearer " + server.token, "X-Onmyoji-Principal": principal,
+                                    "Content-Type": "application/json"})
+                with connection.getresponse() as response:
+                    return response.status, json.loads(response.read())
+
+        try:
+            status, history = request("messages")
+            assert status == 200 and not history["queue_paused"] and not history["queue_revision"]
+            control = history["turn_control"]
+            assert control["state"] == "running" and control["kind"] == "turn"
+            command = {"token": control["token"]}
+            assert request("stop")[0] == 405
+            assert request("stop", {})[0] == 400
+            assert request("stop", {"token": None})[0] == 400
+            assert request("stop", command, principal="d" * 64)[0] == 404
+            assert request("stop", command, target=other)[0] == 409
+            assert request("stop", {"token": "z" * 18})[0] == 409
+            assert not request("messages")[1]["queue_paused"]
+            status, paused = request("stop", command)
+            assert status == 200 and paused["queue_paused"] and paused["turn_control"]["state"] == "stopping"
+            wait_idle(gateway)
+            revision = {"revision": paused["queue_revision"]}
+            assert request("stop", command)[1]["queue_revision"] == revision["revision"]
+            assert [params for method, params in app.calls if method == "turn/interrupt"] == [
+                {"threadId": "thread-1", "turnId": "turn-1"}]
+            assert request("resume-queue", revision, principal="d" * 64)[0] == 404
+            assert request("resume-queue", {"revision": "z" * 18})[0] == 409
+            assert request("resume-queue", {"revision": 1})[0] == 400
+            for index, text in enumerate(("Gerar o PDF", "Acrescentar um resumo", "Validar o resultado")):
+                fields = {"client_message_id": str(index) * 16, "text": text}
+                status, receipt = request("messages", fields)
+                assert status == 202 and request("messages", fields) == (status, receipt)
+            current = request("messages")[1]
+            assert current["turn_control"] is None and current["queue_paused"]
+            assert current["messages"][0]["failure_code"] == "cancelled"
+            assert current["queued_count"] == 4 and current["queued_messages"][0] == current["queued_message"] == first
+            assert [entry["text"] for entry in current["queued_messages"]] == [
+                "Conferir os totais", "Gerar o PDF", "Acrescentar um resumo", "Validar o resultado"]
+            assert store.next_input(destination, 0) is None and destination not in store.candidates()
+            inbox = gateway.database.execute("SELECT inbox_id FROM web_messages WHERE id=?", (first["id"],)).fetchone()[0]
+            with pytest.raises(GatewayPersistenceError):
+                store.reserve(destination, 0, inbox, None)
+            with closing(sqlite3.connect(gateway.settings.state_dir / "gateway.sqlite3")) as db:
+                reopened = GatewayStore(db, threading.RLock())
+                assert reopened.web_history(owner, conversation)["queue_revision"] == revision["revision"]
+                assert destination not in reopened.candidates()
+            app.hold_turn = False
+            store.web_submit(owner, other, "x" * 16, "Outra conversa")
+            gateway._wake_worker("web:" + other)
+            wait_idle(gateway)
+            assert app.turns == 2 and store.web_history(owner, other)["messages"][-1]["text"] == "Resposta 2"
+            app.hold_turn = True
+            assert request("resume-queue", revision)[0] == 200
+            _wait_active_web_turn(gateway, destination)
+            assert request("stop", command)[0] == 409 and not request("messages")[1]["queue_paused"]
+            first_after = store.web_submit(owner, conversation, "y" * 16, "Ainda")
+            last_after = store.web_submit(owner, conversation, "z" * 16, "mais")
+            assert first_after["id"] == last_after["id"] and last_after["text"] == "Ainda\n\nmais"
+            assert request("messages")[1]["queued_count"] == 4
+            next_token = request("messages")[1]["turn_control"]["token"]
+            next_revision = request("stop", {"token": next_token})[1]["queue_revision"]
+            wait_idle(gateway)
+            assert next_revision != revision["revision"] and request("resume-queue", revision)[0] == 409
+            app.hold_turn = False
+            assert request("resume-queue", {"revision": next_revision})[0] == 200
+            wait_idle(gateway)
+            assert [params["input"][0]["text"] for method, params in app.calls if method == "turn/start"] == [
+                "Revisar o relatório", "Outra conversa", "Conferir os totais", "Gerar o PDF",
+                "Acrescentar um resumo", "Validar o resultado", "Ainda\n\nmais"]
+        finally:
+            server.shutdown()
+            worker.join(timeout=3)
+
+
+def test_stop_unknown_keeps_the_queue_and_permit_until_late_confirmation(web_gateway):
+    gateway, app = web_gateway
+    gateway.app_server = app
+    gateway.settings = replace(gateway.settings, interrupt_grace_seconds=0.01)
+    app.hold_turn = True
+    request = app.request
+
+    def without_confirmation(method, params, **kwargs):
+        if method == "turn/interrupt":
+            return {}
+        return request(method, params, **kwargs)
+
+    app.request = without_confirmation
+    owner = "b" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    destination = "web:" + conversation
+    gateway.store.web_submit(owner, conversation, "c" * 16, "Uma mensagem")
+    gateway._wake_worker(destination)
+    _wait_active_web_turn(gateway, destination)
+    token = gateway.store.web_history(owner, conversation)["turn_control"]["token"]
+    revision = stop(gateway, owner, conversation, token)["queue_revision"]
+    wait_idle(gateway)
+    current = gateway.store.web_history(owner, conversation)
+    assert current["turn_control"]["state"] == "uncertain" and current["queued_count"] == 0
+    assert current["queue_paused"] and token in gateway._uncertain_permits
+    with pytest.raises(WebConversationError) as error:
+        resume_queue(gateway, owner, conversation, revision)
+    assert error.value.code == "turn_busy"
+    gateway._app_event("turn/completed", {"threadId": "thread-1", "turn": {"id": "turn-1", "status": "interrupted"}},
+                       {"process_epoch": app.process_epoch})
+    assert token not in gateway._uncertain_permits
+    current = gateway.store.web_history(owner, conversation)
+    assert current["turn_control"] is None and current["messages"][0]["failure_code"] == "cancelled"
+    assert current["queue_paused"] and not resume_queue(gateway, owner, conversation, revision)["queue_paused"]
+
+
+def test_stop_before_turn_start_survives_restart_without_replaying_the_stopped_message(web_gateway):
+    gateway, app = web_gateway
+    store = gateway.store
+    owner = "b" * 64
+    conversation = store.web_create(owner)["id"]
+    destination = "web:" + conversation
+    store.web_submit(owner, conversation, "a" * 16, "Reservada")
+    item = store.next_input(destination, 0)
+    token = store.reserve(destination, 0, item["id"], None)
+    slot = gateway._slots[destination] = ConversationExecution(token, destination, 0, item)
+    revision = stop(gateway, owner, conversation, token)["queue_revision"]
+    assert slot.cancel_requested and not app.calls
+    slot.done.set()
+    for index in range(3):
+        store.web_submit(owner, conversation, str(index) * 16, f"Pendente {index}")
+    with closing(sqlite3.connect(gateway.settings.state_dir / "gateway.sqlite3")) as db:
+        reopened = GatewayStore(db, threading.RLock())
+        reopened.recover()
+        current = reopened.web_history(owner, conversation)
+        assert current["turn_control"] is None and current["queue_revision"] == revision
+        assert current["messages"][0]["failure_code"] == "cancelled"
+        assert [item["text"] for item in current["queued_messages"]] == ["Pendente 0", "Pendente 1", "Pendente 2"]
+        assert destination not in reopened.candidates()
+    resume_queue(gateway, owner, conversation, revision)
+    wait_idle(gateway)
+    assert app.turns == 3
+
+
+@pytest.mark.parametrize("delay", [None, "continuation", "confirmation"])
+def test_stop_goal_and_messages_resume_independently(web_gateway, delay):
+    gateway, app = web_gateway
+    gateway.app_server = app
+    gateway.settings = replace(gateway.settings, interrupt_grace_seconds=0.5)
+    owner = "b" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    destination = "web:" + conversation
+    request = app.request
+    objective = "Preparar o fechamento"
+    started = threading.Event()
+    goal = None
+    changes = []
+    event = {"process_epoch": app.process_epoch}
+
+    def native_request(method, params, **kwargs):
+        nonlocal goal
+        if method == "thread/goal/get":
+            return {"goal": goal}
+        if method == "thread/goal/set":
+            thread, status = params["threadId"], params["status"]
+            changes.append((status, params["origin"]))
+            goal = {"threadId": thread, "status": status, "updatedAt": len(changes),
+                    "objective": params.get("objective") if goal is None else goal["objective"]}
+            gateway._app_event("thread/goal/updated", {"threadId": thread, "goal": goal}, event)
+            if status == "active":
+                gateway._app_event("turn/started", {"threadId": thread, "turn": {"id": f"goal-{len(changes)}"}}, event)
+                started.set()
+            elif delay == "continuation" and len(changes) == 2:
+                gateway._app_event("turn/completed", {"threadId": thread, "turn": {"id": "goal-1", "status": "completed"}}, event)
+                gateway._app_event("turn/started", {"threadId": thread, "turn": {"id": "continuation"}}, event)
+                # Esgota a graça dentro da confirmação da pausa, com outro turno já iniciado.
+                time.sleep(0.07)
+            return {"goal": goal}
+        if method == "thread/unsubscribe":
+            return {"status": "notLoaded"}
+        if method == "thread/loaded/list":
+            return {"data": []}
+        if method == "thread/settings/update":
+            return {}
+        if method == "turn/interrupt" and delay == "confirmation" and len(changes) == 2:
+            return {}
+        return request(method, params)
+
+    app.request = native_request
+    gateway.web_goal_admit(owner, conversation, "start", objective, None, False)
+    assert started.wait(3)
+    started.clear()
+    control = gateway.store.web_history(owner, conversation)["turn_control"]
+    assert control["kind"] == "goal" and control["state"] == "running"
+    gateway.store.web_submit(owner, conversation, "a" * 16, "Aguardar na fila")
+    if delay == "continuation":
+        gateway.settings = replace(gateway.settings, interrupt_grace_seconds=0.05,
+                                   max_pending_items=1, max_global_pending_items=1)
+    revision = stop(gateway, owner, conversation, control["token"])["queue_revision"]
+    wait_idle(gateway)
+    assert goal["status"] == "paused" and goal["objective"] == objective
+    if delay == "confirmation":
+        assert gateway.store.web_history(owner, conversation)["turn_control"]["state"] == "uncertain"
+        assert control["token"] in gateway._uncertain_permits
+        request("turn/interrupt", {"threadId": goal["threadId"], "turnId": "goal-1"})
+        assert control["token"] not in gateway._uncertain_permits
+    assert [params["turnId"] for method, params in app.calls if method == "turn/interrupt"] == [
+        "continuation" if delay == "continuation" else "goal-1"]
+    assert gateway.store.web_history(owner, conversation)["turn_control"] is None
+    if delay == "continuation":
+        apply_policy(gateway, DEFAULTS)
+    gateway.web_goal_admit(owner, conversation, "resume", None, goal_revision(goal), False)
+    assert started.wait(3)
+    current = gateway.store.web_history(owner, conversation)
+    assert current["queued_count"] == 1 and current["queue_revision"] == revision and app.turns == 0
+    assert current["turn_control"]["token"] != control["token"]
+    assert stop(gateway, owner, conversation, control["token"]) == {
+        "queue_paused": True, "queue_revision": revision, "turn_control": current["turn_control"]}
+    new_revision = stop(gateway, owner, conversation, current["turn_control"]["token"])["queue_revision"]
+    wait_idle(gateway)
+    assert new_revision != revision
+    resume_queue(gateway, owner, conversation, new_revision)
+    wait_idle(gateway)
+    assert changes == [("active", "user"), ("paused", "automatic")] * 2
+    assert goal["status"] == "paused" and goal["objective"] == objective and app.turns == 1
+    current = gateway.store.web_history(owner, conversation)
+    assert current["messages"][-1]["text"] == "Resposta 1" and not current["queue_paused"]
 
 
 def test_delegated_task_uses_project_workspace_and_one_conversation(web_gateway, tmp_path, monkeypatch):
@@ -435,7 +698,10 @@ def test_web_goal_reserves_and_projects_native_turns_without_manually_starting_t
         gateway._app_event("thread/goal/updated", {"threadId": thread, "goal": goal}, event)
         for index in (1, 2):
             turn = f"native-goal-turn-{index}"
+            apply_policy(gateway, DEFAULTS | {"turn_timeout_enabled": index == 2, "turn_timeout_seconds": 120})
             gateway._app_event("turn/started", {"threadId": thread, "turn": {"id": turn}}, event)
+            clock = gateway.app_turns[thread].deadline
+            assert clock.duration == (None if index == 1 else 120)
             gateway._app_event("item/completed", {"threadId": thread, "turnId": turn, "item": {
                 "id": "answer-" + turn, "type": "agentMessage", "phase": "final_answer", "text": f"Resposta nativa {index}",
             }}, event)
@@ -481,7 +747,8 @@ def test_web_goal_reserves_and_projects_native_turns_without_manually_starting_t
     assert set(known_goal_mode.values()) == {False}
 
 
-def test_reconfiguring_project_resumes_a_native_goal_with_the_new_workspace(web_gateway, tmp_path):
+@pytest.mark.parametrize("manual_stop", [False, True])
+def test_reconfiguring_project_resumes_a_native_goal_unless_stopped(web_gateway, tmp_path, manual_stop):
     gateway, app = web_gateway
     owner = "5" * 64
     original, updated = tmp_path / "before", tmp_path / "after"
@@ -551,6 +818,19 @@ def test_reconfiguring_project_resumes_a_native_goal_with_the_new_workspace(web_
     gateway.web_project_changed(project["id"])
     assert paused.wait(3)
     assert not resumed.is_set()
+    if manual_stop:
+        control = gateway.store.web_history(owner, conversation)["turn_control"]
+        gateway.store.web_submit(owner, conversation, "f" * 16, "Somente esta mensagem")
+        revision = stop(gateway, owner, conversation, control["token"])["queue_revision"]
+        wait_idle(gateway)
+        assert goal["status"] == "paused" and not resumed.is_set() and app.turns == 0
+        resume_queue(gateway, owner, conversation, revision)
+        wait_idle(gateway)
+        assert [Path(params["cwd"]) for params in contexts] == [original, updated]
+        assert goal["status"] == "paused" and goal["objective"] == "Concluir o roteiro"
+        assert not resumed.is_set() and app.turns == 1
+        assert gateway.store.web_history(owner, conversation)["messages"][-1]["text"] == "Resposta 1"
+        return
     complete_turn(goal["threadId"], "before", "Primeira pasta concluída")
     assert resumed.wait(3)
     wait_idle(gateway)
@@ -668,6 +948,36 @@ def finish_held_web_turn(gateway, app):
         "id": "turn-1", "status": "completed", "items": [{"type": "agentMessage", "text": "Resultado do primeiro turno"}],
     }}, {"process_epoch": app.process_epoch})
     wait_idle(gateway)
+
+
+@pytest.mark.parametrize("claimed", [False, True])
+def test_stop_keeps_an_unsent_correction_in_the_queue(web_steering, claimed):
+    gateway, app, owner, conversation, _ = web_steering
+    destination = "web:" + conversation
+    store = gateway.store
+    with store.lock:
+        correction = store.web_submit(owner, conversation, "2" * 16, "Verificar também a data")
+        store.web.queue_action(owner, conversation, correction["id"], "steer", revision=correction["queue_revision"])
+        item = store.next_web_steer_input(destination, 0)
+        token = store.web_history(owner, conversation)["turn_control"]["token"]
+        if claimed:
+            operation = store.claim_web_steer(item, destination, 0, token, "thread-1", "turn-1", app.process_epoch)
+            assert operation
+        revision = stop(gateway, owner, conversation, token)["queue_revision"]
+    wait_idle(gateway)
+    if claimed:
+        store.operation_result(operation, "not_sent")
+    message = store.web_history(owner, conversation)["queued_message"]
+    assert message["text"] == correction["text"] and "queue_revision" in message
+    with pytest.raises(WebConversationError) as error:
+        store.web.queue_action(owner, conversation, message["id"], "steer", revision=message["queue_revision"])
+    assert error.value.code == "steer_unavailable"
+    app.hold_turn = False
+    resume_queue(gateway, owner, conversation, revision)
+    wait_idle(gateway)
+    assert [params["input"][0]["text"] for method, params in app.calls if method == "turn/start"] == [
+        "Pedido inicial", "Verificar também a data"]
+    assert all(method != "turn/steer" for method, _ in app.calls)
 
 
 def test_web_steers_explicit_input_past_the_ordinary_queue(web_steering, monkeypatch):
