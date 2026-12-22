@@ -33,6 +33,9 @@
         const form = element('settings-form');
         const fields = element('settings-fields');
         const enabled = element('enabled');
+        const hybrid = element('hybrid');
+        const vectorStatus = element('vector-status');
+        let installed = false;
         const limit = element('max-results');
         const save = element('save-settings');
         const reload = element('reload-settings');
@@ -46,8 +49,10 @@
 
         function updateControls() {
             fields.disabled = busy || !saved;
+            hybrid.disabled = !installed && !saved?.hybrid;
             save.disabled = busy || stale || !saved || !limit.validity.valid
-                || (enabled.checked === saved.enabled && limit.valueAsNumber === saved.max_results);
+                || (enabled.checked === saved.enabled && limit.valueAsNumber === saved.max_results
+                    && hybrid.checked === saved.hybrid);
             reload.disabled = busy;
             form.setAttribute('aria-busy', String(busy));
         }
@@ -58,12 +63,28 @@
             element('config-state').hidden = false;
             if (applyFields) {
                 enabled.checked = saved.enabled;
+                hybrid.checked = saved.hybrid;
                 limit.value = saved.max_results;
             }
         }
 
+        async function checkVectors() {
+            try {
+                const state = await request('vectors');
+                installed = state.installed;
+                message(vectorStatus, installed
+                    ? `Modelo local instalado. ${state.indexed} de ${state.active} instruções ativas com vetor.`
+                    : 'Para instalar o modelo, abra o setup e escolha MCP → Memória → Preparar e ativar busca híbrida local.');
+            } catch {
+                installed = false;
+                message(vectorStatus, 'Não foi possível verificar o índice. Confira a instalação no setup de memória.');
+            }
+            updateControls();
+        }
+
         async function load() {
             busy = true;
+            void checkVectors();
             reload.hidden = true;
             message(errorBox);
             message(status, 'Carregando configuração…');
@@ -74,7 +95,7 @@
                 if (stale) {
                     latest = value;
                     message(element('enabled-state'), value.enabled ? 'Ativo' : 'Inativo');
-                    element('settings-current').textContent = `Configuração atual: ${value.enabled ? 'ativa' : 'inativa'}, limite ${value.max_results}.`;
+                    element('settings-current').textContent = `Configuração atual: ${value.enabled ? 'ativa' : 'inativa'}, limite ${value.max_results}, busca ${value.hybrid ? 'híbrida' : 'textual'}.`;
                     conflict.hidden = false;
                     element('use-settings').focus();
                 } else {
@@ -110,7 +131,7 @@
             event.preventDefault();
             if (save.disabled) return;
             const activationChanged = enabled.checked !== saved.enabled;
-            const input = { enabled: enabled.checked, max_results: limit.valueAsNumber, revision: saved.revision };
+            const input = { enabled: enabled.checked, hybrid: hybrid.checked, max_results: limit.valueAsNumber, revision: saved.revision };
             busy = true;
             updateControls();
             message(errorBox);

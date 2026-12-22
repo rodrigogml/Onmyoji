@@ -301,6 +301,49 @@ def test_memory_menu_cancel_search_limit_without_saving(monkeypatch, value):
     assert config.memory.return_value["max_results"] == 10
 
 
+def test_memory_local_model_requires_opt_in_and_preserves_availability(monkeypatch, tmp_path):
+    from onmyoji_daemon.mcp.memory import vector_runtime, vectors
+
+    module = setup_module()
+    config = module.McpConfiguration(tmp_path)
+    install, encoder, rebuild = Mock(), Mock(), Mock(return_value=0)
+    monkeypatch.setattr(vector_runtime, "install", install)
+    monkeypatch.setattr(vector_runtime, "encoder", encoder)
+    monkeypatch.setattr(vectors, "rebuild", rebuild)
+    answers = iter(["4", "", "4", "x", "x"])
+    monkeypatch.setattr(module, "prompt", lambda label: next(answers))
+    module.memory_menu(config)
+    install.assert_not_called()
+    assert not config.memory().get("hybrid")
+    answers = iter(["4", "s", "x"])
+    module.memory_menu(config)
+    install.assert_called_once_with(tmp_path, module.note)
+    rebuild.assert_called_once()
+    assert config.memory()["hybrid"] and not config.memory()["enabled"]
+    answers = iter(["5", "6", "x"])
+    module.memory_menu(config)
+    assert rebuild.call_count == 2 and not config.memory().get("hybrid")
+    answers = iter(["5", "x"])
+    module.memory_menu(config)
+    assert config.memory()["hybrid"] and not config.memory()["enabled"]
+    assert install.call_count == 1
+
+
+def test_memory_installation_failure_does_not_activate_hybrid(monkeypatch, tmp_path, capsys):
+    from onmyoji_daemon.mcp.memory import vector_runtime
+
+    module = setup_module()
+    config = module.McpConfiguration(tmp_path)
+    initial = config.memory()
+    monkeypatch.setattr(vector_runtime, "install", Mock(side_effect=OSError("detalhe privado")))
+    answers = iter(["4", "s", "x"])
+    monkeypatch.setattr(module, "prompt", lambda label: next(answers))
+    module.memory_menu(config)
+    assert config.memory() == initial
+    output = capsys.readouterr().out
+    assert "Não foi possível preparar" in output and "detalhe privado" not in output
+
+
 def test_memory_instruction_menu_preserves_a_concurrent_revision(monkeypatch, capsys, tmp_path):
     module = setup_module()
     config = module.McpConfiguration(tmp_path)

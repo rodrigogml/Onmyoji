@@ -46,9 +46,12 @@ def test_memory_admin_configuration_and_method_boundary(tmp_path, monkeypatch):
         status, reply = request(browser, base, MEMORY_API, {"action": "status", "csrf": csrf})
         assert status == 200 and reply["ok"]
         original = reply["data"]
-        assert original["enabled"] is False and original["max_results"] == 50
+        assert original["enabled"] is False and original["max_results"] == 50 and not original["hybrid"]
+        status, reply = request(browser, base, MEMORY_API, {"action": "vectors", "csrf": csrf})
+        assert status == 200 and reply["data"] == {"installed": False, "indexed": 0, "active": 0}
         form = {"action": "save", "csrf": csrf, "enabled": True, "revision": original["revision"]}
         assert request(browser, base, MEMORY_API, {**form, "max_results": 51})[0] == 422
+        assert request(browser, base, MEMORY_API, {**form, "hybrid": True, "max_results": 12})[0] == 422
         status, reply = request(browser, base, MEMORY_API, {**form, "max_results": 12})
         assert status == 200 and reply["data"]["enabled"] is True and reply["data"]["max_results"] == 12
         status, reply = request(browser, base, MEMORY_API, {**form, "max_results": 14})

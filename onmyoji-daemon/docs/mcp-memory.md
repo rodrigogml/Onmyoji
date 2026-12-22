@@ -8,7 +8,7 @@ Com o daemon parado, execute o setup da versão publicada. A [migração](../../
 
 O setup e a aba **Configurações** de **MCP → Memória** controlam a habilitação e o limite padrão de 1 a 50 resultados. Desativar a memória geral invalida a geração de captura. A reativação começa com novas entradas. A política de aprendizado, a fila, as métricas e as sugestões ficam na base do Gateway. As regras, versões e recibos de aplicação ficam em `state/mcp/memory/instructions.sqlite3`.
 
-A interface de consulta preserva `id`, `applies_when`, `instruction` e `keywords`. O serviço mantém origem, evidência, versão, datas e estado. Condições normalizadas são únicas por escopo. A exceção de um projeto prevalece sobre a condição global idêntica. O índice, o histórico e a instrução mudam na mesma transação. A revogação é reversível e a exclusão administrativa definitiva remove também o histórico da regra.
+A interface de consulta preserva `id`, `applies_when`, `instruction` e `keywords`. O serviço mantém origem, evidência, versão, datas e estado. Condições normalizadas são únicas por escopo. A exceção de um projeto prevalece sobre a condição global idêntica. O índice textual, a invalidação do vetor anterior, o histórico e a instrução mudam na mesma transação. A revogação é reversível e a exclusão administrativa definitiva remove também o histórico da regra.
 
 ## Modos e disparos
 
@@ -40,6 +40,20 @@ O [workflow de consulta](../resources/workflows/memory-decision.md) orienta o us
 A busca textual combina os termos por OU no índice FTS5 e tolera diferenças de caixa e acentuação. A comparação de condições normaliza caixa e espaços. Uma paráfrase pode precisar de revisão humana.
 
 A aba **Memórias** permite consultar, criar, editar, mudar o escopo, desativar, restaurar e excluir instruções mesmo com o MCP desativado. O catálogo mostra 20 registros por página. A busca mostra as ativas. Limpe o filtro para incluir as desativadas. O histórico mostra dez versões por página. Cada restauração repõe conteúdo, estado e escopo em uma nova versão. A exclusão definitiva requer confirmação e remove o histórico associado.
+
+## Busca híbrida local
+
+No **setup → MCP → Memória**, escolha **4. Preparar e ativar busca híbrida local**. Confirme o download de aproximadamente 135 MB de modelo e tokenizador, além das bibliotecas de CPU. A preparação valida tamanho e SHA-256 dos arquivos, executa um teste isolado de inferência e consulta e constrói os vetores das regras ativas. O estado de habilitação do MCP permanece como estava. A operação requer Python e SQLite compatíveis com extensões nativas e pacotes binários para a plataforma.
+
+A opção **5** alterna entre busca híbrida e textual. A opção **6** reconstrói o índice sem alterar as regras. O painel **MCP → Memória → Configurações** mostra a cobertura do índice e permite alternar a busca depois da instalação. Desativar a opção preserva os arquivos locais. O setup é o único ponto de download do modelo em operação normal.
+
+O codificador [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) usa a [versão ONNX quantizada](https://huggingface.co/Xenova/multilingual-e5-small/tree/main/onnx) com 384 componentes. A consulta usa o prefixo `query:` e a regra recebe `passage:` com condição, instrução e termos. O modelo recebe até 512 tokens. O armazenamento e a comparação dos vetores ocorrem localmente. A extração de aprendizado continua sendo uma chamada independente ao modelo auxiliar do Codex.
+
+A ferramenta aceita `query` para os termos e `intent` opcional para uma descrição da ação de até 240 caracteres. Na ausência de `intent`, os próprios termos alimentam o codificador. A [consulta exata por cosseno do sqlite-vec](https://alexgarcia.xyz/sqlite-vec/features/knn.html) compara vetores de regras ativas do escopo autorizado. A classificação soma `1 / (60 + posição)` nas cinco primeiras posições de cada lista (Reciprocal Rank Fusion). Empates seguem a ordem textual. Os demais resultados de texto completam o limite. Uma busca administrativa no painel continua usando FTS5 para manter a paginação determinística.
+
+Na busca híbrida, `retrieval` retorna `hybrid` ou `lexical_fallback` quando o componente opcional falha. O catálogo textual funciona mesmo sem o modelo. Após uma edição, a próxima consulta e o ciclo de manutenção do Gateway recompõem os vetores ausentes em lotes de até 32. A gravação confere a versão vigente depois da inferência. A reconstrução integral valida o novo conjunto antes da substituição.
+
+O [ensaio em português](../tests/test_memory_benchmark.py) inclui 20 instruções, 40 pedidos com regra e dez sem regra aplicável. A primeira consulta textual encontrou a regra correta entre as três primeiras em 37 dos 40 pedidos. A híbrida alcançou 39. Nos dez negativos, ambas devolveram candidatos. **Semelhança não indica que uma regra se aplica.** O ensaio mede recuperação em uma amostra sintética. Para repetir a validação com download em uma instância descartável, defina `ONMYOJI_TEST_VECTORS=1` no processo de teste e execute `python -B -m pytest -s onmyoji-daemon/tests/test_memory_benchmark.py` na raiz. Sem a variável, o teste de recuperação textual continua disponível.
 
 ## Consolidação e acompanhamento
 

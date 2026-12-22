@@ -23,6 +23,7 @@ Se o PHP legado estiver em execução no Windows e bloquear a mudança da pasta,
 | Navegador e dependências instaladas | `state/mcp/browser-runtime/` |
 | PHP instalado pela Web UI no Windows | `state/web-runtime/php/` |
 | Bancos de memória, tabelas e BTG | `state/mcp/memory/`, `state/mcp/data-tables/` e `state/mcp/btg-empresas/` |
+| Modelo e pacotes da busca híbrida local | `state/mcp/memory/encoder/` |
 | Registro de reconciliação do Codex | `state/mcp/codex-registration.json` |
 | Última preparação de PDF, OCR ou Excel pela WebUI e trava compartilhada | `state/mcp/document-installation.json` e `state/mcp/document-installation.lock` |
 | [Execução das conversas](daemon.md#execução-das-conversas) | `configs/daemon/services/gateway/execution.toml` |
@@ -39,5 +40,7 @@ Ao adicionar um gravador operacional, use `state_path()` em `onmyoji_daemon.stat
 Os atualizadores Web e o setup conferem o esquema SQLite da memória mesmo quando o layout dos diretórios já está atualizado. Uma base nova é criada no primeiro acesso. O serviço recusa a abertura de um esquema legado ou desconhecido.
 
 Com o daemon parado, a migração copia a base original, incluindo as páginas do WAL, para `state/mcp/memory/instructions-before-v1-<identificador>.sqlite3`. A atualização verifica a integridade, preserva IDs e textos e recria o índice de busca. As regras anteriores recebem escopo global e origem legada, sem inventar a data de criação. Uma falha reverte a transação.
+
+A [busca híbrida](../onmyoji-daemon/docs/mcp-memory.md#busca-híbrida-local) armazena vetores derivados na tabela `instruction_vectors` de `instructions.sqlite3`. Cada linha acompanha uma versão de regra e um modelo. Os vetores recebem a mesma proteção do texto. É possível reconstruí-los pelo setup. A preparação valida os downloads em `tmp/memory-install/` e publica o pacote em `state/mcp/memory/encoder/` por meio de `installed.json`. Os arquivos do modelo são independentes dos dados da instância.
 
 Para recuperação, mantenha o daemon e os clientes da memória parados. Preserve a base atual com seus arquivos auxiliares em outro diretório privado. Restaure uma cópia íntegra do backup como `instructions.sqlite3`, sem misturar arquivos WAL ou SHM de versões diferentes. Execute o setup correspondente à versão que vai usar. O backup contém o conhecimento anterior à atualização e deve receber a mesma proteção do banco original.

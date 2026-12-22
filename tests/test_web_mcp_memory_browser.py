@@ -72,6 +72,9 @@ def test_memory_settings_and_catalog_browser(tmp_path: Path, monkeypatch) -> Non
             await click(menu);
             await waitFor(`${visible(settings)} && ${select('#memory-max-results')}?.value === '50'`, 'A aba padrão deve carregar o limite vigente.');
             if (await evaluate(`${select('#memory-enabled')}.checked`)) throw Error('O MCP deve iniciar inativo.');
+            await waitFor(`${select('#memory-vector-status')}.textContent.includes('setup') &&
+                ${select('#memory-hybrid')}.disabled && !${select('#memory-hybrid')}.checked`,
+                'A busca híbrida requer a instalação explícita do modelo local.');
             await click('#memory-enabled');
             await change('#memory-max-results', '7');
             await click('#memory-save-settings');

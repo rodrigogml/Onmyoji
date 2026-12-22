@@ -30,8 +30,8 @@ function handleMcpMemoryApi(string $root, string $method): never
     }
     $action = $form['action'] ?? null;
     $fields = match ($action) {
-        'status' => [],
-        'save' => ['enabled', 'max_results', 'revision'],
+        'status', 'vectors' => [],
+        'save' => ['enabled', 'max_results', 'revision', 'hybrid'],
         'list' => ['query', 'offset'],
         'get' => ['id'],
         'create' => ['applies_when', 'instruction', 'keywords', 'scope'],

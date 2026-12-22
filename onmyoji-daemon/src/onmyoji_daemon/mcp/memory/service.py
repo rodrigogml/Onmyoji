@@ -24,7 +24,7 @@ class MemoryService:
                 limit = arguments.get("limit", self.max_results)
                 if type(limit) is not int or not 1 <= limit <= 50:
                     raise MemoryError("limit deve estar entre 1 e 50.")
-                return self.store.search(arguments.get("query"), limit)
+                return self.store.search(arguments.get("query"), limit, intent=arguments.get("intent"))
             if operation == "get_instruction":
                 item = self.store.inspect(arguments.get("id"))
                 return item if self.store.project is None else {"instruction": item["instruction"]}

@@ -2383,6 +2383,37 @@ def memory_instructions_menu(config: McpConfiguration) -> None:
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
 
+def configure_memory_vectors(config: McpConfiguration, data: dict, revision: str, choice: str) -> None:
+    from onmyoji_daemon.mcp.memory import vector_runtime, vectors
+    from onmyoji_daemon.mcp.memory.store import MemoryStore
+
+    try:
+        if choice == "5" and data.get("hybrid"):
+            config.save_memory({**data, "hybrid": False}, expected_revision=revision)
+            result(True, "Busca textual selecionada. O índice local foi preservado.")
+            return
+        if choice == "4":
+            note("O setup baixa o modelo e o tokenizador (135 MB), além dos pacotes de CPU.")
+            note("As consultas e a geração de vetores são locais. A preparação pode demorar alguns minutos.")
+            if prompt("Baixar, preparar o índice e ativar a busca híbrida? [s/N]: ").strip().casefold() not in {"s", "sim"}:
+                return
+            vector_runtime.install(config.root, note)
+        runtime = vector_runtime.encoder(config.root)
+        if choice in {"4", "6"}:
+            note("Gerando vetores das instruções ativas...")
+            total = vectors.rebuild(MemoryStore(config.root, project=None), runtime)
+            result(True, f"Índice vetorial reconstruído com {total} instrução(ões).")
+        if choice in {"4", "5"}:
+            config.save_memory({**data, "hybrid": True}, expected_revision=revision)
+            result(True, "Busca híbrida selecionada." + ("" if data["enabled"] else " O MCP de memória continua desativado."))
+    except (McpConfigurationError, vector_runtime.VectorError) as error:
+        result(False, str(error))
+    except subprocess.SubprocessError:
+        result(False, "A instalação ou o teste dos pacotes falhou. Verifique a rede e a compatibilidade do Python.")
+    except Exception:
+        result(False, "Não foi possível preparar o índice. Confira a instalação, o acesso ao banco e o espaço em disco.")
+
+
 def memory_menu(config: McpConfiguration) -> None:
     """Configura o serviço único de memória e sua recuperação contextual."""
     while True:
@@ -2390,7 +2421,12 @@ def memory_menu(config: McpConfiguration) -> None:
         revision = memory_configuration_revision(data)
         screen("MCP · Memória", "Livro de instruções atuais do Shikigami")
         item("1.", "Desabilitar" if enabled else "Habilitar", "Publica ou remove as ferramentas e workflows MCP na próxima sessão do Codex")
-        item("2.", "Máximo de resultados", str(data["max_results"])); item("3.", "Gerenciar instruções"); item("X.", "Voltar")
+        item("2.", "Máximo de resultados", str(data["max_results"]))
+        item("3.", "Gerenciar instruções")
+        item("4.", "Preparar e ativar busca híbrida local", "Multilingual E5 Small e SQLite")
+        item("5.", "Desativar busca híbrida" if data.get("hybrid") else "Ativar busca híbrida já preparada")
+        item("6.", "Reconstruir índice vetorial")
+        item("X.", "Voltar")
         choice = prompt("Opção: ").strip().casefold()
         if choice in {"x", "\x1b"}: return
         if choice == "1":
@@ -2405,6 +2441,7 @@ def memory_menu(config: McpConfiguration) -> None:
             try: config.save_memory(data, expected_revision=revision); result(True, "Limite de busca atualizado.")
             except McpConfigurationError as error: result(False, str(error))
         elif choice == "3": memory_instructions_menu(config)
+        elif choice in {"4", "5", "6"}: configure_memory_vectors(config, data, revision, choice)
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
 

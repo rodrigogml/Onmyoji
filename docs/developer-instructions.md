@@ -6,7 +6,7 @@ Os recursos comuns estão em `onmyoji-daemon/resources/instructions/`. A persona
 
 O Gateway Telegram exige App Server. No menu Codex-CLI, `Executar Codex-CLI` abre o cliente nativo com o `CODEX_HOME`, o bloco nativo gerenciado em `config.toml`, a composição de developer instructions injetada por `--config` e diretórios adicionais já configurados. `Console interativo Onmyōji` é o modo opcional `onmyoji_daemon.cli interactive`, que usa exatamente a mesma composição-base por meio do protocolo App Server.
 
-Com a memória MCP ativa, o servidor e o Composer publicam a rota de consulta `memory-decision`. O agente pode pesquisar, obter e listar as instruções autorizadas. A busca aceita até 50 itens. O limite padrão vem do setup ou do painel. O Gateway executa o aprendizado em uma chamada independente com instruções próprias e sem ferramentas, fora do contexto de trabalho. O modo Isolado remove também a rota de consulta. Reabra sessões nativas para carregar as rotas vigentes.
+Com a memória MCP ativa, o servidor e o Composer publicam a rota de consulta `memory-decision`. O agente pode pesquisar, obter e listar as instruções autorizadas. A busca aceita até 50 itens. A busca híbrida opcional usa um resumo curto da ação e os termos de pesquisa. Cada resultado exige conferir a condição de aplicação. O limite padrão vem do setup ou do painel. O Gateway executa o aprendizado em uma chamada independente com instruções próprias e sem ferramentas, fora do contexto de trabalho. O modo Isolado remove também a rota de consulta. Reabra sessões nativas para carregar as rotas vigentes.
 
 ## Consulta e edição pelo painel
 

@@ -55,6 +55,7 @@ class MemoryStore:
     """Serviço interno. Projeto vazio consulta o global e None é reservado à administração."""
 
     def __init__(self, root: Path, *, project: str | None = ""):
+        self.root = root.resolve()
         self.path = database_path(root)
         self.directory = self.path.parent
         self.project = None if project is None else self.scope(project)
@@ -257,9 +258,27 @@ class MemoryStore:
             db.execute("DELETE FROM instructions WHERE id=?", (value,))
             return {"deleted": True, "id": value}
 
-    def search(self, query: object, limit: int) -> dict[str, object]:
-        result = self.search_page(query, limit, 0)
-        return {"instructions": result["instructions"], "count": result["count"]}
+    def search(self, query: object, limit: int, *, intent: object | None = None) -> dict[str, object]:
+        from ..configuration import McpConfiguration
+
+        terms = self._text(query, "query", 2, 500)
+        match = self._fts_query(terms)
+        meaning = terms if intent is None else self._text(intent, "intent", 2, 240)
+        hybrid = self.project is not None and McpConfiguration(self.root).memory().get("hybrid") is True
+        if hybrid:
+            try:
+                from . import vectors
+
+                return {**vectors.search(self, match, meaning, limit), "retrieval": "hybrid"}
+            except Exception:
+                # Falhas das bibliotecas nativas opcionais não devem impedir o acesso ao FTS.
+                # A consulta textual repete os mesmos filtros e expõe falhas do banco principal.
+                pass
+        page = self._page(match, limit, 0)
+        result = {"instructions": page["instructions"], "count": page["count"]}
+        if hybrid:
+            result["retrieval"] = "lexical_fallback"
+        return result
 
     def list(self, limit: int, offset: int) -> dict[str, object]:
         return self._page(None, limit, offset)

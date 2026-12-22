@@ -28,6 +28,15 @@ $memoryUrl = $sectionUrl('mcp-memory');
                         <p id="memory-config-state" hidden>Estado salvo <strong id="memory-enabled-state"></strong></p>
                         <p class="form-field-hint" id="memory-activation-hint">Permite que o agente consulte instruções salvas. Ao desativar, as análises pendentes são canceladas. A administração das memórias permanece disponível.</p>
                     </div>
+                    <label class="switch-field" for="memory-hybrid">
+                        <span>Busca híbrida local</span>
+                        <input id="memory-hybrid" name="hybrid" type="checkbox" role="switch" disabled
+                               aria-describedby="memory-hybrid-hint memory-vector-status">
+                    </label>
+                    <div class="memory-activation-details">
+                        <p class="form-field-hint" id="memory-hybrid-hint">Combina palavras-chave e semelhança de significado. Se o modelo local ficar indisponível, a busca textual continua funcionando.</p>
+                        <p class="form-field-hint" id="memory-vector-status" role="status">Verificando o índice local…</p>
+                    </div>
                     <label class="form-field" for="memory-max-results">
                         <span>Limite padrão de resultados</span>
                         <input id="memory-max-results" name="max_results" type="number" min="1" max="50" step="1" required

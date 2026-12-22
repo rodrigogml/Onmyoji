@@ -17,7 +17,8 @@ from .store import MemoryStore, MemoryStoreError
 
 FIELDS = {
     "status": set(),
-    "save": {"enabled", "max_results", "revision"},
+    "save": {"enabled", "max_results", "revision", "hybrid"},
+    "vectors": set(),
     "list": {"query", "offset"},
     "get": {"id"},
     "create": {"applies_when", "instruction", "keywords", "scope"},
@@ -33,7 +34,7 @@ PAGE_SIZE = 20
 def _configuration(document: dict) -> dict:
     return {
         "enabled": document["enabled"], "max_results": document["max_results"],
-        "revision": memory_configuration_revision(document),
+        "revision": memory_configuration_revision(document), "hybrid": document.get("hybrid", False),
     }
 
 
@@ -65,10 +66,21 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
         return _configuration(document)
     if action == "save":
         document = {"schema_version": 1, "enabled": form.get("enabled"), "max_results": form.get("max_results")}
+        if "hybrid" in form:
+            document["hybrid"] = form["hybrid"]
+            if form["hybrid"] is True and not config.memory().get("hybrid"):
+                from .vector_runtime import installed
+
+                if not installed(config.root):
+                    raise McpConfigurationError("Prepare o modelo local no setup em MCP → Memória.")
         config.save_memory(document, expected_revision=revision)
         return _configuration(document)
 
     store = MemoryStore(config.root, project=None)
+    if action == "vectors":
+        from .vectors import status
+
+        return status(store)
     if action == "list":
         query, offset = form.get("query", ""), form.get("offset", 0)
         if not isinstance(query, str) or len(query) > 500:

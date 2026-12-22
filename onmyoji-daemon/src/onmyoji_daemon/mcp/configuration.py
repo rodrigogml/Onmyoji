@@ -136,7 +136,7 @@ def empty_memory() -> dict[str, Any]:
 
 def memory_configuration_revision(document: dict[str, Any]) -> str:
     """Identifica os controles vigentes da memória para uma gravação condicional."""
-    values = [document[key] for key in empty_memory()] + [document.get("learning_epoch", "")]
+    values = [document[key] for key in empty_memory()] + [document.get("learning_epoch", ""), document.get("hybrid", False)]
     return hashlib.sha256(json.dumps(values, default=str).encode("utf-8")).hexdigest()
 
 
@@ -577,6 +577,8 @@ class McpConfiguration:
             current = self.memory()
             if expected_revision is not None and memory_configuration_revision(current) != expected_revision:
                 raise MemoryConfigurationConflict("As configurações da memória mudaram. Consulte os valores atuais antes de salvar.")
+            if "hybrid" not in data and current.get("hybrid") is True:
+                data["hybrid"] = True
             epoch = current.get("learning_epoch")
             if current["enabled"] and not data["enabled"]:
                 epoch = secrets.token_hex(16)
@@ -1058,6 +1060,8 @@ class McpConfiguration:
     def validate_memory(data: dict[str, Any]) -> None:
         if type(data.get("schema_version")) is not int or data["schema_version"] != 1 or type(data.get("enabled")) is not bool:
             raise McpConfigurationError("Configuração da memória MCP inválida.")
+        if type(data.get("hybrid", False)) is not bool:
+            raise McpConfigurationError("A opção de busca híbrida deve ser booleana.")
         if "learning_epoch" in data and (not isinstance(data["learning_epoch"], str)
                                           or not re.fullmatch("[a-f0-9]{32}", data["learning_epoch"])):
             raise McpConfigurationError("Geração de memória inválida.")
@@ -1174,6 +1178,8 @@ class McpConfiguration:
     @staticmethod
     def _render_memory(data: dict[str, Any]) -> str:
         lines = ["schema_version = 1", f"enabled = {'true' if data['enabled'] else 'false'}", f"max_results = {data['max_results']}"]
+        if data.get("hybrid"):
+            lines.append("hybrid = true")
         if "learning_epoch" in data:
             lines.append(f"learning_epoch = {json.dumps(data['learning_epoch'])}")
         return "\n".join(lines) + "\n"

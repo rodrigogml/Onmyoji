@@ -36,7 +36,7 @@ class Learning:
             yield
 
     def _run(self):
-        daily_check = 0
+        daily_check = index_check = 0
         while not self.gateway.stop_event.is_set():
             if time.monotonic() >= daily_check:
                 daily_check = time.monotonic() + 300
@@ -44,6 +44,16 @@ class Learning:
                     consolidate(self)
                 except Exception:
                     self.gateway._diagnostic("learning.failed", reason="consolidation_unavailable")
+            if time.monotonic() >= index_check:
+                index_check = time.monotonic() + 60
+                try:
+                    settings = self.queue.configuration.memory()
+                    if settings.get("enabled") is True and settings.get("hybrid") is True:
+                        from .vectors import refresh
+
+                        refresh(MemoryStore(self.root, project=None))
+                except Exception:
+                    self.gateway._diagnostic("memory.failed", reason="vectors_unavailable")
             try:
                 self.auto_apply()
                 with self.gateway.reserve_web_title() as reserved:

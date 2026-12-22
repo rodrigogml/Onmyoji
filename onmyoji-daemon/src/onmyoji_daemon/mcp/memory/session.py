@@ -116,7 +116,7 @@ class Sessions:
         return project, active.turn_id
 
     def call(self, token, name, arguments):
-        if name not in READS or not isinstance(arguments, dict) or arguments.keys() - {"id", "query", "limit", "offset"}:
+        if name not in READS or not isinstance(arguments, dict) or arguments.keys() - {"id", "query", "intent", "limit", "offset"}:
             raise MemoryError("Consulta inválida.")
         project, turn = self._check(token)
         settings = self.queue.configuration.memory()

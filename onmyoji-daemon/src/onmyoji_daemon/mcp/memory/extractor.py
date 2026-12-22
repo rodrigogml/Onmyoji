@@ -102,7 +102,8 @@ def candidates(store: MemoryStore, turns: list[dict]) -> dict[str, dict]:
         terms = sorted(_tokens(turn["user"]), key=lambda t: (-len(t), t))[:20]
         if not terms:
             continue
-        for row in store.search(" ".join(terms)[:500], 6)["instructions"]:
+        intent = " ".join(turn["user"].split())[:240]
+        for row in store.search(" ".join(terms)[:500], 6, intent=intent)["instructions"]:
             if row["id"] not in rules and all(safe_text(v) for v in (row["applies_when"], row["instruction"], *row["keywords"])):
                 current = store.inspect(row["id"])
                 rules[row["id"]] = current
