@@ -42,7 +42,7 @@ $renderContentPanel($section . '-profiles', $catalogIcon, 'Perfis ' . $catalogLa
     $canCreate = !empty($documentState['workspace']);
     if (!$canCreate) : ?>
         <div class="form-fields">
-            <p role="alert"><?= $escape($documentState['workspace_error']) ?> Use o setup da instância para fazer essa alteração.</p>
+            <p role="alert"><?= $escape($documentState['workspace_error']) ?> Confira a pasta de trabalho em Configurações → Codex CLI.</p>
         </div>
     <?php elseif ($profiles === []) : ?>
         <div class="form-fields"><p>Adicione um perfil para definir quais pastas o MCP <?= $escape($catalogLabel) ?> pode usar.</p></div>

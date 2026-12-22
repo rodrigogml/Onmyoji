@@ -21,7 +21,7 @@ from .config_publication import operational_file_mode, publish_file
 
 
 LAYOUT_VERSION = 9
-SETUP_VERSION = "2026.12.22.9"
+SETUP_VERSION = "2026.12.22.10"
 APPS_DIRECTORY = Path("shikigami-miniapps")
 MINIAPPS_STATE = APPS_DIRECTORY / ".state"
 MINIAPPS_TMP = APPS_DIRECTORY / ".tmp"
@@ -359,6 +359,27 @@ def _move_operational_state(root: Path, migrations: list[tuple[Path, Path, bool]
             raise StateLayoutError(f"A migração parou e requer recuperação dos caminhos preservados: {recovery}") from error
         raise
     return [str(source.relative_to(root)) for source, _destination in moved]
+
+
+def memory_layout(root: Path, *, move: bool = False) -> Path:
+    """Localiza a memória para o assistente Web sem migrar outros serviços."""
+    root = root.resolve()
+    if _read_version(root)["layout_version"] > LAYOUT_VERSION:
+        raise StateLayoutError("Este layout exige uma versão mais nova do Onmyōji.")
+    legacy = "configs/mcp/memory"
+    source = root / legacy
+    target = managed_state_path(root, "mcp", "memory")
+    if not os.path.lexists(source):
+        return target
+    if os.path.lexists(target):
+        raise StateLayoutError("Há duas pastas de memória. As duas foram preservadas.")
+    _check_operational_move(source, target, True)
+    if not move:
+        return source
+    if _active(root):
+        raise MemoryMigrationBlocked("Pare o daemon antes de mover a memória.")
+    _move_operational_state(root, [(source, target, True)])
+    return target
 
 
 def migrate_installation(root: Path) -> list[str]:

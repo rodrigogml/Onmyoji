@@ -82,7 +82,7 @@ if ($instructionsApi) {
 }
 if ($memoryApi) {
     require __DIR__ . '/../src/mcp-memory.php';
-    handleMcpMemoryApi($root, $method);
+    handleMcpMemoryApi($root, $method, $secure);
 }
 if ($skillsApi) {
     require __DIR__ . '/../src/skills-api.php';

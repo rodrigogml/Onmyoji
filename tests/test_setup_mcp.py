@@ -43,11 +43,21 @@ def test_vault_cli_reports_configuration_failure_without_traceback(tmp_path, mon
     assert "Traceback" not in output
 
 
-def test_default_mcp_cli_preserves_integration_menu_routing(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(MODULE, "menu", lambda root: calls.append(root) or 0)
+def test_default_mcp_cli_marks_deprecation_even_during_installation(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(MODULE, "menu", lambda *_: pytest.fail("Menu administrativo legado"))
     assert MODULE.main(["--onmyoji-root", str(tmp_path)]) == 0
-    assert calls == [tmp_path.resolve()]
+    assert "deprecado" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("client", ["bis2cmd", "bis10cmd"])
+def test_local_java_client_installer_remains_available_without_admin_menu(tmp_path, monkeypatch, client):
+    calls = []
+    monkeypatch.setattr(MODULE, "load_system", lambda root: {"shikigami_installed": True})
+    monkeypatch.setattr(MODULE, "menu", lambda *_: pytest.fail("Menu administrativo legado"))
+    monkeypatch.setattr(MODULE, "bis_web_installations",
+                        lambda data, label, service, save: calls.append((label, save.__name__)))
+    assert MODULE.main(["--onmyoji-root", str(tmp_path), "--action", "install-" + client]) == 0
+    assert calls == [(client.upper(), "save_" + client)]
 
 
 def test_vault_menu_keeps_creation_and_management_until_return(tmp_path, monkeypatch, capsys):
@@ -293,3 +303,12 @@ class McpSetupTests(unittest.TestCase):
         config.save_credentials.assert_not_called()
         result.assert_called_once_with(False, "O perfil não foi salvo porque a senha mestra não pôde ser protegida.")
 
+
+@pytest.mark.parametrize("action", ["menu", "vault"])
+def test_installed_mcp_console_points_to_web_without_opening_legacy_menus(tmp_path, monkeypatch, capsys, action):
+    monkeypatch.setattr(MODULE, "load_system", lambda root: {"shikigami_installed": True})
+    monkeypatch.setattr(MODULE, "menu", lambda *_: pytest.fail("MCP legado"))
+    monkeypatch.setattr(MODULE, "vault_profiles_menu", lambda *_: pytest.fail("Cofre legado"))
+    assert MODULE.main(["--onmyoji-root", str(tmp_path), "--action", action]) == 0
+    output = capsys.readouterr().out
+    assert "deprecado" in output and "webui/start.py" in output

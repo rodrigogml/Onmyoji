@@ -95,7 +95,7 @@ $options = static function (array $values, string $selected) use ($escape, $labe
                 <p>Na pasta da instância, execute <code>python -B webui/start.py</code> para abrir o painel e entre com a conta administrativa.</p>
             <?php elseif ($outcome === 'console') : ?>
                 <h2 id="step-title">Assistente web encerrado</h2>
-                <p>Volte ao terminal onde você iniciou o assistente para continuar a configuração.</p>
+                <p>O console está deprecado e serve apenas para concluir a instalação. Depois, administre a instância no painel Web.</p>
             <?php else : ?>
                 <h2 id="step-title">Instância criada</h2>
                 <p>Volte ao terminal para ver o comando de retomada da configuração desta instância.</p>
@@ -307,7 +307,7 @@ $options = static function (array $values, string $selected) use ($escape, $labe
         <form method="post" action="/setup.php" class="setup-exit">
             <?php $hidden(); ?>
             <button class="setup-button setup-subtle" type="submit" name="action" value="cancel">Cancelar configuração</button>
-            <button class="setup-button setup-subtle" type="submit" name="action" value="console">Continuar no console</button>
+            <button class="setup-button setup-subtle" type="submit" name="action" value="console">Continuar no console (deprecado, somente instalação)</button>
         </form>
     <?php endif; ?>
 </main>

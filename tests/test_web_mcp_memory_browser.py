@@ -4,8 +4,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
+from onmyoji_daemon import management
 from onmyoji_daemon.mcp.configuration import McpConfiguration
 from tests.test_web_mcp_memory_http import memory_panel
+from tests.test_web_memory_maintenance import old_database, version
 from tests.web_admin_http import new_browser, sign_in
 from tests.web_chromium import run_browser_check
 
@@ -72,9 +76,15 @@ def test_memory_settings_and_catalog_browser(tmp_path: Path, monkeypatch) -> Non
             await click(menu);
             await waitFor(`${visible(settings)} && ${select('#memory-max-results')}?.value === '50'`, 'A aba padrão deve carregar o limite vigente.');
             if (await evaluate(`${select('#memory-enabled')}.checked`)) throw Error('O MCP deve iniciar inativo.');
-            await waitFor(`${select('#memory-vector-status')}.textContent.includes('setup') &&
+            await waitFor(`${select('#memory-vector-status')}.textContent.includes('não instalado') &&
+                ${visible('#memory-prepare')} && !${select('#memory-prepare')}.disabled &&
                 ${select('#memory-hybrid')}.disabled && !${select('#memory-hybrid')}.checked`,
                 'A busca híbrida requer a instalação explícita do modelo local.');
+            await click('#memory-prepare');
+            await waitFor(`${visible('#memory-confirm-maintenance[open]')} && ${select('#memory-confirm-summary')}.textContent.includes('135 MB')`,
+                'A preparação requer uma confirmação explícita antes de baixar o modelo.');
+            await press('Escape', 27);
+            await waitFor(`!${visible('#memory-confirm-maintenance[open]')}`, 'Esc deve cancelar sem instalar.');
             await click('#memory-enabled');
             await change('#memory-max-results', '7');
             await click('#memory-save-settings');
@@ -242,3 +252,87 @@ def test_memory_create_disable_and_restore_in_catalog(tmp_path, monkeypatch):
         """)
         item, = memory.invoke("list_instructions", {})["instructions"]
         assert [row["operation"] for row in memory.store.history(item["id"])] == ["restore", "revoke", "create"]
+
+
+def test_assisted_migration_from_catalog_cancel_and_return(tmp_path, monkeypatch):
+    path = old_database(tmp_path)
+    with memory_panel(tmp_path, monkeypatch) as (url, process, _):
+        browser, cookies = new_browser()
+        sign_in(browser, url, server=process)
+        run_browser_check(tmp_path, url, cookies, r"""
+            const el = name => "document.getElementById('memory-" + name + "')";
+            const visible = name => el(name) + '?.checkVisibility()';
+            const click = name => evaluate(el(name) + '.click()');
+            await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 700, deviceScaleFactor: 1, mobile: false});
+            await command('Page.navigate', {url: base + '/?section=mcp-memory&tab=memorias'});
+            await waitFor(visible('migrate'), 'O catálogo legado deve oferecer a migração assistida.');
+            if (await evaluate(visible('query'))) throw Error('O catálogo antigo não pode ser editado.');
+            if (!await evaluate(el('maintenance-status') + ".innerText.includes('1 instrução')")) throw Error('Faltou a contagem.');
+            if (await evaluate("document.documentElement.scrollWidth > innerWidth")) throw Error('O aviso excede a largura disponível.');
+            await click('migrate');
+            await waitFor(visible('confirm-maintenance'), 'A janela de confirmação deve abrir.');
+            if (!await evaluate("document.activeElement.matches('[data-portal-close-dialog]')")) throw Error('O foco deve iniciar em Cancelar.');
+            if (!await evaluate(el('confirm-detail') + ".innerText.includes('cópia de segurança')")) throw Error('Faltou a cópia de segurança.');
+            if (await evaluate(el('confirm-maintenance') + ".scrollWidth > " + el('confirm-maintenance') + ".clientWidth")) throw Error('Confirmação larga demais.');
+            await evaluate(el('confirm-maintenance') + ".querySelector('[data-portal-close-dialog]').click()");
+            await waitFor('!' + visible('confirm-maintenance'), 'Cancelar deve fechar o diálogo.');
+            await command('Page.reload', {ignoreCache: true});
+            await waitFor(visible('migrate') + " && document.readyState === 'complete'", 'Cancelar preserva o banco original.');
+            await click('migrate');
+            await waitFor(visible('accept-maintenance'), 'A confirmação deve permanecer disponível.');
+            await click('accept-maintenance');
+            await waitFor(el('maintenance-status') + ".innerText.includes('Preparando') || " +
+                el('maintenance-status') + ".innerText.includes('Migração validada')", 'A operação deve ser registrada.');
+            await command('Page.navigate', {url: base + '/?section=mcp-memory&tab=memorias'});
+            await waitFor(visible('query') + " && " + el('maintenance-status') + ".innerText.includes('Migração validada')"
+                + " && " + el('table') + ".innerText.includes('agenda')", 'A operação deve sobreviver à navegação e reabrir o catálogo.');
+            if (await evaluate(visible('migrate'))) throw Error('A migração concluída não deve ser oferecida de novo.');
+            await click('tab-configuracoes');
+            await waitFor(visible('prepare') + ' && !' + el('prepare') + '.disabled', 'Preparação opcional disponível.');
+            if (await evaluate(el('enabled') + '.checked')) throw Error('A migração não pode ativar o MCP.');
+        """)
+        assert version(path) == 1
+        backup, = path.parent.glob("*before*")
+        assert version(backup) == 0
+
+
+def test_assisted_migration_stops_and_resumes_local_daemon(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    path = old_database(tmp_path)
+    with memory_panel(tmp_path, monkeypatch) as (url, process, _):
+        if not management.runtime_ready(tmp_path):
+            pytest.skip("Requer Python isolado com as dependências do daemon.")
+        assert management.prepare_instance(tmp_path)[0]
+        try:
+            assert management.daemon_action(tmp_path, "start")[0]
+            before = management._confirmed_daemon(tmp_path)
+            assert before
+            browser, cookies = new_browser()
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, r"""
+                const resize = (width, height) => command('Emulation.setDeviceMetricsOverride',
+                    {width, height, deviceScaleFactor: 1, mobile: false});
+                const visible = name => "document.getElementById('memory-" + name + "')?.checkVisibility()";
+                const click = name => evaluate("document.getElementById('memory-" + name + "').click()");
+                await resize(1200, 760);
+                await command('Page.navigate', {url: base + '/?section=mcp-memory'});
+                await waitFor(visible('migrate'), 'O assistente não abriu.');
+                await click('migrate');
+                await waitFor(visible('accept-maintenance'), 'Faltou a revisão da parada.');
+                if (!await evaluate("document.querySelector('#memory-accept-label').innerText === 'Parar, migrar e retomar'")) throw Error('Parada ausente.');
+                await resize(360, 740);
+                await click('accept-maintenance');
+                await waitFor("document.getElementById('memory-maintenance-status')?.textContent.includes('retomado')", 'O processo não voltou.');
+                await waitFor(visible('prepare'), 'As configurações não abriram após a migração.');
+                if (await evaluate("document.documentElement.scrollWidth > innerWidth")) {
+                    throw Error('O resultado excede a largura disponível no celular.');
+                }
+            """)
+            after = management._confirmed_daemon(tmp_path)
+            assert after and after["instance"] != before["instance"]
+            assert version(path) == 1
+            backup, = path.parent.glob("*before*")
+            assert version(backup) == 0
+        finally:
+            if management._confirmed_daemon(tmp_path):
+                assert management.daemon_action(tmp_path, "stop")[0]

@@ -11,7 +11,7 @@
             <p class="keepass-notice keepass-warning" role="status">Este perfil de cofre não está mais cadastrado.</p>
         <?php endif; ?>
         <?php if ($executables === []) : ?>
-            <p class="keepass-notice keepass-warning" role="status">Configure o KeePassXC no setup de terminal para criar ou associar cofres.</p>
+            <p class="keepass-notice keepass-warning" role="status">Instale o KeePassXC e disponibilize o keepassxc-cli para a conta do painel antes de criar ou associar cofres.</p>
         <?php endif; ?>
         <?php if ($profiles === []) : ?>
             <p class="keepass-notice">Nenhum cofre cadastrado.</p>

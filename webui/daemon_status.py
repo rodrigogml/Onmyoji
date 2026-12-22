@@ -42,7 +42,7 @@ def main() -> int:
         if not ok:
             lower = detail.lower()
             if any(word in lower for word in ("acesso", "permiss", "access", "sudo")):
-                message = "A conta do painel não tem permissão para controlar o serviço. Use o setup com uma conta autorizada."
+                message = "A conta do painel não tem permissão para controlar o serviço. Abra o painel Web com uma conta autorizada."
             elif "anterior" in lower or "pertence" in lower or "conflit" in lower:
                 message = "A execução anterior ou o vínculo com o serviço não foi confirmado. Verifique o serviço e os logs locais."
             else:

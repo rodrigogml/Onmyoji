@@ -35,7 +35,10 @@
         const enabled = element('enabled');
         const hybrid = element('hybrid');
         const vectorStatus = element('vector-status');
+        const prepare = element('prepare');
+        const rebuild = element('rebuild');
         let installed = false;
+        let blocked = true;
         const limit = element('max-results');
         const save = element('save-settings');
         const reload = element('reload-settings');
@@ -48,7 +51,11 @@
         let stale = false;
 
         function updateControls() {
+            const changed = Boolean(saved) && (enabled.checked !== saved.enabled
+                || limit.valueAsNumber !== saved.max_results || hybrid.checked !== saved.hybrid);
             fields.disabled = busy || !saved;
+            prepare.disabled = rebuild.disabled = busy || blocked || !saved || stale || changed;
+            element('vector-draft').hidden = !changed;
             hybrid.disabled = !installed && !saved?.hybrid;
             save.disabled = busy || stale || !saved || !limit.validity.valid
                 || (enabled.checked === saved.enabled && limit.valueAsNumber === saved.max_results
@@ -68,23 +75,19 @@
             }
         }
 
-        async function checkVectors() {
-            try {
-                const state = await request('vectors');
-                installed = state.installed;
-                message(vectorStatus, installed
-                    ? `Modelo local instalado. ${state.indexed} de ${state.active} instruções ativas com vetor.`
-                    : 'Para instalar o modelo, abra o setup e escolha MCP → Memória → Preparar e ativar busca híbrida local.');
-            } catch {
-                installed = false;
-                message(vectorStatus, 'Não foi possível verificar o índice. Confira a instalação no setup de memória.');
-            }
+        function index(state) {
+            installed = state.installed;
+            blocked = state.busy || state.recovery;
+            prepare.textContent = installed ? 'Reinstalar e ativar modelo' : 'Preparar e ativar busca híbrida';
+            rebuild.hidden = !installed;
+            message(vectorStatus, installed
+                ? 'Modelo local instalado. ' + state.indexed + ' de ' + state.active + ' instruções ativas com vetor.'
+                : 'Modelo local ainda não instalado. A preparação é opcional e exige conexão para o download.');
             updateControls();
         }
 
         async function load() {
             busy = true;
-            void checkVectors();
             reload.hidden = true;
             message(errorBox);
             message(status, 'Carregando configuração…');
@@ -155,10 +158,16 @@
             }
         });
 
-        return () => {
-            if (started) return;
-            started = true;
-            void load();
+        return {
+            index,
+            open() {
+                if (started) return;
+                started = true;
+                void load();
+            },
+            reload() {
+                if (started) void load();
+            },
         };
     }
 
@@ -889,29 +898,209 @@
         return reload;
     }
 
+    function maintenance(root, element, request, controls, loadActive) {
+        const panel = element('maintenance');
+        const title = element('maintenance-panel-title');
+        const status = element('maintenance-status');
+        const detail = element('maintenance-detail');
+        const errorBox = element('maintenance-error');
+        const dialog = element('confirm-maintenance');
+        const accept = element('accept-maintenance');
+        const verify = element('verify');
+        const dismiss = element('dismiss');
+        const migrate = element('migrate');
+        const link = element('daemon-link');
+        let timer, preview, selected, trigger, submitted;
+        let pending = false;
+        let reviewing = false;
+        let disposed = false;
+
+        function hideContent(hide) {
+            root.toggleAttribute('data-maintenance-only', hide);
+        }
+
+        function summary(data) {
+            const amount = data.total === 1 ? '1 instrução' : data.total + ' instruções';
+            const source = data.relocate ? 'A pasta antiga será transferida para o armazenamento da instância. ' : '';
+            const stop = data.daemon === 'running'
+                ? 'O daemon está ativo. A parada interrompe as atividades e pode suspender o acesso remoto.'
+                : data.daemon === 'stopped' ? 'O daemon está parado e continuará parado.' : 'O daemon ainda não está instalado.';
+            return amount + ' no banco. ' + source + stop;
+        }
+
+        function consequences(data) {
+            const copy = data.schema === 'legacy'
+                ? 'O painel criará uma cópia de segurança, importará as instruções e validará o conteúdo, o histórico e a busca. '
+                : 'O painel preservará os arquivos da pasta e verificará a contagem de instruções. ';
+            return copy + (data.daemon === 'running'
+                ? 'A retomada só ocorrerá após a validação. Se houver falha, use o painel Web local em Serviços → Daemon.'
+                : 'A migração mantém as configurações do MCP e do aprendizado.');
+        }
+
+        function waiting(text) {
+            pending = true;
+            hideContent(true);
+            panel.hidden = false;
+            title.textContent = 'Manutenção em andamento';
+            message(status, text);
+            message(detail, 'A operação continua se você sair desta página. Volte a MCP → Memória para conferir o resultado.');
+            message(errorBox);
+            dismiss.hidden = verify.hidden = migrate.hidden = link.hidden = true;
+        }
+
+        function display(data, notice = '') {
+            if (disposed) return;
+            const job = data.job;
+            if (['queued', 'running'].includes(job?.status)) {
+                waiting(job.message);
+                timer = setTimeout(refresh, 1500);
+                return;
+            }
+            preview = data;
+            const completed = pending;
+            pending = false;
+            const blocked = data.recovery || data.busy;
+            const reason = data.recovery ? 'Conclua a recuperação em Atualização do sistema para liberar a manutenção.'
+                : data.busy ? 'Aguarde a conclusão da operação em andamento antes de iniciar outra.' : '';
+            const failed = job?.status === 'error';
+            const info = notice || (failed ? job.message : '');
+            panel.hidden = !data.pending && !job && !blocked && !notice;
+            hideContent(data.pending);
+            title.textContent = data.pending ? 'Migração da memória necessária'
+                : info ? 'Confira a manutenção' : blocked ? 'Manutenção indisponível' : 'Manutenção concluída';
+            message(status, data.pending ? summary(data) : (info || blocked ? '' : job?.message));
+            message(detail, reason || (data.pending ? consequences(data) : ''));
+            message(errorBox, info);
+            migrate.hidden = !data.pending || blocked;
+            verify.hidden = !blocked && !info && !data.pending;
+            dismiss.hidden = data.pending || blocked;
+            link.hidden = !info && data.daemon !== 'running';
+            if (!data.pending) {
+                controls.index(data);
+                if (completed && (submitted === 'prepare' || job?.action === 'memory_prepare')) controls.reload();
+                loadActive();
+            }
+            if (completed && !panel.hidden && !status.hidden) status.focus({preventScroll: true});
+            submitted = null;
+        }
+
+        async function refresh(notice = '') {
+            clearTimeout(timer);
+            if (disposed) return;
+            verify.disabled = true;
+            try {
+                display(await request('maintenance'), notice);
+            } catch (error) {
+                if (disposed) return;
+                preview = null;
+                panel.hidden = false;
+                hideContent(true);
+                title.textContent = 'Verificação da memória';
+                message(status);
+                message(detail, pending ? 'Aguardando reconexão. Se o acesso remoto estiver suspenso, abra o painel Web local.' : '');
+                message(errorBox, error.message);
+                migrate.hidden = dismiss.hidden = true;
+                verify.hidden = link.hidden = false;
+                if (pending) timer = setTimeout(refresh, 5000);
+            } finally {
+                verify.disabled = false;
+            }
+        }
+
+        async function review(action, button) {
+            if (pending || reviewing || !preview || button.disabled || dialog.open) return;
+            if (action !== 'migrate') {
+                reviewing = true;
+                button.disabled = true;
+                try {
+                    await refresh();
+                } finally {
+                    reviewing = false;
+                    if (preview && !preview.pending && !pending) controls.index(preview);
+                }
+                if (!preview || pending || preview.pending || button.disabled || button.hidden || disposed) return;
+            }
+            const data = preview;
+            const running = data.daemon === 'running';
+            if (action === 'migrate') {
+                element('maintenance-title').textContent = 'Migrar a memória?';
+                element('confirm-summary').textContent = summary(data);
+                element('confirm-detail').textContent = consequences(data);
+                element('accept-label').textContent = running ? 'Parar, migrar e retomar' : 'Migrar memória';
+            } else if (action === 'prepare') {
+                element('maintenance-title').textContent = data.installed ? 'Reinstalar o modelo local?' : 'Preparar busca híbrida?';
+                element('confirm-summary').textContent = 'O painel baixará cerca de 135 MB de modelo e tokenizador, além das dependências. A preparação pode levar alguns minutos.';
+                element('confirm-detail').textContent = 'A indexação usa a CPU local e mantém suas instruções nesta instância. A busca híbrida será ativada após a validação. O estado do MCP será mantido.';
+                element('accept-label').textContent = data.installed ? 'Reinstalar e ativar' : 'Preparar e ativar';
+            } else {
+                element('maintenance-title').textContent = 'Reconstruir o índice?';
+                element('confirm-summary').textContent = data.active === 1 ? 'O modelo processará uma instrução ativa neste computador.' : 'O modelo processará ' + data.active + ' instruções ativas neste computador.';
+                element('confirm-detail').textContent = 'A operação usa o modelo instalado e pode aumentar o uso de CPU. As configurações serão mantidas.';
+                element('accept-label').textContent = 'Reconstruir índice';
+            }
+            selected = {action, revision: data.revision};
+            trigger = button;
+            dialog.showModal();
+        }
+
+        for (const name of ['migrate', 'prepare', 'rebuild']) {
+            const button = element(name);
+            button.addEventListener('click', () => review(name, button));
+        }
+        verify.addEventListener('click', () => refresh());
+        dismiss.addEventListener('click', () => { panel.hidden = true; });
+        dialog.addEventListener('close', () => {
+            selected = null;
+            if (!pending && trigger?.isConnected && !trigger.disabled) trigger.focus();
+        });
+        accept.addEventListener('click', async () => {
+            if (!selected || pending || !dialog.open) return;
+            const {action, revision} = selected;
+            submitted = action;
+            accept.disabled = true;
+            accept.toggleAttribute('data-portal-busy', true);
+            accept.setAttribute('aria-busy', 'true');
+            dialog.close();
+            waiting('Registrando sua confirmação…');
+            status.focus();
+            try {
+                display(await request(action, {revision, confirm: true}));
+            } catch (error) {
+                await refresh(error.message);
+            } finally {
+                accept.disabled = false;
+                accept.removeAttribute('data-portal-busy');
+                accept.setAttribute('aria-busy', 'false');
+            }
+        });
+        void refresh();
+        return () => { disposed = true; clearTimeout(timer); };
+    }
+
     function synchronize() {
         const root = document.querySelector('[data-mcp-memory]');
         if (mounted?.root === root) return;
         mounted?.observer.disconnect();
+        mounted?.dispose();
         mounted = undefined;
         if (!root) return;
         const element = (name) => root.querySelector(`#memory-${name}`);
         const request = (action, params = {}) => call(root.dataset.memoryCsrf, action, params);
-        const loadSettings = settings(element, request);
+        const controls = settings(element, request);
         const loadCatalog = catalog(element, request);
         const settingsPanel = element('panel-configuracoes');
         const catalogPanel = element('panel-memorias');
         const learningPanel = element('panel-aprendizado');
         const loadLearning = learning(root, element);
         const loadActive = () => {
+            if (root.hasAttribute('data-maintenance-only')) return;
             if (!learningPanel.hidden) void loadLearning();
             else if (settingsPanel.hidden) loadCatalog();
-            else loadSettings();
+            else controls.open();
         };
         const observer = new MutationObserver(loadActive);
         for (const panel of [settingsPanel, catalogPanel, learningPanel]) observer.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
-        mounted = { root, observer };
-        loadActive();
+        mounted = { root, observer, dispose: maintenance(root, element, request, controls, loadActive) };
     }
 
     document.addEventListener('portal:section', synchronize);

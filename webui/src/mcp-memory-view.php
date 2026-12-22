@@ -5,7 +5,40 @@ declare(strict_types=1);
 $memoryTabs = ['configuracoes' => 'Configurações', 'memorias' => 'Memórias', 'aprendizado' => 'Aprendizado'];
 $memoryUrl = $sectionUrl('mcp-memory');
 ?>
-<div class="memory-workspace scheduler-tabset" data-mcp-memory data-memory-csrf="<?= $escape($csrf) ?>" data-portal-tabs>
+<div class="memory-workspace scheduler-tabset" data-mcp-memory data-memory-csrf="<?= $escape($csrf) ?>" data-portal-tabs data-maintenance-only>
+    <div id="memory-maintenance">
+        <?php $renderContentPanel('memory-maintenance-panel', 'settings', 'Manutenção da memória', static function () use ($escape, $sectionUrl): void { ?>
+            <div class="memory-feedback">
+                <p id="memory-maintenance-status" role="status" tabindex="-1">Verificando o banco de instruções…</p>
+                <p id="memory-maintenance-detail" class="form-field-hint" hidden></p>
+                <p id="memory-maintenance-error" class="memory-error" role="alert" hidden></p>
+                <div class="memory-actions">
+                    <button id="memory-migrate" type="button" class="primary-button" hidden>Revisar migração</button>
+                    <button id="memory-verify" type="button" class="primary-button secondary-button" hidden>Verificar novamente</button>
+                    <a id="memory-daemon-link" href="<?= $escape($sectionUrl('daemon')) ?>" hidden>Ver estado do daemon</a>
+                    <button id="memory-dismiss" type="button" class="primary-button secondary-button" hidden>Fechar</button>
+                </div>
+            </div>
+        <?php }); ?>
+    </div>
+
+    <dialog id="memory-confirm-maintenance" data-portal-dialog data-portal-fit-viewport
+            aria-labelledby="memory-maintenance-title" aria-describedby="memory-confirm-summary memory-confirm-detail">
+        <header class="panel-header"><h2 id="memory-maintenance-title"></h2></header>
+        <div class="portal-dialog-body">
+            <div class="form-fields">
+                <p id="memory-confirm-summary"></p>
+                <p id="memory-confirm-detail" class="form-field-hint"></p>
+            </div>
+        </div>
+        <footer class="form-footer">
+            <button type="button" class="primary-button secondary-button" data-portal-close-dialog autofocus>Cancelar</button>
+            <button id="memory-accept-maintenance" type="button" class="primary-button" data-portal-busy-button="keep-label">
+                <span data-portal-busy-label aria-hidden="true"></span><span id="memory-accept-label"></span>
+            </button>
+        </footer>
+    </dialog>
+
     <nav class="memory-tabs scheduler-tabs" role="tablist" aria-label="MCP de memória">
         <?php foreach ($memoryTabs as $tab => $label) : ?>
             <a id="memory-tab-<?= $escape($tab) ?>" href="<?= $escape($memoryUrl . '&tab=' . $tab) ?>"
@@ -36,6 +69,11 @@ $memoryUrl = $sectionUrl('mcp-memory');
                     <div class="memory-activation-details">
                         <p class="form-field-hint" id="memory-hybrid-hint">Combina palavras-chave e semelhança de significado. Se o modelo local ficar indisponível, a busca textual continua funcionando.</p>
                         <p class="form-field-hint" id="memory-vector-status" role="status">Verificando o índice local…</p>
+                        <div class="memory-actions">
+                            <button id="memory-prepare" class="primary-button secondary-button" type="button" disabled>Preparar e ativar busca híbrida</button>
+                            <button id="memory-rebuild" class="primary-button secondary-button" type="button" hidden>Reconstruir índice</button>
+                        </div>
+                        <p id="memory-vector-draft" class="form-field-hint" hidden>Salve as alterações ou restaure os valores antes de iniciar a manutenção.</p>
                     </div>
                     <label class="form-field" for="memory-max-results">
                         <span>Limite padrão de resultados</span>

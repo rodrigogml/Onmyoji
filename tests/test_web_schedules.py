@@ -20,6 +20,7 @@ from onmyoji_daemon.rpc import RpcServer
 from onmyoji_daemon.state_layout import daemon_runtime_path
 from onmyoji_daemon.task_scheduler.repository import TaskRepository
 from onmyoji_daemon.task_scheduler.web import inspect_schedules
+from onmyoji_daemon.tasks import GENERATED_SCHEDULES
 from tests.test_web_conversations_http import panel
 from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in
 from tests.web_chromium import run_browser_check
@@ -50,6 +51,7 @@ def test_offline_catalog_lists_saved_email_and_invalid_items_without_initializin
     assert inspect_schedules(tmp_path)["items"] == []
     _save_email_schedule(tmp_path)
     directory = tmp_path / "configs/daemon/services/task-scheduler/schedules"
+    directory.mkdir(parents=True, exist_ok=True)
     for number in range(20):
         (directory / f"broken-{number:02d}.toml").write_text("[broken", encoding="utf-8")
 
@@ -82,7 +84,9 @@ def test_schedule_panel_loads_email_runs_from_runtime_and_saved_history(tmp_path
     _save_email_schedule(root)
     now = ANCHOR + timedelta(minutes=15)
     path = root / SCHEDULE_DB
-    repository = TaskRepository(path, workspace, clock=lambda: now, schedules_dir=root / "configs/daemon/services/task-scheduler/schedules")
+    repository = TaskRepository(path, workspace, clock=lambda: now,
+                                schedules_dir=root / "configs/daemon/services/task-scheduler/schedules",
+                                generated_dir=root / GENERATED_SCHEDULES)
     repository.reconcile()
     repository.materialize()
     run = repository.claim()

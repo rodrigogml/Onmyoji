@@ -23,7 +23,7 @@ $renderContentPanel($section . '-authorization', 'key', 'Autorização OAuth', s
         <a href="<?= $escape($sectionUrl('hosts') . '#hosts-oauth') ?>">Configurar em Hosts da aplicação</a>
         <p><?= $google
             ? 'Cadastre a URL de retorno em um cliente OAuth do tipo Aplicativo da Web no Google Cloud. Para o setup local, mantenha o cliente de computador em outra entrada KeePass.'
-            : 'Cadastre a URL de retorno no aplicativo do Spotify. A autorização usa PKCE. A porta local do perfil se aplica apenas ao setup pelo terminal.' ?></p>
+            : 'Cadastre a URL de retorno no aplicativo do Spotify. A autorização usa PKCE. A porta local do perfil é preservada para compatibilidade.' ?></p>
         <p>Salve o perfil, use o botão de chave para autorizar no <?= $escape($catalogLabel) ?> e teste a conexão antes de ativar.</p>
         <details class="mcp-profile-section">
             <summary>Permissões solicitadas (<?= count($mcpProfileState['scopes']) ?>)</summary>

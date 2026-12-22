@@ -55,7 +55,7 @@ export function initializeDaemon(view) {
         const state = reply.state;
         const pending = active(reply.job);
         const blocked = sending || pending || reply.update_busy || reply.recovery_pending || !state.installed;
-        text('#daemon-state-kpi dd', pending ? ({ start: 'Iniciando', stop: 'Parando', restart: 'Reiniciando' }[reply.job.action]) : states[state.state] || 'Indisponível');
+        text('#daemon-state-kpi dd', pending ? ({ start: 'Iniciando', stop: 'Parando', restart: 'Reiniciando' }[reply.job.action] || 'Manutenção da memória') : states[state.state] || 'Indisponível');
         text('#daemon-mode-kpi dd', state.mode === 'service' ? 'Serviço' : 'Processo');
         const seconds = state.uptime;
         text('#daemon-uptime-kpi dd', seconds == null ? 'Indisponível' : seconds < 60 ? `${seconds} s` : seconds < 3600 ? `${Math.floor(seconds / 60)} min` : `${Math.floor(seconds / 3600)} h ${Math.floor(seconds % 3600 / 60)} min`);
@@ -65,7 +65,7 @@ export function initializeDaemon(view) {
         text('[data-daemon-field="linked"]', state.mode !== 'service' ? 'Não utilizado' : state.linked ? 'Confirmado' : 'Sem confirmação');
         text('[data-daemon-field="restart_pending"]', !state.reachable ? 'Sem confirmação' : state.restart_pending ? 'Reinício pendente' : 'Carregadas');
         text('[data-daemon-field="started_at"]', date(state.started_at));
-        text('[data-daemon-block]', !state.installed ? 'Instale o daemon pelo setup para liberar os controles.'
+        text('[data-daemon-block]', !state.installed ? 'Para instalar o daemon, execute python -B setupOnmyoji.py --install-daemon na instância. Depois, atualize esta página.'
             : reply.recovery_pending ? 'Conclua a recuperação em Atualização do sistema antes de controlar o daemon.'
             : reply.update_busy && !pending ? 'Há uma atualização em andamento. Aguarde sua conclusão.'
             : pending ? 'Aguarde a conclusão da operação em andamento.' : '');
@@ -90,7 +90,8 @@ export function initializeDaemon(view) {
         root.querySelector('[data-daemon-services-empty]').hidden = rows.length > 0;
         const job = reply.job;
         text('[data-daemon-job-status]', job?.message || 'Nenhuma operação registrada pelo painel.');
-        text('[data-daemon-job-action]', actions[job?.action] || '—');
+        const maintenance = {memory_migrate: 'Migrar memória', memory_prepare: 'Preparar busca híbrida', memory_rebuild: 'Reconstruir índice'};
+        text('[data-daemon-job-action]', actions[job?.action] || maintenance[job?.action] || '—');
         text('[data-daemon-job-result]', jobs[job?.status] || '—');
         text('[data-daemon-job-time]', job ? date(job.created) : '—');
         if (job && !pending && !initialJob && observedJob !== `${job.id}:${job.status}`) {
@@ -116,7 +117,7 @@ export function initializeDaemon(view) {
         } catch (error) {
             if (!controller.signal.aborted && root.isConnected) {
                 status.textContent = (error.name === 'Error' ? `${error.message} ` : 'Sem conexão com o controle. ')
-                    + 'Aguardando reconexão para confirmar o estado. Se o daemon foi parado e o acesso dependia dele, use o endereço local do painel ou o setup.';
+                    + 'Aguardando reconexão para confirmar o estado. Se o daemon foi parado e o acesso dependia dele, use o endereço local do painel Web.';
                 for (const button of buttons) button.disabled = true;
             }
         } finally {
@@ -131,7 +132,7 @@ export function initializeDaemon(view) {
         opener = button;
         text('#daemon-confirm-title', `${actions[selected]} daemon?`);
         text('[data-daemon-confirm-message]', selected === 'start' ? 'O daemon e os módulos habilitados serão iniciados.'
-            : selected === 'stop' ? 'O daemon e seus módulos serão parados. Para retomar o acesso remoto, pode ser necessário iniciar pelo painel local ou setup.'
+            : selected === 'stop' ? 'O daemon e seus módulos serão parados. Para retomar o acesso remoto, pode ser necessário iniciar pelo painel Web local.'
             : 'O daemon e os módulos habilitados serão reiniciados. A conclusão exige confirmar uma nova execução.');
         text('[data-daemon-confirm-error]', '');
         dialog.showModal();

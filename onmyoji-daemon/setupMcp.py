@@ -24,7 +24,7 @@ if hasattr(sys.stderr, "reconfigure"):
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from setupOnmyoji import Ui, alert, flow_choice, flow_heading, install_linux_packages, instance_identity, item as render_item, note, prompt, result, screen as render_screen, vault_entry_path
+from setupOnmyoji import CONSOLE_NOTICE, WEB_ADMIN, Ui, alert, flow_choice, flow_heading, install_linux_packages, instance_identity, item as render_item, note, prompt, result, screen as render_screen, vault_entry_path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
@@ -44,7 +44,7 @@ from onmyoji_daemon.mcp.reconciliation import McpReconciliationError
 from onmyoji_daemon.mcp.eccovox import EccoVoxError, EccoVoxService
 from onmyoji_daemon.mcp.eccovox.service import valid_base_url
 from onmyoji_daemon.mcp.eccovox.settings import capability_choices
-from onmyoji_daemon.setup_initial import InitialSetupError
+from onmyoji_daemon.setup_initial import InitialSetupError, load_system
 from onmyoji_daemon.mcp.forward_email import ForwardEmailError, ForwardEmailService
 from onmyoji_daemon.mcp.notion import NotionError, NotionService
 from onmyoji_daemon.mcp.aws import AwsError, AwsService
@@ -52,7 +52,6 @@ from onmyoji_daemon.mcp.mysql import MySQLError, MySQLService
 from onmyoji_daemon.mcp.ssh import SshError, SshService, fetch_host_key
 from onmyoji_daemon.mcp.ssh.service import KnownHostsUpdate, prepare_host_key
 from onmyoji_daemon.mcp.bis2cmd import Bis2CmdError, Bis2CmdService
-from onmyoji_daemon.mcp.bis10cmd import Bis10CmdError, Bis10CmdService
 from onmyoji_daemon.mcp.google import GoogleError, GoogleService
 from onmyoji_daemon.mcp.google.oauth import authorize as authorize_google
 from onmyoji_daemon.mcp.spotify import SpotifyError, SpotifyService
@@ -1573,7 +1572,7 @@ def bis_web_installations(data: dict, label: str, service: type, save) -> None:
             result(False, "Não foi possível localizar o JAR e o diretório de trabalho.")
             return
         if Path(jar).suffix.lower() != ".jar" or not service.runtime_available(pair):
-            hint = " e a pasta libs" if service is Bis10CmdService else ""
+            hint = " e a pasta libs" if label == "BIS10CMD" else ""
             result(False, f"Verifique o JAR, o diretório de trabalho{hint} do {label}.")
             return
         if pair in installations:
@@ -1736,6 +1735,8 @@ def manage_bis10cmd_profile(config: McpConfiguration, name: str) -> None:
         elif action == "8": profile["enabled"] = True
         elif action == "9": profile["enabled"] = False
         elif action == "10":
+            from onmyoji_daemon.mcp.bis10cmd import Bis10CmdError, Bis10CmdService
+
             try: result(Bis10CmdService(config.root).test_connection(name)["authenticated"], "Conexão BIS10CMD confirmada.")
             except (Bis10CmdError, ValueError) as error: result(False, str(error))
             continue
@@ -1781,7 +1782,10 @@ def bis10cmd_menu(config: McpConfiguration) -> None:
             try: config.save_bis10cmd(data, expected_revision=revision); result(True, "Perfil BIS10CMD atualizado.")
             except (McpConfigurationError, McpReconciliationError) as error: result(False, str(error))
         elif choice == "2": manage_selected_profile(config, "MCP · Gerenciar perfil BIS10CMD", names, manage_bis10cmd_profile)
-        elif choice == "3": bis_web_installations(data, "BIS10CMD", Bis10CmdService, config.save_bis10cmd)
+        elif choice == "3":
+            from onmyoji_daemon.mcp.bis10cmd import Bis10CmdService
+
+            bis_web_installations(data, "BIS10CMD", Bis10CmdService, config.save_bis10cmd)
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
 
@@ -2978,16 +2982,31 @@ def menu(root: Path) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Abre as integrações ou os cofres sem instalar o SDK MCP."""
-    parser = argparse.ArgumentParser()
+    """Compatibilidade para o instalador legado. A administração fica no painel Web."""
+    parser = argparse.ArgumentParser(description=CONSOLE_NOTICE + " " + WEB_ADMIN)
     parser.add_argument("--onmyoji-root", type=Path, default=ROOT)
-    parser.add_argument("--action", choices=["menu", "vault"], default="menu")
+    parser.add_argument("--action", choices=["menu", "vault", "install-bis2cmd", "install-bis10cmd"], default="menu")
     args = parser.parse_args(argv)
     root = args.onmyoji_root.resolve()
-    if args.action == "menu":
-        return menu(root)
+    note(CONSOLE_NOTICE)
     try:
-        vault_profiles_menu(McpConfiguration(root))
+        # A autorização de um executável local pertence à instalação do cliente.
+        # O painel só pode selecionar pares de JAR e pasta já autorizados.
+        if args.action in {"install-bis2cmd", "install-bis10cmd"}:
+            config = McpConfiguration(root)
+            if args.action == "install-bis2cmd":
+                bis_web_installations(config.bis2cmd(), "BIS2CMD", Bis2CmdService, config.save_bis2cmd)
+            else:
+                from onmyoji_daemon.mcp.bis10cmd import Bis10CmdService
+
+                bis_web_installations(config.bis10cmd(), "BIS10CMD", Bis10CmdService, config.save_bis10cmd)
+        elif args.action == "vault" and not load_system(root)["shikigami_installed"]:
+            vault_profiles_menu(McpConfiguration(root))
+        else:
+            note(WEB_ADMIN)
+    except (OSError, ImportError):
+        result(False, "Não foi possível preparar a instalação. Confira o Python e os componentes da instância.")
+        return 2
     except McpConfigurationError as error:
         result(False, str(error))
         return 2

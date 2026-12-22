@@ -18,7 +18,7 @@ MEMORY_API = "/?section=mcp-memory&api=memory"
 
 
 @contextmanager
-def memory_panel(tmp_path, monkeypatch):
+def memory_panel(tmp_path, monkeypatch, *, tls_context=None):
     php = shutil.which("php")
     if not php:
         pytest.skip("PHP CLI não disponível.")
@@ -30,7 +30,7 @@ def memory_panel(tmp_path, monkeypatch):
         '[python]\nmode = "global"\nexecutable = ' + json.dumps(Path(sys.executable).as_posix()) + "\n",
         encoding="utf-8",
     )
-    with panel(php, tmp_path, monkeypatch) as (base, server):
+    with panel(php, tmp_path, monkeypatch, tls_context=tls_context) as (base, server):
         yield base, server, MemoryAdministration(tmp_path)
 
 

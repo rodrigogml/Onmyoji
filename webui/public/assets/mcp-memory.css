@@ -200,3 +200,36 @@
 #memory-version-prompt { border: 1px solid var(--border); border-radius: .65rem; padding: .75rem; }
 .memory-workspace .memory-actions { flex-wrap: wrap; }
 #memory-editor select { width: 100%; max-width: 100%; }
+
+.memory-workspace[data-maintenance-only] > :is(.memory-tabs, .memory-tab-content) {
+    display: none;
+}
+
+#memory-maintenance {
+    margin-block-end: 1rem;
+}
+
+#memory-maintenance .memory-actions,
+.memory-activation-details .memory-actions {
+    align-items: center;
+    margin-block: .65rem .25rem;
+}
+
+#memory-confirm-maintenance {
+    max-inline-size: min(35rem, calc(100% - 1rem));
+}
+
+#memory-confirm-maintenance p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+#memory-confirm-maintenance .form-footer {
+    flex-wrap: wrap;
+}
+
+.memory-workspace :is(.memory-actions, #memory-confirm-maintenance) .primary-button {
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}

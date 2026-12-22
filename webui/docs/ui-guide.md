@@ -1,5 +1,7 @@
 # Guia da interface Web
 
+A Web é a interface padrão de instalação e administração. O [console deprecado](../../docs/setup.md) permanece disponível para instalar a instância. Depois da instalação, abra o painel com `python -B webui/start.py`.
+
 ## Instalar o Onmyōji como aplicativo
 
 Abra o painel no endereço que você usa para acessar a instância. A instalação exige HTTPS com certificado confiável ou acesso local por `http://localhost` ou `http://127.0.0.1` na máquina do painel.
@@ -55,6 +57,18 @@ Salve e reinicie o daemon para aplicar as mudanças. Para arquivos locais no Cod
 Abra **Configurações › MCP: Integrações › EccoVox**. Em **Integração**, consulte os vínculos dos canais e configure os limites de processamento compartilhados. Na aba **MCP**, cadastre perfis do runtime, defina suas pastas no Work e use **Testar conexão** para consultar a saúde e as capacidades. O controle de ativação indica quando o perfil pode ser selecionado pelos canais.
 
 Em **Gateway**, selecione **Web** ou **Telegram** e escolha o perfil ativo. Defina a transcrição e as preferências de voz do canal. **Consultar capacidades** carrega as vozes e os idiomas do runtime. Quando o perfil precisar de acesso à pasta temporária do canal, o formulário mostra o caminho e pede uma confirmação. Salve os ajustes do canal e reinicie o daemon para aplicá-los. [Configuração do EccoVox](../../onmyoji-daemon/docs/mcp-eccovox.md)
+
+## Memória e aprendizado
+
+Abra **Configurações → MCP: Ferramentas → Memória**. Se a instalação usa um banco antigo, a página mostra a contagem das instruções e o estado do daemon antes de abrir o catálogo. A migração funciona mesmo com o MCP desativado.
+
+1. Selecione **Revisar migração**. **Cancelar** e **Esc** mantêm o banco e o daemon no estado atual.
+2. Se o daemon estiver ativo, finalize as atividades e garanta acesso ao painel Web local. A parada pode cortar a conexão remota. Selecione **Parar, migrar e retomar**. Se ele já estiver parado ou ausente, selecione **Migrar memória**.
+3. Acompanhe o progresso ou volte à página depois. O painel guarda uma cópia do banco antigo, importa o conteúdo e valida histórico e pesquisa. Ele retoma somente um daemon que estava ativo. Se a confirmação ficar desatualizada, selecione **Verificar novamente**. Em caso de falha, confira **Serviços → Daemon** e a [orientação de recuperação](../../docs/state-layout.md#versão-do-banco-de-memória).
+
+Em **Configurações**, o botão **Preparar e ativar busca híbrida** solicita o download do modelo, do tokenizador e das bibliotecas de CPU. O processamento das instruções ocorre na instância. **Reconstruir índice** reutiliza o modelo instalado. Ativar a busca híbrida mantém o estado de habilitação do MCP.
+
+Em **Memórias**, revise as instruções preservadas e o histórico de cada uma. Em **Aprendizado**, configure a extração por conversa e avalie as sugestões. Consulte o [guia da memória](../../onmyoji-daemon/docs/mcp-memory.md).
 
 ## PDF, OCR e Excel
 
@@ -115,7 +129,7 @@ O painel e o terminal conferem a revisão do catálogo ao salvar. Se outra ediç
 
 ### Autorizar um cliente Java
 
-O seletor inclui os pares de JAR e diretório dos perfis existentes nessa integração. Para preparar o primeiro perfil ou disponibilizar outra instalação, abra o menu do MCP correspondente no terminal e escolha **3. Instalações para a WebUI**. Informe o JAR e a pasta, confira os caminhos e confirme. O setup grava a lista adicional em `[[web_installations]]` no TOML do próprio MCP.
+O seletor inclui os pares de JAR e diretório dos perfis existentes nessa integração. Para preparar o primeiro perfil ou disponibilizar outra instalação, use o comando local de instalação indicado no painel, `python -B onmyoji-daemon/setupMcp.py --action install-bis2cmd` ou `python -B onmyoji-daemon/setupMcp.py --action install-bis10cmd`. Informe o JAR e a pasta, confira os caminhos e confirme. O setup grava a lista adicional em `[[web_installations]]` no TOML do próprio MCP.
 
 > [!IMPORTANT]
 > Autorize somente instalações de confiança. O cliente Java recebe as credenciais ao executar. O navegador não permite enviar JARs ou editar opções da JVM. Retirar uma instalação da lista adicional mantém os perfis que já a usam. Ela continua disponível enquanto algum perfil fizer referência ao par.

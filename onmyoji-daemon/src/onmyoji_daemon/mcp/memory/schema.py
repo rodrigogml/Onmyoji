@@ -1,19 +1,26 @@
 """Formato em disco e atualização offline da memória de instruções."""
 from __future__ import annotations
 
-from contextlib import closing
+from collections.abc import Callable
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from ...config_publication import normalize_instance_file
-from ...state_layout import MemoryMigrationBlocked, StateLayoutError, managed_state_path
+from ...state_layout import SQLITE_COMPANIONS, MemoryMigrationBlocked, StateLayoutError, managed_state_path, memory_layout
+from ..artifacts import reject_links
 
 
 VERSION = 1
 LEGACY = ("id", "applies_when", "instruction", "keywords_json", "applies_when_normalized")
+CURRENT = LEGACY + ("scope", "active", "version", "origin", "evidence", "created_at", "updated_at")
 FTS = """CREATE VIRTUAL TABLE instructions_fts USING fts5(
     id UNINDEXED, applies_when, instruction, keywords,
     tokenize='unicode61 remove_diacritics 2'
@@ -58,6 +65,96 @@ def _tables(db: sqlite3.Connection) -> set[str]:
     return {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
 
+@dataclass(frozen=True)
+class MemorySnapshot:
+    kind: str
+    total: int = 0
+    digest: str = ""
+    relocate: bool = False
+
+    @property
+    def pending(self) -> bool:
+        return self.kind == "legacy" or self.relocate
+
+
+def _legacy_keywords(encoded: str) -> list[str]:
+    terms = json.loads(encoded)
+    if not isinstance(terms, list) or not all(isinstance(term, str) for term in terms):
+        raise StateLayoutError("Palavras-chave inválidas na memória legada. Nenhuma regra foi substituída.")
+    return terms
+
+
+def _instruction_digest(db: sqlite3.Connection, *, current: bool = False) -> str:
+    digest = hashlib.sha256()
+    columns = CURRENT if current else LEGACY
+    for row in db.execute(f"SELECT {','.join(columns)} FROM instructions ORDER BY id"):
+        if not all(isinstance(value, str) for value in row[:len(LEGACY)]):
+            raise StateLayoutError("Uma instrução possui campos inválidos.")
+        _legacy_keywords(row[3])
+        digest.update(json.dumps(tuple(row), ensure_ascii=False).encode("utf-8"))
+    return digest.hexdigest()
+
+
+@contextmanager
+def _preview_uri(root: Path, path: Path, relocate: bool):
+    """Evita até a criação de WAL/SHM por uma conexão de leitura dentro de configs."""
+    if not relocate:
+        yield path.as_uri() + "?mode=ro"
+        return
+    wal = path.with_name(path.name + "-wal")
+    if path.with_name(path.name + "-journal").exists():
+        raise StateLayoutError("A base antiga exige verificação do diário de transações.")
+    if not wal.exists():
+        yield path.as_uri() + "?mode=ro&immutable=1"
+        return
+    # O modo immutable ignora o WAL. A cópia é apenas para a prévia. A conversão
+    # verifica o mesmo conteúdo na transação exclusiva, com o daemon já parado.
+    scratch = root.resolve() / "tmp"
+    reject_links(scratch)
+    scratch.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=scratch, prefix="memory-preview-") as temporary:
+        copy = Path(temporary) / path.name
+        shutil.copyfile(path, copy)
+        shutil.copyfile(wal, copy.with_name(wal.name))
+        yield copy.as_uri() + "?mode=ro"
+
+
+def inspect_memory(root: Path) -> MemorySnapshot:
+    """Não abre o catálogo de escrita nem inicializa um banco durante a prévia."""
+    directory = memory_layout(root)
+    if directory.exists() and not directory.is_dir():
+        raise StateLayoutError("A pasta de memória é inválida.")
+    path = directory / "instructions.sqlite3"
+    relocate = directory != managed_state_path(root, "mcp", "memory")
+    for suffix in SQLITE_COMPANIONS:
+        candidate = path.with_name(path.name + suffix)
+        reject_links(candidate)
+        if os.path.lexists(candidate) and not candidate.is_file():
+            raise StateLayoutError("A memória exige arquivos locais regulares.")
+    if not path.exists():
+        if any(path.with_name(path.name + suffix).exists() for suffix in SQLITE_COMPANIONS[1:]):
+            raise StateLayoutError("O banco da memória está ausente e há arquivos auxiliares a recuperar.")
+        return MemorySnapshot("empty", relocate=relocate)
+    with _preview_uri(root, path, relocate) as uri, closing(sqlite3.connect(uri, uri=True, timeout=2)) as view:
+        view.execute("BEGIN")
+        version, tables = _version(view), _tables(view)
+        if not version and not tables:
+            return MemorySnapshot("empty", relocate=relocate)
+        columns = tuple(r[1] for r in view.execute("PRAGMA table_info(instructions)"))
+        if not version and columns == LEGACY:
+            _check(view)
+            count = view.execute("SELECT COUNT(*) FROM instructions").fetchone()[0]
+            return MemorySnapshot("legacy", count, _instruction_digest(view), relocate)
+        if (version == VERSION and {"instructions", "instruction_history", "instructions_fts"} <= tables
+                and set(CURRENT) <= set(columns)):
+            count = view.execute("SELECT COUNT(*) FROM instructions").fetchone()[0]
+            if not relocate:
+                return MemorySnapshot("current", count)
+            _check(view)
+            return MemorySnapshot("current", count, _instruction_digest(view, current=True), True)
+        raise StateLayoutError("Formato de memória desconhecido. A base foi preservada.")
+
+
 def ensure_current(db: sqlite3.Connection) -> None:
     """Cria somente bases novas. Uma conexão MCP nunca migra dados por conta própria."""
     if _version(db) == VERSION:
@@ -67,7 +164,7 @@ def ensure_current(db: sqlite3.Connection) -> None:
         if _version(db) == VERSION:
             return
         if _version(db) or _tables(db):
-            raise StateLayoutError("Atualize a memória pelo setup com o daemon parado antes de abrir o banco.")
+            raise StateLayoutError("No painel Web, abra MCP → Memória e confirme a migração antes de abrir o banco.")
         _create(db)
 
 
@@ -89,7 +186,8 @@ def _backup(root: Path, path: Path) -> Path:
     return target
 
 
-def migrate_memory(root: Path, *, active: bool) -> Path | None:
+def migrate_memory(root: Path, *, active: bool, expected_digest: str | None = None,
+                   progress: Callable[[str], None] | None = None) -> Path | None:
     """Atualiza o esquema independentemente da versão do layout de diretórios."""
     path = database_path(root)
     if not os.path.lexists(path):
@@ -110,8 +208,14 @@ def migrate_memory(root: Path, *, active: bool) -> Path | None:
                 return None
             if _version(db) != 0:
                 raise StateLayoutError("A versão do banco de memória mudou durante a atualização.")
+            if expected_digest is not None and _instruction_digest(db) != expected_digest:
+                raise StateLayoutError("Os dados da memória mudaram. Confira novamente a prévia.")
+            if progress:
+                progress("backup")
             _check(db)
             backup = _backup(root, path)
+            if progress:
+                progress("convert")
             db.execute("ALTER TABLE instructions RENAME TO legacy_instructions")
             db.execute("DROP TABLE IF EXISTS instructions_fts")
             _create(db)
@@ -121,12 +225,12 @@ def migrate_memory(root: Path, *, active: bool) -> Path | None:
             for identifier, condition, instruction, encoded in db.execute(
                 "SELECT id, applies_when, instruction, keywords_json FROM instructions"
             ):
-                terms = json.loads(encoded)
-                if not isinstance(terms, list) or not all(isinstance(term, str) for term in terms):
-                    raise StateLayoutError("Palavras-chave inválidas na memória legada. Nenhuma regra foi substituída.")
+                terms = _legacy_keywords(encoded)
                 db.execute("INSERT INTO instructions_fts VALUES (?,?,?,?)",
                            (identifier, condition, instruction, " ".join(terms)))
             snapshot(db, "import")
+            if progress:
+                progress("verify")
             if db.execute(f"SELECT {columns} FROM legacy_instructions EXCEPT SELECT {columns} FROM instructions").fetchone():
                 raise StateLayoutError("A conferência das instruções importadas falhou.")
             count = db.execute("SELECT COUNT(*) FROM legacy_instructions").fetchone()[0]

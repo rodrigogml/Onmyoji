@@ -165,7 +165,7 @@ def _encoder(bundle):
 def encoder(root):
     bundle = installed(root)
     if bundle is None:
-        raise VectorError("Prepare o modelo no setup MCP.")
+        raise VectorError("Prepare o modelo no painel Web em MCP → Memória → Configurações.")
     with _LOAD:
         return _encoder(bundle)
 

@@ -39,7 +39,7 @@ function webOperationPython(string $root, array $instance): string
             return $candidate;
         }
     }
-    throw new RuntimeException('Python da instância indisponível. Verifique Python e bibliotecas no setup.');
+    throw new RuntimeException('Python da instância indisponível. Confira Configurações → Python e bibliotecas no painel Web.');
 }
 
 /**

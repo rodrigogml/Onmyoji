@@ -67,5 +67,5 @@ $daemonServiceLabels = ['telegram' => 'Gateway Telegram', 'gateway' => 'Gateway 
         <button type="button" class="primary-button" data-daemon-confirm data-portal-busy-button="keep-label"><span data-portal-busy-label aria-hidden="true"></span>Confirmar</button>
     </form>
 </dialog>
-<noscript><p class="form-fields">Ative o JavaScript para consultar e controlar o daemon por esta página. O setup continua disponível.</p></noscript>
+<noscript><p class="form-fields">Ative o JavaScript para consultar e controlar o daemon por esta página.</p></noscript>
 </div>

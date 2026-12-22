@@ -66,7 +66,7 @@ def test_integrations_menu_opens_btg_as_third_option(monkeypatch):
     btg_menu.assert_called_once_with(config)
 
 
-def test_integrations_menu_opens_vault_profiles_from_v_shortcut(monkeypatch, capsys):
+def test_deprecated_integrations_menu_does_not_manage_vaults_from_v_shortcut(monkeypatch, capsys):
     module = setup_module()
     config = mock_configuration()
     for integration in ("todoist", "omie", "btg", "eccovox", "forward_email", "notion", "aws", "mysql", "ssh", "bis2cmd", "bis10cmd", "google", "spotify"):
@@ -78,9 +78,10 @@ def test_integrations_menu_opens_vault_profiles_from_v_shortcut(monkeypatch, cap
 
     module.integrations_menu(config)
 
-    vault_profiles_menu.assert_called_once_with(config)
+    vault_profiles_menu.assert_not_called()
     output = capsys.readouterr().out
-    assert "V." in output and "INTEGRAÇÕES DISPONÍVEIS" in output
+    assert "V." not in output and "INTEGRAÇÕES DISPONÍVEIS" in output
+    assert "Opção inválida" in output
 
 
 def test_integrations_menu_opens_forward_email_as_sixth_option(monkeypatch):
@@ -103,12 +104,13 @@ def test_forward_email_removal_is_case_insensitive_and_returns_to_profile_list(m
     config = mock_configuration()
     data = {"profiles": {"mail": {"domain": "example.test"}}}
     config.forward_email.return_value = data
+    revision = module.profile_catalog_revision(data)
     answers = iter(["8", "ReMoVeR"])
     monkeypatch.setattr(module, "prompt", lambda _label: next(answers))
 
     module.manage_forward_email_profile(config, "mail")
 
-    config.save_forward_email.assert_called_once_with({"profiles": {}})
+    config.save_forward_email.assert_called_once_with({"profiles": {}}, expected_revision=revision)
     assert "Perfil Forward Email removido" in capsys.readouterr().out
 
 
@@ -131,12 +133,13 @@ def test_notion_removal_is_case_insensitive(monkeypatch, capsys):
     module = setup_module()
     config = mock_configuration()
     config.notion.return_value = {"profiles": {"workspace": {"readable_roots": []}}}
+    revision = module.profile_catalog_revision(config.notion.return_value)
     answers = iter(["8", "ReMoVeR"])
     monkeypatch.setattr(module, "prompt", lambda _label: next(answers))
 
     module.manage_notion_profile(config, "workspace")
 
-    config.save_notion.assert_called_once_with({"profiles": {}})
+    config.save_notion.assert_called_once_with({"profiles": {}}, expected_revision=revision)
     assert "Perfil Notion removido" in capsys.readouterr().out
 
 

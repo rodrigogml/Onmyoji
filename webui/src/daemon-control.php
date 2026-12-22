@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+const MEMORY_JOB_TIMEOUTS = ['memory_migrate' => 600, 'memory_prepare' => 2700, 'memory_rebuild' => 1200];
+
 function daemonControlCall(string $root, array $arguments, int $timeout = 12): array
 {
     $script = resolveOnmyojiPath($root, 'webui/daemon_status.py');
@@ -23,11 +25,15 @@ function daemonReadJob(string $root): ?array
     $job = is_string($raw) && strlen($raw) <= 4096 ? json_decode($raw, true, 8) : null;
     if (!is_array($job) || !is_string($job['id'] ?? null) || !preg_match('/\A[a-f0-9]{32}\z/', $job['id'])
         || !in_array($job['status'] ?? null, ['queued', 'running', 'success', 'error'], true)
-        || !in_array($job['action'] ?? null, ['start', 'stop', 'restart'], true)
+        || !in_array($job['action'] ?? null, ['start', 'stop', 'restart', ...array_keys(MEMORY_JOB_TIMEOUTS)], true)
+        || (isset(MEMORY_JOB_TIMEOUTS[$job['action']]) && (!is_string($job['revision'] ?? null)
+            || !preg_match('/\A[a-f0-9]{64}\z/', $job['revision'])))
         || !is_int($job['created'] ?? null) || !is_string($job['message'] ?? null)) {
         return null;
     }
-    if (in_array($job['status'], ['queued', 'running'], true) && time() - $job['created'] > 240) {
+    $timeout = $job['status'] === 'running' && isset(MEMORY_JOB_TIMEOUTS[$job['action']])
+        ? MEMORY_JOB_TIMEOUTS[$job['action']] + 60 : 240;
+    if (in_array($job['status'], ['queued', 'running'], true) && time() - $job['created'] > $timeout) {
         $job['status'] = 'error';
         $job['message'] = 'O controle excedeu o tempo esperado. Consulte o estado atual antes de tentar novamente.';
     }
@@ -51,11 +57,6 @@ function daemonStartControl(string $root, string $action): array
     if (!in_array($action, ['start', 'stop', 'restart'], true)) {
         throw new RuntimeException('Ação do daemon inválida.');
     }
-    $python = updateWindowsPython($root);
-    $php = realpath(PHP_BINARY);
-    if (!in_array(PHP_SAPI, ['cli', 'cli-server'], true) || $php === false) {
-        throw new RuntimeException('O PHP do painel não permite iniciar o controle independente. Use o setup.');
-    }
     $job = updateWithLock($root, static function () use ($root, $action): array {
         if (updateJobInProgress($root)) {
             throw new RuntimeException('Já existe uma operação do daemon ou atualização em andamento. Aguarde sua conclusão.');
@@ -73,15 +74,33 @@ function daemonStartControl(string $root, string $action): array
         daemonWriteJob($root, $job);
         return $job;
     });
+    return daemonLaunchJob($root, $job);
+}
+
+function daemonLaunchJob(string $root, array $job): array
+{
     try {
-        $result = updateProcess($root, [$python, '-B', '-I', '-X', 'utf8', $root . '/webui/daemon_launch.py', $php, $job['id']], 10);
+        $python = updateWindowsPython($root);
+        $php = realpath(PHP_BINARY);
+        if (!in_array(PHP_SAPI, ['cli', 'cli-server'], true) || $php === false) {
+            throw new RuntimeException('O PHP do painel não permite iniciar o controle independente.');
+        }
+        $launcher = resolveOnmyojiPath($root, 'webui/daemon_launch.py');
+        if ($launcher === null || !updateSamePath($launcher, realpath($root) . DIRECTORY_SEPARATOR . 'webui'
+                . DIRECTORY_SEPARATOR . 'daemon_launch.py')) {
+            throw new RuntimeException('O lançador independente não está disponível na instalação.');
+        }
+        $result = updateProcess($root, [$python, '-B', '-I', '-X', 'utf8', $launcher, $php, $job['id']], 10);
         if ($result['code'] !== 0) {
-            throw new RuntimeException('Não foi possível iniciar o controle independente. Use o setup ou tente novamente.');
+            throw new RuntimeException('Não foi possível iniciar o controle independente. Confira a instalação do painel e tente novamente.');
         }
     } catch (RuntimeException $error) {
-        $job['status'] = 'error';
-        $job['message'] = $error->getMessage();
-        daemonWriteJob($root, $job);
+        $current = daemonReadJob($root);
+        if (($current['id'] ?? null) === $job['id'] && $current['status'] === 'queued') {
+            $job['status'] = 'error';
+            $job['message'] = $error->getMessage();
+            daemonWriteJob($root, $job);
+        }
         throw $error;
     }
     return $job;
@@ -115,8 +134,10 @@ function handleDaemonApi(string $root, string $method, bool $secure): never
         if ($method === 'POST') {
             portalJson(['ok' => true, 'job' => daemonStartControl($root, $input['action'])], 202);
         }
+        $job = daemonReadJob($root);
+        unset($job['revision']);
         portalJson(['ok' => true, 'state' => daemonControlCall($root, ['--control-status']),
-            'job' => daemonReadJob($root), 'update_busy' => updateJobInProgress($root),
+            'job' => $job, 'update_busy' => updateJobInProgress($root),
             'recovery_pending' => updateWindowsReadRecovery($root) !== null]);
     } catch (RuntimeException $error) {
         portalJson(['ok' => false, 'message' => $error->getMessage()], $method === 'POST' ? 409 : 503);

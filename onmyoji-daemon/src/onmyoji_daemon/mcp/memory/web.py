@@ -9,7 +9,7 @@ import re
 import sqlite3
 import sys
 
-from ...state_layout import telegram_state_path
+from ...state_layout import StateLayoutError, telegram_state_path
 from ..configuration import McpConfiguration, McpConfigurationError, MemoryConfigurationConflict, memory_configuration_revision
 from ..reconciliation import McpReconciliationError
 from .store import MemoryStore, MemoryStoreError
@@ -72,14 +72,22 @@ def dispatch(config: McpConfiguration, action: str, form: dict) -> dict:
                 from .vector_runtime import installed
 
                 if not installed(config.root):
-                    raise McpConfigurationError("Prepare o modelo local no setup em MCP → Memória.")
+                    raise McpConfigurationError("Abra MCP → Memória → Configurações no painel Web e prepare a busca híbrida.")
         config.save_memory(document, expected_revision=revision)
         return _configuration(document)
 
     store = MemoryStore(config.root, project=None)
     if action == "vectors":
+        from .schema import inspect_memory
         from .vectors import status
 
+        snapshot = inspect_memory(config.root)
+        if snapshot.pending:
+            raise StateLayoutError("O catálogo exige migração.")
+        if snapshot.kind == "empty":
+            from .vector_runtime import installed
+
+            return {"installed": bool(installed(config.root)), "active": 0, "indexed": 0}
         return status(store)
     if action == "list":
         query, offset = form.get("query", ""), form.get("offset", 0)
@@ -131,6 +139,9 @@ def main() -> int:
     reads_configuration = args.action in {"status", "save"}
     try:
         result = {"ok": True, "data": dispatch(McpConfiguration(args.home), args.action, json.load(sys.stdin))}
+    except StateLayoutError:
+        result = {"ok": False, "error": {"code": "migration_required",
+                  "message": "Confira a migração da memória no painel Web em MCP → Memória."}}
     except (MemoryStoreError, MemoryConfigurationConflict, McpConfigurationError) as error:
         if isinstance(error, MemoryStoreError):
             code = error.code

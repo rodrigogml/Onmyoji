@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/python-operation.php';
 
-function handleMcpMemoryApi(string $root, string $method): never
+function handleMcpMemoryApi(string $root, string $method, bool $secure): never
 {
     if ($method !== 'POST') {
         header('Allow: POST');
@@ -25,12 +25,15 @@ function handleMcpMemoryApi(string $root, string $method): never
         portalJson(['ok' => false, 'code' => 'invalid_form', 'message' => 'Dados da memória inválidos.'], 400);
     }
     $csrf = $form['csrf'] ?? null;
-    if (!is_string($csrf) || !hash_equals($_SESSION['csrf'], $csrf)) {
+    $origin = ($secure ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? '');
+    if (!is_string($csrf) || $csrf === '' || !hash_equals($_SESSION['csrf'] ?? '', $csrf)
+        || ($_SERVER['HTTP_ORIGIN'] ?? $origin) !== $origin) {
         portalJson(['ok' => false, 'code' => 'invalid_csrf', 'message' => 'Sessão inválida. Recarregue a página.'], 403);
     }
     $action = $form['action'] ?? null;
     $fields = match ($action) {
-        'status', 'vectors' => [],
+        'status', 'vectors', 'maintenance' => [],
+        'migrate', 'prepare', 'rebuild' => ['revision', 'confirm'],
         'save' => ['enabled', 'max_results', 'revision', 'hybrid'],
         'list' => ['query', 'offset'],
         'get' => ['id'],
@@ -47,6 +50,25 @@ function handleMcpMemoryApi(string $root, string $method): never
     }
 
     session_write_close();
+    if (in_array($action, ['maintenance', 'migrate', 'prepare', 'rebuild'], true)) {
+        require_once __DIR__ . '/memory-maintenance.php';
+        $read = $action === 'maintenance';
+        if (array_diff(array_keys($form), ['action', 'csrf', ...$fields])
+            || (!$read && (($form['confirm'] ?? null) !== true || !is_string($form['revision'] ?? null)
+                || !preg_match('/\A[a-f0-9]{64}\z/', $form['revision'])))) {
+            portalJson(['ok' => false, 'code' => 'invalid_form', 'message' => 'Revise a prévia e confirme a operação.'], 400);
+        }
+        try {
+            if (!$read) {
+                ignore_user_abort(true);
+            }
+            $data = $read ? memoryMaintenanceStatus($root) : memoryStartMaintenance($root, $action, $form['revision']);
+            portalJson(['ok' => true, 'data' => $data], $read ? 200 : 202);
+        } catch (RuntimeException $error) {
+            portalJson(['ok' => false, 'code' => $read ? 'unavailable' : 'maintenance_conflict',
+                'message' => $error->getMessage()], $read ? 503 : 409);
+        }
+    }
     if (in_array($action, ['save', 'create', 'revise', 'revoke', 'restore', 'delete'], true)) {
         ignore_user_abort(true);
     }
@@ -57,7 +79,7 @@ function handleMcpMemoryApi(string $root, string $method): never
             maxOutputBytes: 384 * 1024);
     } catch (WebPythonOperationException $error) {
         $status = match ($error->reason) {
-            'stale_revision', 'duplicate_condition' => 409,
+            'stale_revision', 'duplicate_condition', 'migration_required' => 409,
             'not_found' => 404,
             'invalid_form' => 400,
             'invalid_config', 'invalid_id', 'invalid_query', 'invalid_applies_when', 'invalid_instruction', 'invalid_keywords', 'invalid_version', 'invalid_scope' => 422,

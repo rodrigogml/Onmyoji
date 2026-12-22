@@ -230,21 +230,23 @@ def main() -> int:
             action = run_session(ROOT, php, Path(session) / "stop")
     except SetupPreparationCancelled as error:
         print(error)
-        print(f"Para continuar em {ROOT}, execute python -B setupOnmyoji.py.")
+        print(f"Para concluir a instalação pelo console deprecado em {ROOT}, execute python -B setupOnmyoji.py.")
         return CONTINUE_CONSOLE
     except KeyboardInterrupt:
         action = "cancelled"
     except (SetupLaunchError, OSError) as error:
         print(f"Falha no assistente web: {error}", file=sys.stderr)
-        print(f"Para continuar pelo console em {ROOT}, execute python -B setupOnmyoji.py.", file=sys.stderr)
+        print(f"Para concluir a instalação pelo console deprecado em {ROOT}, execute python -B setupOnmyoji.py.", file=sys.stderr)
         return 1
 
     print("Servidor do assistente encerrado.")
     if action == "console":
-        print(f"Para continuar em {ROOT}, execute python -B setupOnmyoji.py.")
+        print(f"Para concluir a instalação pelo console deprecado em {ROOT}, execute python -B setupOnmyoji.py.")
         return CONTINUE_CONSOLE
     if action == "cancelled":
-        print(f"Para retomar em {ROOT}, execute python -B webui/start_setup.py ou python -B setupOnmyoji.py.")
+        print(f"Para retomar a instalação em {ROOT}, execute python -B webui/start_setup.py.")
+    if action == "installed":
+        print("Para administrar a instância no painel Web, execute python -B webui/start.py.")
     return 0
 
 

@@ -99,7 +99,7 @@ $dialog($id, $name === null ? 'Adicionar perfil' : 'Editar perfil · ' . $name,
                             <option value="<?= $escape($installationId) ?>"<?= $installationId === $selected ? ' selected' : '' ?>><?= $escape($label) ?></option>
                         <?php endforeach; ?>
                     </select>
-                    <small class="form-field-hint">Para autorizar outro cliente, abra <strong>3. Instalações para a WebUI</strong> no setup do MCP pelo terminal.</small>
+                    <small class="form-field-hint">Para instalar outro cliente, use <code>python -B onmyoji-daemon/setupMcp.py --action install-<?= $bis10 ? 'bis10cmd' : 'bis2cmd' ?></code> na instância.</small>
                     <?php if ($bis10) : ?><small class="form-field-hint">O diretório deve conter a pasta libs.</small><?php endif; ?>
                 </label>
             </div>

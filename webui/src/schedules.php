@@ -89,14 +89,14 @@ function readSchedulerService(string $root): array
     } elseif ($result['state'] === 'failed') {
         $error = strtolower((string) ($status['last_error'] ?? ''));
         $result['diagnostic'] = match (true) {
-            str_contains($error, 'no module named') => 'Faltam dependências no Python do daemon. Verifique o runtime no setup.',
+            str_contains($error, 'no module named') => 'Faltam dependências no Python do daemon. Confira Configurações → Python e bibliotecas.',
             str_contains($error, 'workspace'), str_contains($error, 'project_directory'), str_contains($error, 'onmyoji-system.toml') =>
                 'Verifique se o workspace do daemon existe e fica fora da pasta da instância.',
             str_contains($error, 'did not become ready'), str_contains($error, 'timed out') =>
                 'O processo demorou a responder ao daemon. Consulte o log do agendador antes de tentar novamente.',
             str_contains($error, 'sqlite'), str_contains($error, 'permission'), str_contains($error, 'acesso negado') =>
                 'O agendador teve uma falha de acesso. Confira permissões e o histórico local no log do serviço.',
-            str_contains($error, 'inválido'), str_contains($error, 'tomldecodeerror') => 'Confira o arquivo de configuração do agendador no setup.',
+            str_contains($error, 'inválido'), str_contains($error, 'tomldecodeerror') => 'Confira a configuração do agendador na instância.',
             default => 'A inicialização falhou. Consulte o log do agendador no daemon para ver o erro registrado.',
         };
     } elseif ($result['state'] === 'running') {

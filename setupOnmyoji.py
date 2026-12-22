@@ -721,7 +721,7 @@ def _resume_updated_daemon(root: Path, *, use_sudo: bool = False) -> tuple[bool,
 
 
 def _startup_layout(root: Path, *, interactive: bool) -> tuple[bool, str]:
-    """Oferece a parada só no console aberto pelo operador após uma atualização manual."""
+    """Compatibilidade da instalação inicial e de retomadas internas da atualização."""
     try:
         with initial_installation_lock(root):
             if interactive:
@@ -729,7 +729,7 @@ def _startup_layout(root: Path, *, interactive: bool) -> tuple[bool, str]:
             return verify_state_layout(root)
     except MemoryMigrationBlocked:
         if not interactive or daemon_management.supervised_caller(root):
-            return False, "Abra o setup em um terminal independente para atualizar a memória."
+            return False, "No painel Web, abra MCP → Memória para revisar a migração."
 
     flow_heading("Atualização da memória")
     note("A versão instalada precisa converter o banco de instruções. A parada interrompe as atividades do daemon.")
@@ -755,7 +755,7 @@ def _startup_layout(root: Path, *, interactive: bool) -> tuple[bool, str]:
         note("Criando o backup e validando a migração da memória...")
         migrated, message = verify_state_layout(root)
         if not migrated:
-            return False, message + " O daemon permanece parado. Corrija a falha e reabra o setup."
+            return False, message + " O daemon permanece parado. Confira a migração no painel Web."
     started, detail = _resume_updated_daemon(root, use_sudo=authorized)
     if not started:
         return False, "Memória migrada. Confira a inicialização do daemon. " + detail
@@ -2571,7 +2571,7 @@ def cloudflare_catalog_menu(root: Path) -> None:
             result(False, str(error))
 
 
-def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
+def daemon_menu(root: Path, *, cloudflare: bool = False, install_only: bool = False) -> bool | None:
     project = root / "onmyoji-daemon"
     script = project / "setupDaemon.py"
     if not script.is_file():
@@ -3997,6 +3997,9 @@ def daemon_menu(root: Path, *, cloudflare: bool = False) -> None:
         if confirmation == "desinstalar": lifecycle("remove-instance")
         else: result(False, "Desinstalação cancelada; a confirmação deve ser exatamente desinstalar.")
 
+    if install_only:
+        return install_daemon()
+
     if cloudflare:
         cloudflare_menu()
         return
@@ -4123,16 +4126,67 @@ def menu(skills: list[Skill], root: Path) -> int:
         else: alert("Opção inválida. Escolha uma das alternativas ou cancele.")
 
 
+CONSOLE_NOTICE = "Console deprecado. Uso restrito à instalação do Shikigami."
+WEB_ADMIN = ("A interface padrão de administração é o painel Web. Execute python -B webui/start.py na instância. "
+             "Para criar a primeira conta administrativa, use python -B webui/start_setup.py.")
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(); parser.add_argument("--action", choices=["menu", "list", "enable", "disable", "configure", "status"], default="menu"); parser.add_argument("--skill"); parser.add_argument("--json", action="store_true"); parser.add_argument("--dedicated-phase", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--dedicated-menu", choices=["diagnostics", "git", "python", "codex", "keepass", "cloudflare", "mcp"], help=argparse.SUPPRESS); parser.add_argument("--dedicated-checks", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--resume-after-update", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--restart-daemon-after-update", action="store_true", help=argparse.SUPPRESS); parser.add_argument("--update-service-sudo", action="store_true", help=argparse.SUPPRESS); args = parser.parse_args()
-    ordinary_menu = args.action == "menu" and not (
-        args.json or args.dedicated_phase or args.dedicated_menu or args.dedicated_checks
-        or args.resume_after_update or args.restart_daemon_after_update)
+    parser = argparse.ArgumentParser(description=CONSOLE_NOTICE + " " + WEB_ADMIN)
+    parser.add_argument("--action", choices=["menu", "list", "enable", "disable", "configure", "status"], default="menu")
+    parser.add_argument("--skill")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--install-daemon", action="store_true", help="Concluir a instalação local do daemon")
+    parser.add_argument("--dedicated-phase", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--dedicated-menu", choices=["diagnostics", "git", "python", "codex", "keepass", "cloudflare", "mcp"], help=argparse.SUPPRESS)
+    parser.add_argument("--dedicated-checks", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--resume-after-update", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--restart-daemon-after-update", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--update-service-sudo", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    internal = args.dedicated_phase or args.dedicated_checks or args.resume_after_update or args.restart_daemon_after_update
+    ordinary_menu = args.action == "menu" and not (args.json or args.dedicated_menu or internal)
+    if args.install_daemon and not ordinary_menu:
+        parser.error("Use --install-daemon separadamente.")
+    # Abrir um atalho administrativo antigo nunca deve migrar dados ou parar serviços.
+    try:
+        installed = load_system(ROOT)["shikigami_installed"]
+    except OSError:
+        message = "Não foi possível consultar a instalação. " + WEB_ADMIN
+        if args.json:
+            print(json.dumps({"ok": False, "error": {"code": "system_configuration_failed", "message": message}}))
+        else:
+            result(False, message)
+        return 2
+    if not internal and (args.action == "menu" or args.action == "configure" and not args.json):
+        if args.install_daemon:
+            note(CONSOLE_NOTICE)
+            if not installed:
+                result(False, "Conclua primeiro a instalação pelo assistente Web com python -B webui/start_setup.py.")
+                return 2
+            if daemon_management.is_installed(ROOT) and daemon_management.runtime_ready(ROOT):
+                note("O daemon já está instalado. " + WEB_ADMIN)
+                return 0
+            if prompt("Preparar o daemon e instalar os componentes necessários? [s/N]: ").strip().casefold() not in {"s", "sim"}:
+                return 0
+            return 0 if daemon_menu(ROOT, install_only=True) else 2
+        if installed or args.dedicated_menu:
+            guide = CONSOLE_NOTICE + " " + WEB_ADMIN + " Para migrar instruções, abra MCP → Memória."
+            if args.json:
+                print(json.dumps({"ok": True, "deprecated": True, "message": guide}, ensure_ascii=False))
+            else:
+                note(guide)
+            return 0
     if ordinary_menu:
         opening_logo()
+        note(CONSOLE_NOTICE)
     try:
-        migrated, migration_message = _startup_layout(
-            ROOT, interactive=bool(ordinary_menu and sys.stdin and sys.stdin.isatty()))
+        if installed and not internal:
+            # Consultas e comandos de skills não autorizam uma conversão de memória.
+            migrated, migration_message = True, ""
+        else:
+            migrated, migration_message = _startup_layout(
+                ROOT, interactive=bool(ordinary_menu and sys.stdin and sys.stdin.isatty()))
     except (InitialSetupError, OSError, subprocess.SubprocessError, EOFError) as error:
         migrated, migration_message = False, str(error)
     if not migrated:
@@ -4179,22 +4233,14 @@ def main() -> int:
             return 2
         print(json.dumps(shikigami_diagnostics(ROOT), ensure_ascii=False))
         return 0
-    if args.dedicated_menu:
-        if not dedicated_child_profile(ROOT): result(False, "O menu dedicado exige a conta Linux registrada."); return 2
-        if args.dedicated_menu == "diagnostics": diagnostics_menu(ROOT)
-        elif args.dedicated_menu == "git": git_menu(ROOT)
-        elif args.dedicated_menu == "python": python_menu(ROOT)
-        elif args.dedicated_menu == "codex": codex_menu(ROOT)
-        elif args.dedicated_menu == "keepass": return 0 if launch_keepass_menu(ROOT) else 2
-        elif args.dedicated_menu == "cloudflare": daemon_menu(ROOT, cloudflare=True)
-        else: return 0 if launch_mcp_menu(ROOT) else 2
+    if args.action == "menu":
+        note(WEB_ADMIN)
         return 0
     skills = initial_skills(ROOT); conflicts = conflicting_skill_ids(skills); by_id = {skill.identifier: skill for skill in skills if skill.identifier not in conflicts}
     initialized, initialization_message = ensure_skill_state(ROOT, skills)
     if not initialized:
         result(False, initialization_message)
         return 2
-    if args.action == "menu": return menu(skills, ROOT)
     if args.action == "list":
         enabled = enabled_ids(ROOT, skills)
         values = [{"id": skill.identifier, "title": skill.title, "enabled": skill.identifier in enabled, "description": skill.description, "conflict": skill.identifier in conflicts} for skill in skills]

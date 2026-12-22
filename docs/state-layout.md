@@ -16,7 +16,7 @@ O Codex usa `state/sessions/codex/` para o seu armazenamento nativo. Cada MiniAp
 
 O atualizador migra a instalação com o daemon parado. Ele verifica os destinos antes de mover, mantém juntos os componentes conhecidos do SQLite e preserva as duas origens se houver conflito. Uma instalação que encontrar estado legado pede a migração antes de abrir um segundo banco ou runtime. A atualização pode ser repetida quando o conflito for resolvido.
 
-Se o PHP legado estiver em execução no Windows e bloquear a mudança da pasta, encerre o painel que usa esse executável e conclua a atualização pelo setup no terminal.
+Se o PHP legado estiver em execução no Windows e bloquear a mudança da pasta, encerre o painel que usa esse executável. Reabra o painel com um PHP compatível fora da pasta antiga e conclua a atualização em **Atualização do sistema**.
 
 | Recurso | Caminho |
 | --- | --- |
@@ -37,10 +37,12 @@ Ao adicionar um gravador operacional, use `state_path()` em `onmyoji_daemon.stat
 
 ## Versão do banco de memória
 
-Os atualizadores Web e o setup conferem o esquema SQLite da memória mesmo quando o layout dos diretórios já está atualizado. Uma base nova é criada no primeiro acesso. O serviço recusa a abertura de um esquema legado ou desconhecido.
+A atualização pela Web e a instalação conferem o esquema SQLite mesmo com o layout de diretórios atualizado. Uma base nova é criada no primeiro acesso ao catálogo. O serviço recusa a abertura de um esquema legado ou desconhecido.
+
+Depois de uma atualização manual do código, o painel **MCP → Memória** oferece a migração assistida. A consulta não inicializa o banco. O assistente pode transferir a pasta antiga da memória de `configs/mcp/memory/` para `state/mcp/memory/` com o serviço parado. Se as duas existirem, ele preserva ambas e interrompe o procedimento. A fila temporária em `tmp/web-ui/update/daemon-job.json` compartilha a trava de operação do painel com o controle do daemon e as atualizações. A tarefa registra a fase e o resultado sem copiar o texto das instruções.
 
 Com o daemon parado, a migração copia a base original, incluindo as páginas do WAL, para `state/mcp/memory/instructions-before-v1-<identificador>.sqlite3`. A atualização verifica a integridade, preserva IDs e textos e recria o índice de busca. As regras anteriores recebem escopo global e origem legada, sem inventar a data de criação. Uma falha reverte a transação.
 
-A [busca híbrida](../onmyoji-daemon/docs/mcp-memory.md#busca-híbrida-local) armazena vetores derivados na tabela `instruction_vectors` de `instructions.sqlite3`. Cada linha acompanha uma versão de regra e um modelo. Os vetores recebem a mesma proteção do texto. É possível reconstruí-los pelo setup. A preparação valida os downloads em `tmp/memory-install/` e publica o pacote em `state/mcp/memory/encoder/` por meio de `installed.json`. Os arquivos do modelo são independentes dos dados da instância.
+A [busca híbrida](../onmyoji-daemon/docs/mcp-memory.md#busca-híbrida-local) armazena vetores derivados na tabela `instruction_vectors` de `instructions.sqlite3`. Cada linha acompanha uma versão de regra e um modelo. Os vetores recebem a mesma proteção do texto. Use **MCP → Memória → Configurações → Reconstruir índice** para gerá-los novamente. A preparação valida os downloads em `tmp/memory-install/` e publica o pacote em `state/mcp/memory/encoder/` por meio de `installed.json`. Os arquivos do modelo são independentes dos dados da instância.
 
-Para recuperação, mantenha o daemon e os clientes da memória parados. Preserve a base atual com seus arquivos auxiliares em outro diretório privado. Restaure uma cópia íntegra do backup como `instructions.sqlite3`, sem misturar arquivos WAL ou SHM de versões diferentes. Execute o setup correspondente à versão que vai usar. O backup contém o conhecimento anterior à atualização e deve receber a mesma proteção do banco original.
+Para recuperação, mantenha o daemon e os clientes da memória parados. Preserve a base atual com seus arquivos auxiliares em outro diretório privado. Restaure uma cópia íntegra do backup como `instructions.sqlite3`, sem misturar arquivos WAL ou SHM de versões diferentes. Confira a versão do banco no painel Web antes de retomar o daemon. O backup contém o conhecimento anterior à atualização e deve receber a mesma proteção do banco original.

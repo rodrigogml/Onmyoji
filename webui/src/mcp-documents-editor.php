@@ -64,7 +64,7 @@ $toggle = static function (string $key, string $label) use ($profile, $escape): 
             <div class="mcp-profile-editor-grid">
                 <?php $executable('ghostscript_path', 'Ghostscript'); $executable('verapdf_path', 'veraPDF'); ?>
             </div>
-            <small class="form-field-hint">Para definir outro executável, use o setup local.</small>
+            <small class="form-field-hint">Selecione um executável disponível na instalação local.</small>
             <label class="form-field"><span>Arquivo de perfil ICC (opcional)</span>
                 <input name="icc_profile_path" type="text" maxlength="2048" value="<?= $escape($profile['icc_profile_path']) ?>" spellcheck="false">
                 <small class="form-field-hint">Use um arquivo existente no workspace ou em configs/mcp/pdf/resources.</small>
@@ -93,7 +93,7 @@ $toggle = static function (string $key, string $label) use ($profile, $escape): 
         <summary>Executável, idiomas e modelos</summary>
         <div class="mcp-profile-section-fields">
             <?php $executable('tesseract_path', 'Tesseract'); ?>
-            <small class="form-field-hint">Para definir outro executável, use o setup local.</small>
+            <small class="form-field-hint">Selecione um executável disponível na instalação local.</small>
             <label class="form-field"><span>Pasta de idiomas do Tesseract (opcional)</span>
                 <input name="tessdata_dir" type="text" maxlength="2048" value="<?= $escape($profile['tessdata_dir']) ?>" spellcheck="false">
                 <small class="form-field-hint">Informe o caminho absoluto ou deixe em branco para usar a pasta padrão.</small>

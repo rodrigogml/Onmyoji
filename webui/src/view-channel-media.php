@@ -28,7 +28,7 @@ $channelMediaTitles = [
             <p>Perfil KeePass <strong><?= $escape($telegram['vault_profile'] ?: 'Não configurado') ?></strong></p>
             <p>Entrada do token <strong><?= $escape($telegram['token_entry'] ?: 'Não configurada') ?></strong></p>
             <p>TOTP <strong><?= $telegram['totp_enabled'] ? 'Habilitado' : 'Desabilitado' ?></strong></p>
-            <p>Use <strong>Daemon → Telegram</strong> no setup da instância para alterar as credenciais do bot, as permissões e o TOTP.</p>
+            <p>Esta tela permite consultar o vínculo do bot. As credenciais, as permissões e o TOTP ainda exigem configuração local da instância.</p>
         </div>
         <footer class="form-footer">
             <form method="post" action="<?= $escape($sectionUrl($section)) ?>" data-portal-form data-portal-pending="Salvando configuração…">

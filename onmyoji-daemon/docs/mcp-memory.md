@@ -4,11 +4,15 @@ O Onmyōji mantém instruções reutilizáveis globais e de projeto. O agente co
 
 ## Atualização e armazenamento
 
-Após atualizar o código, abra o setup da versão publicada em um terminal independente. Se reconhecer o esquema antigo com o daemon em execução, o menu oferece parar, migrar e retomar o serviço. Termine as tarefas em andamento antes de confirmar. Enter ou X cancela. Se o daemon já estiver parado, ele permanece parado. Em modo não interativo, pare o daemon antes de executar a atualização.
+Após uma atualização manual do código, abra **Configurações → MCP → Memória** no painel Web. Se o banco for antigo, todas as abas dão acesso a **Revisar migração**. Confira a contagem das instruções e o estado do daemon. Cancele com **Esc** ou **Cancelar** para manter tudo como está.
+
+Se o daemon estiver ativo, termine as tarefas, garanta o acesso ao painel local e confirme **Parar, migrar e retomar**. A parada pode suspender o acesso remoto. A retomada exige que a migração tenha sido validada. Se o daemon já estiver parado ou ausente, **Migrar memória** mantém essa condição. Se o banco ou o processo mudar depois da prévia, atualize a página antes de confirmar novamente.
+
+O assistente continua trabalhando se você sair da página. Volte a **Memória** para ver o resultado. Em caso de falha após a parada, confira o aviso e o estado em **Serviços → Daemon**. Resolva a pendência e valide o banco antes de iniciar o daemon. Se a migração já foi validada e só a retomada falhou, basta verificar a partida do daemon.
 
 A [migração](../../docs/state-layout.md) verifica a base, cria um backup do formato anterior e preserva os identificadores e textos. As instruções antigas ficam disponíveis como regras globais de origem legada.
 
-O setup e a aba **Configurações** de **MCP → Memória** controlam a habilitação e o limite padrão de 1 a 50 resultados. Desativar a memória geral invalida a geração de captura. A reativação começa com novas entradas. A política de aprendizado, a fila, as métricas e as sugestões ficam na base do Gateway. As regras, versões e recibos de aplicação ficam em `state/mcp/memory/instructions.sqlite3`.
+A aba **Configurações** de **MCP → Memória** controla a habilitação e o limite padrão de 1 a 50 resultados. Desativar a memória geral invalida a geração de captura. A reativação começa com novas entradas. A política de aprendizado, a fila, as métricas e as sugestões ficam na base do Gateway. As regras, versões e recibos de aplicação ficam em `state/mcp/memory/instructions.sqlite3`.
 
 A interface de consulta preserva `id`, `applies_when`, `instruction` e `keywords`. O serviço mantém origem, evidência, versão, datas e estado. Condições normalizadas são únicas por escopo. A exceção de um projeto prevalece sobre a condição global idêntica. O índice textual, a invalidação do vetor anterior, o histórico e a instrução mudam na mesma transação. A revogação é reversível e a exclusão administrativa definitiva remove também o histórico da regra.
 
@@ -45,9 +49,9 @@ A aba **Memórias** permite consultar, criar, editar, mudar o escopo, desativar,
 
 ## Busca híbrida local
 
-No **setup → MCP → Memória**, escolha **4. Preparar e ativar busca híbrida local**. Confirme o download de aproximadamente 135 MB de modelo e tokenizador, além das bibliotecas de CPU. A preparação valida tamanho e SHA-256 dos arquivos, executa um teste isolado de inferência e consulta e constrói os vetores das regras ativas. O estado de habilitação do MCP permanece como estava. A operação requer Python e SQLite compatíveis com extensões nativas e pacotes binários para a plataforma.
+Em **MCP → Memória → Configurações**, escolha **Preparar e ativar busca híbrida**. Confirme o download de aproximadamente 135 MB de modelo e tokenizador, além das bibliotecas de CPU. A preparação valida tamanho e SHA-256 dos arquivos, executa um teste isolado de inferência e consulta e constrói os vetores das regras ativas. O estado de habilitação do MCP permanece como estava. A operação requer Python e SQLite compatíveis com extensões nativas e pacotes binários para a plataforma.
 
-A opção **5** alterna entre busca híbrida e textual. A opção **6** reconstrói o índice sem alterar as regras. O painel **MCP → Memória → Configurações** mostra a cobertura do índice e permite alternar a busca depois da instalação. Desativar a opção preserva os arquivos locais. O setup é o único ponto de download do modelo em operação normal.
+O painel mostra quantas instruções ativas têm vetor. O controle **Busca híbrida local** alterna entre busca híbrida e textual. Desativar a busca híbrida preserva os arquivos locais. **Reconstruir índice** usa o modelo instalado e mantém as configurações. **Reinstalar e ativar modelo** solicita uma nova confirmação de download. O painel só grava a ativação depois do teste do modelo e da conferência do índice.
 
 O codificador [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) usa a [versão ONNX quantizada](https://huggingface.co/Xenova/multilingual-e5-small/tree/main/onnx) com 384 componentes. A consulta usa o prefixo `query:` e a regra recebe `passage:` com condição, instrução e termos. O modelo recebe até 512 tokens. O armazenamento e a comparação dos vetores ocorrem localmente. A extração de aprendizado continua sendo uma chamada independente ao modelo auxiliar do Codex.
 

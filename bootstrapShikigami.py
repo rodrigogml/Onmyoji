@@ -263,17 +263,17 @@ def run_web_setup(instance_directory: Path) -> int:
 def show_setup_resume(instance_directory: Path, output: Callable[[str], None]) -> None:
     """Exibe como retomar a configuração em uma instância já criada."""
     output(f"Para retomar, abra o terminal em {instance_directory} e execute:")
-    output("  Console: python -B setupOnmyoji.py")
-    output("  Navegador: python -B webui/start_setup.py")
+    output("  Web (padrão) — python -B webui/start_setup.py")
+    output("  Console deprecado (somente instalação) — python -B setupOnmyoji.py")
 
 
 def choose_setup(instance_directory: Path, ask: Callable[[str], str], output: Callable[[str], None]) -> int:
     """Oferece os dois assistentes após preparar a instância."""
     output(f"\nInstância criada em {instance_directory}.")
     while True:
-        output("  1. Continuar pelo console\n  2. Continuar no navegador\n  X. Configurar mais tarde")
+        output("  1. Console deprecado (somente instalação)\n  2. Continuar no navegador (Web, padrão)\n  X. Configurar mais tarde")
         try:
-            choice = ask(Ui.text("› Opção [1]: ", Ui.violet, Ui.bold)).strip().casefold() or "1"
+            choice = ask(Ui.text("› Opção [2]: ", Ui.violet, Ui.bold)).strip().casefold() or "2"
         except (EOFError, KeyboardInterrupt):
             choice = "x"
         if choice == "x":
@@ -292,14 +292,14 @@ def choose_setup(instance_directory: Path, ask: Callable[[str], str], output: Ca
                 if web_status == 0:
                     return 0
                 if web_status == SETUP_WEB_CONTINUE_CONSOLE:
-                    output("Continue pelo console ou escolha o navegador novamente.")
+                    output("Escolha 1 para continuar a instalação pelo console deprecado ou 2 para reabrir a Web.")
                     continue
             except KeyboardInterrupt:
                 show_setup_resume(instance_directory, output)
                 return 0
             except BootstrapError as error:
                 output(str(error))
-            output("O assistente web foi encerrado com erro. Você pode continuar pelo console.")
+            output("O assistente Web foi encerrado com erro. Tente novamente ou use o console deprecado para concluir a instalação.")
             continue
         output("Escolha 1, 2 ou X.")
 

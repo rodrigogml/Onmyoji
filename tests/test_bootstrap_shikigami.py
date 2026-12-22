@@ -175,7 +175,7 @@ class BootstrapShikigamiTests(unittest.TestCase):
         create.assert_not_called()
         self.assertIn("Instalação cancelada.", output[-1])
 
-    def test_interactive_defaults_to_console_after_creating_the_instance(self) -> None:
+    def test_interactive_defaults_to_web_after_creating_the_instance(self) -> None:
         answers = iter(["Tsuki", "", "", "", "", "", "s", ""])
         prompts: list[str] = []
 
@@ -183,12 +183,12 @@ class BootstrapShikigamiTests(unittest.TestCase):
             prompts.append(prompt)
             return next(answers)
 
-        with patch.object(MODULE, "create_instance") as create, patch.object(MODULE, "clear_screen") as clear, patch.object(MODULE, "run_instance_setup", return_value=0) as setup:
+        with patch.object(MODULE, "create_instance") as create, patch.object(MODULE, "run_instance_setup") as console, patch.object(MODULE, "run_web_setup", return_value=0) as setup:
             result = MODULE.interactive(ask, lambda _message: None)
         self.assertEqual(result, 0)
-        self.assertIn("Opção [1]:", prompts[-1])
+        self.assertIn("Opção [2]:", prompts[-1])
         create.assert_called_once()
-        clear.assert_called_once()
+        console.assert_not_called()
         setup.assert_called_once_with(Path.cwd() / "Shikigami-Tsuki")
 
     def test_interactive_leaves_created_instance_to_resume_later(self) -> None:
@@ -200,7 +200,8 @@ class BootstrapShikigamiTests(unittest.TestCase):
         create.assert_called_once()
         console.assert_not_called()
         web.assert_not_called()
-        self.assertIn("python -B webui/start_setup.py", output[-1])
+        self.assertIn("python -B webui/start_setup.py", output[-2])
+        self.assertIn("Console deprecado (somente instalação)", output[-1])
 
     def test_web_failure_returns_to_channel_choice_without_recreating_the_instance(self) -> None:
         answers = iter(["Tsuki", "", "", "", "", "", "s", "2", "1"])
@@ -215,14 +216,14 @@ class BootstrapShikigamiTests(unittest.TestCase):
         self.assertTrue(any("encerrado com erro" in message for message in output))
 
     def test_web_console_handoff_preserves_the_instance_and_reports_the_requested_channel(self) -> None:
-        answers = iter(["2", ""])
+        answers = iter(["2", "1"])
         output: list[str] = []
         instance = Path.cwd()
         with patch.object(MODULE, "clear_screen"), patch.object(MODULE, "run_instance_setup", return_value=0) as console, patch.object(MODULE, "run_web_setup", return_value=MODULE.SETUP_WEB_CONTINUE_CONSOLE):
             result = MODULE.choose_setup(instance, lambda _prompt: next(answers), output.append)
         self.assertEqual(result, 0)
         console.assert_called_once_with(instance)
-        self.assertIn("Continue pelo console ou escolha o navegador novamente.", output)
+        self.assertTrue(any("console deprecado" in line and "reabrir a Web" in line for line in output))
 
     def test_run_instance_setup_uses_the_bootstrap_python_and_instance_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -57,6 +57,7 @@ def test_bis_profiles_authenticate_without_exposing_or_modifying_vaults(profile_
     assert 'name="installation_id"' not in empty
     status, _, empty = open_panel(browser, base, path)
     assert status == 200 and "Instalações para a WebUI" in empty
+    assert f"setupMcp.py --action install-{integration}" in empty
     assert f'id="mcp-{integration}-add-form"' not in empty
     _seed_client(tmp_path, integration)
     config = McpConfiguration(tmp_path)

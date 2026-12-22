@@ -22,16 +22,24 @@ try {
             'start' => 'Iniciando e verificando o daemon…',
             'stop' => 'Parando e verificando o daemon…',
             'restart' => 'Reiniciando e verificando a nova execução…',
+            'memory_migrate', 'memory_prepare', 'memory_rebuild' => 'Conferindo a prévia da memória…',
         };
         daemonWriteJob($root, $job);
-        $result = daemonControlCall($root, ['--action', $job['action']], 180);
+        if (isset(MEMORY_JOB_TIMEOUTS[$job['action']])) {
+            require_once __DIR__ . '/src/memory-maintenance.php';
+            $result = memoryMaintenanceCall($root, $job);
+        } else {
+            $result = daemonControlCall($root, ['--action', $job['action']], 180);
+        }
         $job['status'] = ($result['ok'] ?? false) === true ? 'success' : 'error';
         $job['message'] = $result['message'] ?? 'O controle não confirmou a operação. Consulte o estado atual.';
         $job['finished'] = time();
         daemonWriteJob($root, $job);
     });
 } catch (Throwable $error) {
-    if (($job['id'] ?? null) === $id) {
+    $current = daemonReadJob($root);
+    if (($job['id'] ?? null) === $id && ($current['id'] ?? null) === $id
+        && in_array($current['status'], ['queued', 'running'], true)) {
         $job['status'] = 'error';
         $job['message'] = $error instanceof RuntimeException ? $error->getMessage() : 'O controle falhou. Consulte o estado atual e os logs locais.';
         $job['finished'] = time();

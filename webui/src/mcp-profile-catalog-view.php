@@ -88,7 +88,7 @@ $editor = static function (?array $profile = null) use ($dialog, $fields, $rende
                 <label class="form-field"><span>Porta de retorno local</span>
                     <input type="number" name="callback_port" inputmode="numeric" min="1024" max="65535"
                            value="<?= $escape($profile['callback_port'] ?? 8888) ?>" required>
-                    <small class="form-field-hint">Usada pelo configurador no terminal. A autorização na Web UI usa o host de Callbacks.</small>
+                    <small class="form-field-hint">Porta local preservada para instalações anteriores. A autorização na Web usa o host de Callbacks.</small>
                 </label>
             <?php elseif ($section === 'mcp-forward-email') : ?>
                 <label class="form-field"><span>Domínio padrão (opcional)</span>
@@ -140,7 +140,7 @@ $editor = static function (?array $profile = null) use ($dialog, $fields, $rende
                             <option value="<?= $escape($cliPath) ?>" selected><?= $escape($cliPath) ?></option>
                         <?php endif; ?>
                     </select>
-                    <small class="form-field-hint">Para usar um caminho personalizado, configure-o no setup pelo terminal.</small>
+                    <small class="form-field-hint">O painel usa o AWS CLI do PATH da instância e preserva caminhos personalizados já instalados.</small>
                 </label>
                 <?php
                 $renderRoots('readable_roots', 'Pastas autorizadas para leitura', $profile['readable_roots'] ?? [],
@@ -247,8 +247,8 @@ $renderContentPanel($section . '-profiles', $catalogIcon, 'Perfis ' . $catalogLa
         <?php return;
     endif;
     if ($needsInstallation) : ?>
-        <div class="form-fields"><p>Antes de adicionar perfis, autorize o cliente Java no setup do <?= $escape($catalogLabel) ?>
-            pelo terminal em <strong>3. Instalações para a WebUI</strong>.</p></div>
+        <div class="form-fields"><p>Antes de adicionar perfis, autorize o cliente Java em <strong>Instalações para a WebUI</strong>.
+            Na pasta da instância, use <code>python -B onmyoji-daemon/setupMcp.py --action install-<?= $section === 'mcp-bis10cmd' ? 'bis10cmd' : 'bis2cmd' ?></code>.</p></div>
     <?php elseif ($profiles === []) : ?>
         <div class="form-fields"><p>Adicione um perfil para vincular <?= $escape($catalogLabel) ?> ao MCP.</p></div>
     <?php else :

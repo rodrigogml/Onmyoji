@@ -1,5 +1,7 @@
 # Interface dos scripts de setup
 
+A interface padrão é o painel Web. O console está **deprecado** e fica restrito à instalação inicial, inclusive às etapas que exigem acesso local. O bootstrap conserva a numeração dos dois canais e usa **2. Continuar no navegador** como padrão. Novos fluxos de administração e manutenção devem estar disponíveis na Web.
+
 Esta convenção define a apresentação e a interação dos scripts de setup do Onmyōji. Ela existe para que a navegação continue previsível mesmo quando uma configuração reúne daemon, MCP, gateway e integrações externas.
 
 ## Tipos de interação
