@@ -88,8 +88,9 @@ ACTIVITY_CHECK = r"""
     })()`);
     await waitFor(`${entries}.length === 5 && document.querySelector('[data-chat-live-history] > .chat-message-assistant')?.textContent.includes('Resposta final')`,
         'A conclusão perdeu o último comentário ou substituiu a página carregada.');
-    if (!await evaluate(`!document.querySelector('.chat-activity').open && !${active}`)) {
-        throw Error('A resposta final deve recolher os comentários e encerrar a animação.');
+    if (!await evaluate(`!document.querySelector('.chat-activity').open && !${active}
+        && !document.querySelector('.chat-live-message-state:not([hidden]) [data-chat-elapsed]:not([hidden])')`)) {
+        throw Error('A resposta final deve recolher os comentários e encerrar a animação e os contadores.');
     }
     if (!await evaluate(`previousEntry === ${entries}[1] && ${entries}[4].querySelector('strong')?.textContent === 'Checagem final'
         && ${entries}[4].querySelector('table tbody td')?.textContent === 'Documento'

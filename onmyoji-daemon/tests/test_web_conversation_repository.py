@@ -818,6 +818,82 @@ def test_catalog_tracks_execution_without_opening_history_and_retains_last_reply
     assert failed["last_reply_sequence"] == answered["last_reply_sequence"]
 
 
+def test_execution_clock_follows_reservations_across_queue_and_steering(store, monkeypatch):
+    now = 1_800_000_000.25
+    monkeypatch.setattr(time, "time", lambda: now)
+    conversation = store.web_create(OWNER)["id"]
+    destination = "web:" + conversation
+
+    def snapshots():
+        return (store.web_catalog(OWNER)["conversations"][0],
+                store.web_history(OWNER, conversation, after=100)["conversation"])
+
+    store.web_submit(OWNER, conversation, CLIENT_ID, "Primeira pergunta")
+    for record in snapshots():
+        assert "execution_started_at" not in record and "execution_observed_at" not in record
+
+    now += 90
+    inbox, execution = reserve_message(store, conversation)
+    started = now
+    now += 3
+    for record in snapshots():
+        assert record["execution_started_at"] == started
+        assert record["execution_observed_at"] == now
+    store.bind(execution, "epoch", "thread", "turn")
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    now += 4
+    correction = store.web_submit(OWNER, conversation, "e" * 24, "Complemento")
+    for record in snapshots():
+        assert record["last_message_state"] == "pending"
+        assert record["execution_started_at"] == started
+        assert record["execution_observed_at"] == now
+
+    store.web.queue_action(OWNER, conversation, correction["id"], "steer", revision=correction["queue_revision"])
+    item = store.next_web_steer_input(destination, 0)
+    operation = store.claim_web_steer(item, destination, 0, execution, "thread", "turn", "epoch")
+    store.operation_result(operation, "accepted")
+    now += 2
+    for record in snapshots():
+        assert record["execution_started_at"] == started
+        assert record["execution_observed_at"] == now
+
+    store.web_submit(OWNER, conversation, "f" * 24, "Próximo turno")
+    store.save_terminal_output(execution, "completed", "Resposta", "item", "text", False)
+    for record in snapshots():
+        assert "execution_started_at" not in record and "execution_observed_at" not in record
+    now += 6
+    reserve_message(store, conversation)
+    for record in snapshots():
+        assert record["execution_started_at"] == record["execution_observed_at"] == now
+
+
+@pytest.mark.parametrize("change", [
+    "state='interrupting'", "state='uncertain'", "state='reconciling'", "web_stop_requested=1",
+    "web_interrupt_code='gateway_stopped'", "user_cancelled=1", "generation=generation+1",
+])
+def test_execution_clock_omits_stopping_uncertain_and_other_generation_turns(store, change):
+    conversation = store.web_create(OWNER)["id"]
+    store.web_submit(OWNER, conversation, CLIENT_ID, "Mensagem")
+    _, execution = reserve_message(store, conversation)
+    with store.db:
+        store.db.execute(f"UPDATE execution_turns SET {change} WHERE execution_id=?", (execution,))
+    for record in (store.web_list(OWNER)[0], store.web_history(OWNER, conversation)["conversation"]):
+        assert "execution_started_at" not in record and "execution_observed_at" not in record
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_uncertain_turn_distinguishes_interruption_from_missing_acknowledgement(store, interrupt):
+    conversation = store.web_create(OWNER)["id"]
+    store.web_submit(OWNER, conversation, CLIENT_ID, "Mensagem")
+    _, execution = reserve_message(store, conversation)
+    with store.db:
+        store.db.execute("UPDATE execution_turns SET state='uncertain',web_stop_requested=? WHERE execution_id=?",
+                         (interrupt, execution))
+    history = store.web_history(OWNER, conversation)
+    assert history["turn_control"]["interrupt_requested"] is interrupt
+    assert "execution_started_at" not in history["conversation"]
+
+
 @pytest.mark.parametrize("with_project", [False, True])
 def test_fork_copies_web_projection_through_completed_assistant_turn(store, with_project):
     project_id = store.projects.create(OWNER, "Projeto")["id"] if with_project else None
@@ -1612,7 +1688,9 @@ def test_manual_title_and_missing_suggestion_keep_existing_text(store):
     assert not store.web.finish_automatic_title(conversation, other["id"], "Outra mensagem")
     before = store.web_history(OWNER, conversation)["conversation"]
     assert store.web.finish_automatic_title(conversation, request["id"], None)
-    assert store.web_history(OWNER, conversation)["conversation"] == before
+    after = store.web_history(OWNER, conversation)["conversation"]
+    assert after.pop("execution_observed_at") >= before.pop("execution_observed_at")
+    assert after == before
     assert store.web.next_automatic_title() is None
 
 

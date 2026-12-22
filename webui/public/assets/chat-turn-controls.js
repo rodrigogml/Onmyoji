@@ -89,7 +89,7 @@ export function bindTurnControls(chat, { active, request, conversationEndpoint, 
         if (restoreFocus && document.activeElement === document.body && writable) input.focus({ preventScroll: true });
         renderItems(thread);
         if (stopping) return 'Interrompendo…';
-        if (uncertain) return 'Verificando interrupção…';
+        if (uncertain) return control.interrupt_requested ? 'Verificando interrupção…' : 'Resultado incerto';
         if (control?.state === 'running') return 'Executando…';
         return '';
     }

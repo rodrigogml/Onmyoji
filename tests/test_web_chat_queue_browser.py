@@ -32,6 +32,11 @@ QUEUE_CHECK = r"""
         let nextSubmitFails = false;
         let nextActionFails = false;
 
+        const observed = () => 1700000000 + performance.now() / 1000;
+        let started = observed() - 3723;
+        let record;
+        const snapshot = () => ({...record, last_message_state: queued ? 'pending' : active.state,
+            ...(active.state === 'running' ? {execution_started_at: started, execution_observed_at: observed()} : {})});
         const composerStatus = ({id, sequence, state, failure_code}) => ({id, sequence, state, failure_code});
         const update = (item, fields) => Object.assign(item, fields, {updated_at: timestamp()});
         const fail = (code) => update(active, {state: 'failed', failure_code: code});
@@ -48,6 +53,7 @@ QUEUE_CHECK = r"""
             rejectNextSubmit() { nextSubmitFails = true; },
             rejectNextAction(status = 503) { nextActionFails = status; },
             finishQueued() {
+                started = observed();
                 update(active, {state: 'completed'});
                 history.push({...message('previous-reply', ++sequence, 'Resposta anterior concluída', 'completed'),
                     role: 'assistant', in_reply_to: active.id});
@@ -60,6 +66,11 @@ QUEUE_CHECK = r"""
 
         window.fetch = async (resource, options) => {
             const url = new URL(resource, location.href);
+            if (url.pathname === '/api/conversations' && options?.method === 'GET') {
+                const body = await (await originalFetch(resource, options)).json();
+                record = body.conversations.find(item => item.id === id);
+                return Response.json({...body, conversations: [snapshot()]});
+            }
             if (url.pathname === messages && !url.searchParams.has('goal')) {
                 if (options?.method === 'POST') {
                     const payload = JSON.parse(options.body);
@@ -77,7 +88,7 @@ QUEUE_CHECK = r"""
                 }
                 const after = Number(url.searchParams.get('after'));
                 const items = [...history, ...(queued ? [queued] : [])].filter(item => item.sequence > after);
-                return Response.json({messages: items, queued_message: queued, composer_status: composerStatus(active),
+                return Response.json({conversation: snapshot(), messages: items, queued_message: queued, composer_status: composerStatus(active),
                     next_cursor: items.at(-1)?.sequence ?? after, previous_cursor: null, has_newer: false});
             }
             if (!url.pathname.startsWith(`${messages}/`)) return originalFetch(resource, options);
@@ -114,6 +125,7 @@ QUEUE_CHECK = r"""
     const send = node('[data-chat-send]');
     const state = node('[data-chat-composer-status]');
     const label = node('[data-chat-composer-status-label]');
+    const timer = node('[data-chat-composer-status] [data-chat-elapsed]');
     const queue = node('[data-chat-queued]');
     const preview = node('[data-chat-queued-preview]');
     const menu = node('[data-chat-queued-menu]');
@@ -149,6 +161,7 @@ QUEUE_CHECK = r"""
     await click(thread);
     await waitFor(`!${state}.hidden && ${label}.textContent === 'Executando…' && !${input}.disabled`,
         'O estado da execução não apareceu sobre o compositor.');
+    await waitFor(`${timer}?.textContent.trim().startsWith('1h 2m ')`, 'A contagem não recuperou o turno em andamento.');
 
     const first = 'Primeira mensagem na fila';
     const second = 'Complemento da mensagem na fila';
@@ -172,7 +185,8 @@ QUEUE_CHECK = r"""
         const stays = scroll.scrollTop !== original && status.getBoundingClientRect().top === originalStatus.top
             && queued.getBoundingClientRect().top === originalQueue.top;
         scroll.scrollTop = original;
-        return area && queued.closest('.chat-composer-area') === area && !scroll.contains(status) && !scroll.contains(queued)
+        return status.scrollWidth <= status.clientWidth && queued.scrollWidth <= queued.clientWidth
+            && area && queued.closest('.chat-composer-area') === area && !scroll.contains(status) && !scroll.contains(queued)
             && originalStatus.right < originalQueue.left && originalQueue.right <= innerWidth && stays;
     })()`)) throw Error('Estado e fila devem ficar, respectivamente, à esquerda e à direita fora da rolagem.');
 
@@ -216,11 +230,12 @@ QUEUE_CHECK = r"""
     await evaluate(`${timeline}.scrollTop = ${timeline}.scrollHeight; window.queueFixture.finishSteer()`);
     await waitFor(`${queue}.hidden && ${historyText}.includes(${JSON.stringify(directed)})`,
         'A confirmação deve mover a mensagem da fila para o histórico.');
+    if (!await evaluate(`${timer}?.textContent.trim().startsWith('1h 2m ')`)) throw Error('Direcionar reiniciou o relógio do turno.');
     if (!await evaluate("document.querySelectorAll('[data-chat-message=\"queued-20\"]').length === 1")) {
         throw Error('A confirmação da mensagem duplicou a entrada no histórico.');
     }
     await evaluate("window.queueFixture.fail('usage_limit_exceeded')");
-    await waitFor(`!${state}.hidden && ${label}.textContent === 'Falhou' && ${historyText}.includes('Limite de uso do Codex atingido')`,
+    await waitFor(`!${state}.hidden && ${label}.textContent === 'Falhou' && !${timer} && ${historyText}.includes('Limite de uso do Codex atingido')`,
         'A falha deve atualizar o estado do compositor e informar a causa no histórico.');
 
     await evaluate('window.queueFixture.rejectNextSubmit()');
@@ -273,6 +288,7 @@ QUEUE_CHECK = r"""
     await evaluate('window.queueFixture.finishQueued()');
     await waitFor(`${queue}.hidden && ${historyText}.includes('Processar depois da resposta')
         && ${historyText}.includes('Resposta anterior concluída')`, 'O processamento deve retirar a mensagem da fila.');
+    await waitFor(`/^[0-9]+s$/.test(${timer}?.textContent.trim())`, 'Uma nova execução deve ter a própria contagem.');
     if (!await evaluate(`(() => {
         const text = ${historyText};
         return text.indexOf('Resposta anterior concluída') < text.indexOf('Processar depois da resposta');

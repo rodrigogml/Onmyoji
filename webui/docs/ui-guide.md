@@ -207,6 +207,8 @@ um turno sem limite pode deixar todas as outras conversas esperando.
 
 ## Acompanhar uma resposta em Conversas
 
+Na conversa aberta e na lista, **Executando…** mostra há quanto tempo o turno está em andamento. A contagem avança a cada segundo, por exemplo **3s**, **1m 5s** e **1h 2m 3s**. Ela começa quando o Gateway inicia o turno e exclui a espera na fila. Trocar de conversa, recarregar a página ou direcionar outra mensagem ao mesmo turno preserva a contagem. Cada novo turno começa em zero.
+
 Falhas e avisos de execução aparecem no centro da linha do tempo, junto ao turno que os gerou.
 
 Use **Copiar mensagem** abaixo do seu balão para copiar o texto original, incluindo as quebras de linha e a sintaxe Markdown.

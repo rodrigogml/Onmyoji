@@ -209,6 +209,92 @@ def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, 
             run_browser_check(tmp_path, url, cookies, script)
 
 
+def test_execution_timers_follow_the_turn_across_reload_and_mobile_navigation(tmp_path, monkeypatch):
+    """Dois turnos reais mantêm a duração individual mesmo durante uma pausa nas respostas HTTP."""
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _: None)
+    with closing(gateway.database):
+        def running(title, age):
+            conversation = gateway.store.web_create(owner, title)["id"]
+            address = "web:" + conversation
+            gateway.store.web_submit(owner, conversation, uuid4().hex, "Analisar o relatório")
+            inbox = gateway.store.next_input(address, 0)["id"]
+            execution = gateway.store.reserve(address, 0, inbox, None)
+            with gateway.database:
+                gateway.database.execute("UPDATE execution_turns SET created_at=created_at-? WHERE execution_id=?",
+                                         (age, execution))
+            return conversation
+
+        short = running("Trabalho recente", 125)
+        long = running("Trabalho longo", 12 * 3600 + 34 * 60 + 10)
+        browser, cookies = new_browser()
+        script = f"const recent = {json.dumps(short)}, long = {json.dumps(long)};\n" + r"""
+            const resize = width => command('Emulation.setDeviceMetricsOverride',
+                {width, height:800, deviceScaleFactor:1, mobile:width < 820});
+            const row = id => '[data-chat-thread="' + id + '"]';
+            const click = selector => evaluate('document.querySelector(' + JSON.stringify(selector) + ').click()');
+            const composer = '[data-chat-composer-status]';
+            function seconds(parent) {
+                const label = document.querySelector(parent + ' [data-chat-context-active]');
+                const clock = label?.nextElementSibling;
+                if (label?.textContent !== 'Executando…' || !clock?.matches('span[data-chat-elapsed][aria-hidden=true]')) return -1;
+                const parts = /^(?:(\d+)h )?(\d+)m (\d+)s$/.exec(clock.textContent.trim());
+                return parts ? Number(parts[1] || 0) * 3600 + Number(parts[2]) * 60 + Number(parts[3]) : -1;
+            }
+            const elapsed = parent => '(' + seconds + ')(' + JSON.stringify(parent) + ')';
+            const current = elapsed(composer);
+            const both = current + ' === ' + elapsed(row(long)) + ' && ' + current + ' >= 45250'
+                + ' && ' + elapsed(row(recent)) + ' >= 125 && ' + elapsed(row(recent)) + ' < 300';
+            await resize(1440);
+            await command('Page.navigate', {url: base + '/?section=conversas&conversation=' + long});
+            await waitFor(both, 'As etiquetas devem usar o início real de cada turno.');
+            const loaded = await evaluate('performance.timeOrigin');
+            // Impede que uma nova consulta do catálogo ou do histórico faça o contador avançar.
+            const before = await evaluate('window.fetch = () => new Promise(() => {}); ' + current);
+            await waitFor(both + ' && ' + current + ' > ' + before, 'O contador dependeu de outra resposta HTTP.');
+            await command('Page.reload');
+            await waitFor('performance.timeOrigin !== ' + loaded + ' && ' + both + ' && ' + current + ' > ' + before,
+                          'Recarregar reiniciou o contador da execução.');
+            const fits = parent => evaluate(`(() => {
+                const container = document.querySelector(${JSON.stringify(parent)});
+                const clock = container.querySelector('[data-chat-elapsed]');
+                const badge = clock.parentElement.getBoundingClientRect();
+                const time = clock.getBoundingClientRect();
+                const label = clock.previousElementSibling;
+                const word = label.getBoundingClientRect();
+                const actions = container.closest('[data-chat-item]')?.querySelector('.chat-thread-actions')?.getBoundingClientRect();
+                return time.width > 0 && word.width > 0 && (word.right <= time.left + 1 || word.bottom <= time.top + 1)
+                    && label.scrollWidth <= label.clientWidth + 1 && clock.scrollWidth <= clock.clientWidth + 1
+                    && Math.max(word.right, time.right) <= badge.right + 1 && badge.right <= innerWidth + 1
+                    && (!actions || actions.bottom <= badge.top + 1 || badge.right <= actions.left + 1);
+            })()`);
+            if (!await fits(row(long)) || !await fits(composer)) throw Error('O contador não coube no desktop.');
+            await resize(1024);
+            await waitFor('innerWidth === 1024', 'O painel não entrou no tamanho de tablet.');
+            if (!await fits(row(long)) || !await fits(composer)) throw Error('O contador não coube no tablet.');
+            await resize(320);
+            await waitFor("innerWidth === 320 && document.querySelector('[data-chat-composer-status]').offsetWidth > 0",
+                          'O compositor não ficou visível no celular.');
+            if (!await fits(composer)) throw Error('O contador ultrapassou o compositor no celular.');
+            await click('[data-chat-show=threads]');
+            await waitFor('document.querySelector(' + JSON.stringify(row(long)) + ').offsetWidth > 0', 'A lista não abriu.');
+            if (!await fits(row(long)) || !await fits(row(recent))) throw Error('O contador invadiu os controles da lista.');
+            await click(row(recent));
+            await waitFor(current + ' === ' + elapsed(row(recent)) + ' && ' + current + ' >= 125 && ' + current + ' < 300',
+                          'O compositor manteve a duração da conversa anterior.');
+        """
+        with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, script)
+
+
 def test_background_refresh_preserves_open_menus_and_navigation(tmp_path, monkeypatch):
     php = shutil.which("php")
     if not php:

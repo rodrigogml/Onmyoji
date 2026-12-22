@@ -136,8 +136,10 @@ def test_stop_pause_and_resume_conversation(tmp_path, monkeypatch):
     })()`)) throw Error('O botão de parada deve ficar ao lado do envio, com o mesmo tamanho.');
     const label = node('composer-status-label');
     if (!await evaluate(`(() => {
+        const badge = ${label}.parentElement;
+        if (!badge.querySelector('[data-chat-elapsed]')) return false;
         ${stop}.click();
-        return ${stop}.disabled && ${label}.textContent === 'Interrompendo…';
+        return ${stop}.disabled && ${label}.textContent === 'Interrompendo…' && !badge.querySelector('[data-chat-elapsed]');
     })()`)) throw Error('A segunda parada deve ficar bloqueada durante a confirmação.');
     await waitFor(`${stop}.hidden && !${paused}.hidden && !${resume}.disabled`, 'A fila vazia não ficou pausada.');
     await evaluate(`${node('thread="__OTHER__"')}.click()`);

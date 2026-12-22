@@ -559,6 +559,32 @@
     white-space: nowrap;
 }
 
+.chat-thread-card:has([data-chat-elapsed]) .chat-thread-actions {
+    grid-row: 1;
+}
+
+.chat-thread-card:has([data-chat-elapsed]) .chat-thread-title {
+    grid-column-end: 3;
+}
+
+.chat-thread-summary:has([data-chat-elapsed]) {
+    grid-column-end: -1;
+}
+
+.chat-thread-summary .chat-live-message-state:has([data-chat-elapsed]) {
+    display: inline-flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    column-gap: 0.32em;
+}
+
+.chat-live-message-state [data-chat-elapsed] {
+    flex: none;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+}
+
 .chat-thread-preview {
     flex: 1;
 }

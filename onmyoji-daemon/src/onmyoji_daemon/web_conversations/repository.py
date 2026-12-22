@@ -545,11 +545,20 @@ class WebConversationRepository:
             result["last_message_state"] = _public_message(latest)["state"] if latest else None
             result["last_reply_sequence"] = self.db.execute("""SELECT COALESCE(MAX(sequence),0)
                 FROM web_messages WHERE conversation_id=? AND role='assistant' AND log_only=0""", (result["id"],)).fetchone()[0]
-            defaults = self.db.execute("""SELECT c.initial_model,c.initial_effort,COALESCE(c.initial_service_tier,'')
+            # A reserva pertence ao turno, mesmo quando outra mensagem está na fila ou foi redirecionada.
+            # O JOIN segue o índice parcial execution_conversation_active, com uma única reserva por conversa.
+            execution = self.db.execute("""SELECT c.initial_model,c.initial_effort,COALESCE(c.initial_service_tier,''),
+                    CASE WHEN e.state IN ('starting','active') AND e.user_cancelled=0
+                        AND e.web_stop_requested=0 AND e.web_interrupt_code IS NULL THEN e.created_at END
                 FROM web_conversations w JOIN conversations c ON c.chat_id=w.gateway_id
+                LEFT JOIN execution_turns e ON e.conversation_id=c.chat_id AND e.generation=c.generation
+                    AND e.state IN ('starting','active','interrupting','reconciling','uncertain')
                 WHERE w.id=?""", (result["id"],)).fetchone()
-            if defaults and defaults[0] is not None:
-                result["execution_defaults"] = dict(zip(("model", "reasoning_effort", "service_tier"), defaults))
+            if execution and execution[0] is not None:
+                result["execution_defaults"] = dict(zip(("model", "reasoning_effort", "service_tier"), execution[:3]))
+            if execution and execution[3] is not None:
+                result["execution_started_at"] = execution[3]
+                result["execution_observed_at"] = time.time()
         return result
 
     def _project_snapshot(self, owner, conversation):
@@ -1339,6 +1348,8 @@ class WebConversationRepository:
                 else:
                     status = "running"
                 control = {"token": execution, "state": status, "kind": "goal" if goal else "turn"}
+                if status == "uncertain":
+                    control["interrupt_requested"] = bool(interrupt)
         return {"queue_paused": bool(revision), "queue_revision": revision, "turn_control": control}
 
     def _composer_snapshot(self, conversation: str, gateway_id: str, generation: int) -> dict[str, Any]:
