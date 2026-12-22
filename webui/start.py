@@ -35,6 +35,7 @@ if DAEMON_SOURCE not in sys.path:
 from onmyoji_daemon.mcp.oauth_broker import OAUTH_CALLBACKS
 from onmyoji_daemon.miniapp_catalog.http_policy import APP_CSP, DEDICATED_APP_MOUNT
 from onmyoji_daemon.public_hosts import proof
+from onmyoji_daemon.public_hosts.callbacks import callback_connection
 from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
 from onmyoji_daemon.public_hosts.exception import PublicHostError
 from onmyoji_daemon.registry import CALLBACKS_HTTPS_PORT, SERVICES
@@ -104,12 +105,6 @@ def _gateway_file_limit() -> int:
     except (OSError, ValueError, AttributeError):
         pass
     raise PanelLaunchError("Gateway de anexos indisponível.")
-
-
-def _callbacks_connection() -> http.client.HTTPSConnection:
-    ca_file = service_tls_path(ROOT, "callbacks") / "ca.pem"
-    context = ssl.create_default_context(cafile=ca_file)
-    return http.client.HTTPSConnection(BACKEND_HOST, CALLBACKS_HTTPS_PORT, context=context, timeout=200)
 
 
 def _miniapps_connection() -> http.client.HTTPSConnection:
@@ -237,6 +232,24 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _callbacks_unavailable(self) -> None:
+        """Orienta a recuperação sem ecoar o caminho, o código OAuth ou detalhes do servidor."""
+        instruction = ("Volte a Hosts da aplicação, confira o serviço Callbacks e gere outro link de validação."
+                       if proof.is_proof_target("callbacks", self.path)
+                       else "Volte à aplicação e confira a autorização antes de tentar novamente.")
+        body = ("<!doctype html><html lang=\"pt-BR\"><meta charset=\"utf-8\">"
+                "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+                "<title>Callbacks indisponível</title><h1>Serviço de retorno indisponível</h1>"
+                f"<p>{instruction}</p></html>").encode("utf-8")
+        self.send_response(503)
+        for name, value in proof.RESPONSE_HEADERS.items():
+            self.send_header(name, value)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _forward(self):
         self.close_connection = True
         path, _, query = self.path.partition("?")
@@ -328,9 +341,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 return
         elif oauth_path:
             try:
-                upstream = _callbacks_connection()
+                upstream = callback_connection(ROOT, CALLBACKS_HTTPS_PORT, timeout=200)
             except (OSError, ValueError):
-                self.send_error(503)
+                self._callbacks_unavailable()
                 return
             # A requisição OAuth usa o host validado e dispensa qualquer sessão administrativa.
             headers = {"Host": headers["Host"], "Connection": "close"}
@@ -349,7 +362,10 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             return
         except (http.client.HTTPException, OSError):
             upstream.close()
-            self.send_error(503 if oauth_path or app_content else 502)
+            if oauth_path:
+                self._callbacks_unavailable()
+            else:
+                self.send_error(503 if app_content else 502)
             return
         try:
             if app_content:

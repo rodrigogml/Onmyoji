@@ -16,7 +16,7 @@ from onmyoji_daemon.callbacks.service import CallbacksService
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
 from onmyoji_daemon.gateway.service import PublicGateway
 from onmyoji_daemon.miniapps import MiniAppsGateway
-from onmyoji_daemon.public_hosts import proof, validation
+from onmyoji_daemon.public_hosts import callbacks as callback_control, proof, validation
 from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
 from onmyoji_daemon.public_hosts.exception import PublicHostError
 from onmyoji_daemon.public_hosts.web import perform
@@ -51,6 +51,8 @@ def test_callbacks_proof_through_the_tls_panel_enables_the_selected_return_url(t
         stack.callback(callbacks.stop_http)
         monkeypatch.setattr(start, "ROOT", tmp_path)
         monkeypatch.setattr(start, "CALLBACKS_HTTPS_PORT", callbacks.http_port)
+        monkeypatch.setattr(callback_control, "CALLBACKS_HTTPS_PORT", callbacks.http_port)
+        monkeypatch.setattr(callback_control, "callback_status", lambda root: (callbacks.http_ready, None))
         context = start._tls_context(certificate, key)
         panel = stack.enter_context(start._TlsProxy(("127.0.0.1", 0), context, 1, "fixture"))
         stack.enter_context(serving(panel))
@@ -68,6 +70,57 @@ def test_callbacks_proof_through_the_tls_panel_enables_the_selected_return_url(t
         for name in ("btg", "email", "google", "mercadolivre", "mercadopago", "spotify"):
             result = callbacks.rpc("callbacks.oauth.callback-url", {"integration": name})
             assert result["callbackUrl"] == f"{origin}/oauth/mcp/{name}/callback"
+
+
+def test_panel_does_not_acknowledge_a_proof_while_the_local_listener_is_down(tmp_path, monkeypatch):
+    """A Web UI reconhece a rota, mas só Callbacks pode confirmar a chegada do desafio."""
+    certificate, key = tls_certificate(tmp_path)
+    browser = _client(ssl.create_default_context(cafile=str(certificate)))
+    monkeypatch.setattr(start, "ROOT", tmp_path)
+    listener = CallbacksService(tmp_path, tmp_path / "configs/daemon/services/callbacks", 0)
+    monkeypatch.setattr(callback_control, "callback_status", lambda root: (True, None))
+    with start._TlsProxy(("127.0.0.1", 0), start._tls_context(certificate, key), 1, "fixture") as panel, serving(panel):
+        origin = f"https://127.0.0.1:{panel.server_port}"
+        PublicHostCatalog(tmp_path).save("painel", 0, origin=origin)
+        params = {"origin": origin, "revision": 1}
+        # O RPC sozinho não basta se a CA local estiver ausente.
+        with pytest.raises(PublicHostError, match="HTTPS local"):
+            perform(tmp_path, "oauth_external_start", params)
+        assert not (tmp_path / "tmp/public-host-proofs").exists()
+        with pytest.raises(urllib.error.HTTPError) as caught:
+            browser.open(origin + "/oauth/mcp/google/callback?code=private-code&state=private-state", timeout=5)
+        with caught.value as error:
+            body = error.read()
+            assert error.code == 503 and b"private" not in body and b"127.0.0.1" not in body
+            assert error.headers["Referrer-Policy"] == "no-referrer"
+        listener.start_http()
+        try:
+            monkeypatch.setattr(start, "CALLBACKS_HTTPS_PORT", listener.http_port)
+            monkeypatch.setattr(callback_control, "CALLBACKS_HTTPS_PORT", listener.http_port)
+            link = perform(tmp_path, "oauth_external_start", params)
+        finally:
+            listener.stop_http()
+        with pytest.raises(urllib.error.HTTPError) as caught:
+            browser.open(link["url"], timeout=5)
+        with caught.value as error:
+            assert error.code == 503 and error.headers["Cache-Control"] == "no-store"
+            assert error.headers.get(proof.HEADER) is None
+            body = error.read().decode()
+            assert "gere outro link de validação" in body and link["nonce"] not in body
+        assert proof.check(tmp_path, link["nonce"])[1] is None
+        with pytest.raises(PublicHostError, match="HTTPS local"):
+            perform(tmp_path, "oauth_test", params)
+        listener.http_port = 0
+        listener.start_http()
+        try:
+            monkeypatch.setattr(start, "CALLBACKS_HTTPS_PORT", listener.http_port)
+            monkeypatch.setattr(callback_control, "CALLBACKS_HTTPS_PORT", listener.http_port)
+            new = perform(tmp_path, "oauth_external_start", params)
+            with browser.open(new["url"], timeout=5) as response:
+                assert response.status == 200
+            perform(tmp_path, "oauth_external_confirm", {**params, "nonce": new["nonce"]})
+        finally:
+            listener.stop_http()
 
 
 def test_panel_proof_validates_tls_and_records_independent_external_receipt(tmp_path, monkeypatch):

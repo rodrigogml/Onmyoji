@@ -7,8 +7,15 @@
 }
 
 #hosts-oauth .detail-list,
+#hosts-oauth .oauth-service-action,
 #hosts-oauth details .form-footer {
     padding: 0;
+}
+
+#hosts-oauth .oauth-service-action .primary-button {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
 }
 
 #hosts-oauth [data-ok="1"] {

@@ -1,22 +1,28 @@
 """Exercita a tela de hosts com PHP, CLI Python e catálogo reais."""
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
+import threading
+from urllib.request import HTTPSHandler
 
 import pytest
 
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
 from onmyoji_daemon.public_hosts import proof
 from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
-from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in
+from onmyoji_daemon.supervisor import Supervisor
+from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in, tls_certificate
 from tests.web_chromium import run_browser_check
+from webui import start
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +67,36 @@ def hosts_panel(tmp_path):
             yield browser, cookies, base_url
         finally:
             server.terminate()
+
+
+@pytest.fixture
+def callbacks_supervisor(tmp_path, hosts_panel, monkeypatch):
+    """Serve o RPC do Supervisor sem iniciar outros serviços da instância."""
+    supervisor = Supervisor(tmp_path)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    callbacks = supervisor.services["callbacks"]
+    command = callbacks.spec.command
+    callbacks.spec = replace(callbacks.spec, publication_port=port,
+                             command=lambda data: command(data) + ["--http-port", str(port)])
+    # O PHP executa o cliente Python isolado a partir da cópia da instância de teste.
+    registry = tmp_path / "onmyoji-daemon/src/onmyoji_daemon/registry.py"
+    source = registry.read_text(encoding="utf-8")
+    assert "CALLBACKS_HTTPS_PORT = 39393" in source
+    registry.write_text(source.replace("CALLBACKS_HTTPS_PORT = 39393", f"CALLBACKS_HTTPS_PORT = {port}"), encoding="utf-8")
+    monkeypatch.setattr(start, "ROOT", tmp_path)
+    monkeypatch.setattr(start, "CALLBACKS_HTTPS_PORT", port)
+    supervisor._endpoint()
+    thread = threading.Thread(target=supervisor.rpc.serve_forever, args=(supervisor.stop_event,), daemon=True)
+    thread.start()
+    try:
+        yield supervisor
+    finally:
+        supervisor.stop_event.set()
+        supervisor.rpc.close()
+        thread.join(timeout=5)
+        supervisor.stop("callbacks")
 
 
 def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path, hosts_panel):
@@ -126,7 +162,29 @@ def test_hosts_page_manages_catalog_through_authenticated_portal(tmp_path, hosts
     assert catalog.read()["hosts"] == {}
 
 
-def test_oauth_host_verification_is_separate_from_persisting_the_default(tmp_path, hosts_panel):
+def test_panel_without_daemon_blocks_oauth_proofs_but_allows_saving_the_host(tmp_path, hosts_panel):
+    browser, _, base_url = hosts_panel
+    path = "/?section=hosts"
+    status, _, page = open_panel(browser, base_url, path)
+    assert status == 200
+    assert 'data-running="0"' in page and 'value="hosts:oauth_enable"' not in page
+    assert "Abrir configurações do Daemon" in page
+    assert re.search(r'value="hosts:oauth_test"[^>]* disabled>', page)
+    assert re.search(r'value="hosts:oauth_external_start"[^>]* disabled>', page)
+    assert 'id="hosts-oauth-link"' not in page
+    fields = {"csrf": csrf_from(page), "revision": "0", "origin": "https://via.example.com"}
+    for action in ("test", "external_start"):
+        code, _, body = open_panel(browser, base_url, path, {**fields, "action": "hosts:oauth_" + action},
+                                  headers={"Accept": "application/json"})
+        assert code == 422 and json.loads(body)["errorCode"] == "callbacks_unavailable"
+    assert not list((tmp_path / "tmp/public-host-proofs").glob("*.json"))
+    code, _, body = open_panel(browser, base_url, path, {**fields, "action": "hosts:oauth_save"},
+                              headers={"Accept": "application/json"})
+    assert code == 200 and json.loads(body)["ok"]
+    assert PublicHostCatalog(tmp_path).read()["bindings"]["callbacks"]["preferred_host"] == "akuma"
+
+
+def test_oauth_host_verification_is_separate_from_persisting_the_default(tmp_path, hosts_panel, callbacks_supervisor):
     browser, _, base_url = hosts_panel
     path = "/?section=hosts"
     status, _, page = open_panel(browser, base_url, path)
@@ -146,6 +204,21 @@ def test_oauth_host_verification_is_separate_from_persisting_the_default(tmp_pat
         assert code == expected, body
         return json.loads(body)
 
+    assert 'value="hosts:oauth_enable"' in page and "Habilitar e iniciar Callbacks" in page
+    assert 'data-running="0"' in page and 'id="hosts-oauth-link"' not in page
+    assert post("external_start", origin=origin, expected=422)["errorCode"] == "callbacks_unavailable"
+    assert post("test", origin=origin, expected=422)["errorCode"] == "callbacks_unavailable"
+    assert not list((tmp_path / "tmp/public-host-proofs").glob("*.json"))
+    assert not post("enable", confirm="1", csrf="invalid", expected=403)["ok"]
+    assert not post("enable", expected=422)["ok"]
+    assert not callbacks_supervisor.status("callbacks")["enabled"]
+    enabled = post("enable", confirm="1")
+    assert enabled["ok"] and 'data-running="1"' in enabled["markup"]
+    assert 'value="hosts:oauth_enable"' not in enabled["markup"]
+    assert callbacks_supervisor.status("callbacks")["enabled"]
+    assert callbacks_supervisor.handle("callbacks.status", {})["http_ready"]
+    assert json.loads(callbacks_supervisor.state_file.read_text(encoding="utf-8"))["callbacks"]["enabled"]
+    assert not catalog.path.exists()
     assert not post("save", origin=origin, csrf="invalid", expected=403)["ok"]
     assert not post("save", origin="https://notas.example.com", expected=422)["ok"]
     assert not post("test", origin="", expected=422)["ok"]
@@ -158,7 +231,19 @@ def test_oauth_host_verification_is_separate_from_persisting_the_default(tmp_pat
     assert origin + target in markup
     waiting = post("external_confirm", origin=origin, nonce=nonce, expected=422)
     assert waiting["errorCode"] == "probe_waiting" and waiting["fragments"] == []
-    assert proof.receive(tmp_path, "callbacks", target, "GET", "via.example.com")
+    # O navegador externo não tem cookies do painel. O proxy deve entregar o GET a Callbacks via TLS.
+    certificate, key = tls_certificate(tmp_path)
+    external, _ = new_browser(HTTPSHandler(context=ssl.create_default_context(cafile=str(certificate))))
+    with start._TlsProxy(("127.0.0.1", 0), start._tls_context(certificate, key), 1, "fixture", "via.example.com") as proxy:
+        worker = threading.Thread(target=proxy.serve_forever, daemon=True)
+        worker.start()
+        try:
+            status, headers, _ = open_panel(external, f"https://127.0.0.1:{proxy.server_port}", target,
+                                            headers={"Host": "via.example.com"})
+            assert status == 200 and headers["Cache-Control"] == "no-store"
+        finally:
+            proxy.shutdown()
+            worker.join(timeout=5)
     verified = post("external_confirm", origin=origin, nonce=nonce)
     assert f'value="{origin}" data-verified="1"' in verified["markup"] and nonce not in verified["markup"]
     assert not catalog.path.exists()
@@ -186,7 +271,7 @@ def test_oauth_host_verification_is_separate_from_persisting_the_default(tmp_pat
     assert re.search(r'value="hosts:oauth_save"[^>]* disabled>', empty)
 
 
-def test_oauth_urls_follow_the_selection_on_desktop_tablet_and_phone(tmp_path, hosts_panel):
+def test_oauth_urls_follow_the_selection_on_desktop_tablet_and_phone(tmp_path, hosts_panel, callbacks_supervisor):
     _, cookies, base_url = hosts_panel
     catalog = PublicHostCatalog(tmp_path)
     catalog.save("painel", 0, origin="https://direto.example.com")
@@ -200,6 +285,15 @@ def test_oauth_urls_follow_the_selection_on_desktop_tablet_and_phone(tmp_path, h
         await waitFor("document.readyState === 'complete' && document.querySelector('#daemon-runtime')", 'O portal não abriu.');
         await evaluate(`document.querySelector('.section-link[href="?section=hosts"]').click()`);
         await waitFor("document.querySelector('#hosts-oauth-origin')?.value === 'https://direto.example.com'", 'Preferência ausente.');
+        if (!await evaluate(`document.querySelector('#hosts-oauth-external').hidden
+            && document.querySelector('[value="hosts:oauth_test"]').disabled
+            && document.querySelector('[value="hosts:oauth_external_start"]').disabled`)) {
+            throw Error('A tela ofereceu a validação antes de iniciar o serviço.');
+        }
+        await evaluate(`document.querySelector('[value="hosts:oauth_enable"]').click()`);
+        await waitFor(`document.querySelector('#hosts-oauth-form')?.dataset.running === '1'
+            && !document.querySelector('#hosts-oauth-external').hidden
+            && !document.querySelector('[value="hosts:oauth_test"]').disabled`, 'O painel não iniciou Callbacks.');
         const choose = value => evaluate(`(() => {
             const select = document.querySelector('#hosts-oauth-origin');
             select.value = '${value}';

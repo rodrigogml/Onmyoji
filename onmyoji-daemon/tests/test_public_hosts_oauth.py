@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import Mock
 from urllib.parse import urlsplit
 
 import pytest
@@ -9,7 +10,7 @@ import pytest
 from onmyoji_daemon import supervisor
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
 from onmyoji_daemon.mcp.oauth_broker import OAUTH_CALLBACKS
-from onmyoji_daemon.public_hosts import oauth, proof, validation
+from onmyoji_daemon.public_hosts import callbacks, oauth, proof, validation
 from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
 from onmyoji_daemon.public_hosts.exception import PublicHostError
 from onmyoji_daemon.public_hosts.web import perform
@@ -22,6 +23,12 @@ TUNNEL = "https://web.example.com"
 
 def panel(root):
     return perform(root, "list", {})["oauth"]
+
+
+@pytest.fixture
+def ready_listener(monkeypatch):
+    monkeypatch.setattr(callbacks, "callback_status", lambda root: (True, None))
+    monkeypatch.setattr(callbacks, "callback_connection", Mock())
 
 
 def tunnels(root):
@@ -37,7 +44,7 @@ def tunnels(root):
     return inventory
 
 
-def test_tunnel_probe_preserves_preference_until_atomic_save(tmp_path, monkeypatch):
+def test_tunnel_probe_preserves_preference_until_atomic_save(tmp_path, monkeypatch, ready_listener):
     inventory = tunnels(tmp_path)
     catalog = PublicHostCatalog(tmp_path)
     catalog.save("direto", 0, origin=DIRECT)
@@ -49,7 +56,7 @@ def test_tunnel_probe_preserves_preference_until_atomic_save(tmp_path, monkeypat
     assert view["preferred"] == view["selected"] == DIRECT
     assert {item["origin"] for item in view["options"]} == {DIRECT, TUNNEL}
     assert {item["path"] for item in view["callbacks"]} == set(OAUTH_CALLBACKS)
-    assert not view["running"] and view["effective"] is None
+    assert view["running"] and view["effective"] is None
     assert "web" not in before["hosts"]
 
     def verify(origin, target, expected):
@@ -96,7 +103,7 @@ def test_requests_can_only_use_an_available_exact_panel_origin(tmp_path, origin)
     assert catalog.read()["bindings"] == {}
 
 
-def test_external_confirmation_requires_correct_route_and_current_tunnel(tmp_path):
+def test_external_confirmation_requires_correct_route_and_current_tunnel(tmp_path, ready_listener):
     inventory = tunnels(tmp_path)
     params = {"revision": 0, "origin": TUNNEL}
     assert panel(tmp_path)["selected"] == TUNNEL
@@ -120,7 +127,7 @@ def test_external_confirmation_requires_correct_route_and_current_tunnel(tmp_pat
 
 @pytest.mark.parametrize(("scope", "code", "error"), [("server_local_address", "verified", "local_only"),
                                                       ("server", "dns_failed", "dns_failed")])
-def test_local_or_failed_test_does_not_publish_the_host(tmp_path, monkeypatch, scope, code, error):
+def test_local_or_failed_test_does_not_publish_the_host(tmp_path, monkeypatch, ready_listener, scope, code, error):
     catalog = PublicHostCatalog(tmp_path)
     catalog.save("painel", 0, origin=DIRECT)
     monkeypatch.setattr(validation, "_probe", lambda *_: (code, scope, None))
@@ -158,7 +165,7 @@ def test_reusing_a_hostname_on_a_different_tunnel_does_not_replace_a_preference(
     assert PublicHostCatalog(tmp_path).read()["bindings"]["callbacks"]["preferred_host"] == "web"
 
 
-def test_changing_an_alias_during_probe_does_not_publish_a_result(tmp_path, monkeypatch):
+def test_changing_an_alias_during_probe_does_not_publish_a_result(tmp_path, monkeypatch, ready_listener):
     catalog = PublicHostCatalog(tmp_path)
     catalog.save("painel", 0, origin=DIRECT)
 
@@ -191,6 +198,7 @@ def test_old_origins_remain_visible_until_a_preference_is_chosen(tmp_path):
 
 
 def test_status_exposes_only_the_active_service_origin(tmp_path, monkeypatch):
+    monkeypatch.setattr(callbacks, "callback_connection", Mock())
     monkeypatch.setattr(supervisor, "endpoint", lambda _: ("127.0.0.1", 4000, "private"))
     status = {"http_ready": False, "publication": {"web_ready": True, "web_origin": DIRECT,
                                                    "legacy_ready": True, "public_origin": TUNNEL, "ca_file": "private"}}
@@ -206,3 +214,81 @@ def test_status_exposes_only_the_active_service_origin(tmp_path, monkeypatch):
     assert oauth.callback_status(tmp_path) == (True, None)
     del status["publication"]
     assert oauth.callback_status(tmp_path) == (True, None)
+
+
+@pytest.mark.parametrize(("state", "enabled", "can_start", "message"), [
+    ("stopped", False, True, "desabilitado"),
+    ("stopped", True, True, "parado"),
+    ("failed", True, True, "falhou"),
+    ("starting", True, False, "ainda não está pronto"),
+    ("running", True, False, "ainda não está pronto"),
+])
+def test_unavailable_listener_blocks_new_proofs_but_preserves_preferences(
+        tmp_path, monkeypatch, state, enabled, can_start, message):
+    tunnels(tmp_path)
+    monkeypatch.setattr(callbacks, "callback_status", lambda root: (False, None))
+    monkeypatch.setattr(supervisor, "endpoint", lambda root: ("127.0.0.1", 4000, "private"))
+    rpc = Mock(return_value={"name": "callbacks", "enabled": enabled, "state": state, "last_error": "private"})
+    monkeypatch.setattr(callbacks, "call", rpc)
+    view = panel(tmp_path)
+    assert not view["running"] and view["can_start"] is can_start
+    assert message in view["service_message"] and "private" not in json.dumps(view)
+    params = {"revision": 0, "origin": TUNNEL}
+    for action in ("oauth_test", "oauth_external_start"):
+        with pytest.raises(PublicHostError, match=message) as error:
+            perform(tmp_path, action, params)
+        assert error.value.code == "callbacks_unavailable"
+    assert not (tmp_path / "tmp/public-host-proofs").exists()
+    perform(tmp_path, "oauth_save", params)
+    assert panel(tmp_path)["preferred"] == TUNNEL
+    assert all(call.args[3:] == ("status", {"service": "callbacks"}) for call in rpc.call_args_list)
+
+
+def test_missing_daemon_never_offers_to_enable_or_exposes_rpc_errors(tmp_path, monkeypatch):
+    assert not panel(tmp_path)["can_start"]
+    monkeypatch.setattr(supervisor, "endpoint", lambda root: ("127.0.0.1", 4000, "private"))
+    monkeypatch.setattr(callbacks, "callback_status", lambda root: (False, None))
+    monkeypatch.setattr(callbacks, "call", Mock(side_effect=[None, {"name": "telegram"}, OSError("private")]))
+    for _ in range(3):
+        view = panel(tmp_path)
+        assert not view["running"] and not view["can_start"]
+        assert "daemon" in view["service_message"] and "private" not in json.dumps(view)
+
+
+@pytest.mark.parametrize("payload", [{}, {"confirm": False}, {"confirm": 1}, {"confirm": "1"},
+                                     {"confirm": True, "service": "telegram"}])
+def test_enabling_is_explicit_and_does_not_accept_a_service_name(tmp_path, monkeypatch, payload):
+    rpc = Mock()
+    monkeypatch.setattr(callbacks, "call", rpc)
+    with pytest.raises(PublicHostError):
+        perform(tmp_path, "oauth_enable", payload)
+    rpc.assert_not_called()
+
+
+@pytest.mark.parametrize(("enabled", "state", "https_ok", "expected"), [
+    (False, "stopped", False, "habilitação"),
+    (True, "failed", False, "falhou"),
+    (True, "running", False, "HTTPS local"),
+    (True, "running", True, None),
+])
+def test_enabling_confirms_start_and_local_tls_before_reporting_success(
+        tmp_path, monkeypatch, enabled, state, https_ok, expected):
+    monkeypatch.setattr(supervisor, "endpoint", lambda root: ("127.0.0.1", 4000, "private"))
+    rpc = Mock(side_effect=[{"name": "callbacks", "enabled": enabled},
+                            {"name": "callbacks", "state": state, "last_error": "private"}])
+    monkeypatch.setattr(callbacks, "call", rpc)
+    monkeypatch.setattr(callbacks, "callback_status", lambda root: (True, None))
+    connection = Mock()
+    if not https_ok:
+        connection.connect.side_effect = OSError("private")
+    monkeypatch.setattr(callbacks, "callback_connection", Mock(return_value=connection))
+    if expected:
+        with pytest.raises(PublicHostError, match=expected) as error:
+            perform(tmp_path, "oauth_enable", {"confirm": True})
+        assert "private" not in str(error.value)
+    else:
+        assert "iniciado" in perform(tmp_path, "oauth_enable", {"confirm": True})["message"]
+        connection.close.assert_called_once()
+    actions = ["enable", "start"] if enabled else ["enable"]
+    assert [call.args[3:] for call in rpc.call_args_list] == [(action, {"service": "callbacks"}) for action in actions]
+    assert not PublicHostCatalog(tmp_path).path.exists()

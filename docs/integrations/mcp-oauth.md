@@ -6,7 +6,9 @@ O material TLS local do listener fica em `state/daemon/services/callbacks/tls/`.
 
 ## Endereços e requisitos
 
-Habilite o serviço no configurador em **Daemon › Callbacks**. Na Web UI, abra **Configurações › Geral › Hosts da aplicação › OAuth e Callbacks**. O host de retorno é compartilhado pelos MCPs com OAuth remoto, mesmo quando se acessa o painel por outro domínio.
+Na Web UI, abra **Configurações › Geral › Hosts da aplicação › OAuth e Callbacks**. O host de retorno é compartilhado pelos MCPs com OAuth remoto, mesmo quando se acessa o painel por outro domínio.
+
+Se o serviço estiver parado ou desabilitado, use **Habilitar e iniciar Callbacks**. A ação também habilita a retomada nas próximas inicializações do daemon. No terminal, a opção equivalente fica em **Daemon › Callbacks › Habilitar e iniciar**. Se o daemon estiver indisponível, confira **Serviços › Daemon** antes de voltar à tela de hosts.
 
 1. Selecione um host HTTPS direto da Web UI ou um túnel ativo e provisionado com destino à interface da instância. Os endereços dedicados a Mini Apps ficam fora da seleção. Se houver uma única opção e nenhuma preferência anterior, o Supervisor a seleciona automaticamente.
 2. Use **Testar** para verificar a rota HTTPS até Callbacks. Quando o servidor só alcançar um endereço local, use **Validação externa**. Abra o link em um navegador de outra rede e confirme no painel em até dois minutos. O serviço verifica o recebimento do desafio e o operador confirma o uso da rede externa.
@@ -27,6 +29,15 @@ O lançador HTTPS encaminha as rotas abaixo, a página `/oauth/result/<sessionId
 | Spotify | `/oauth/mcp/spotify/callback` |
 
 A autenticação do painel se aplica às páginas e APIs administrativas. O callback usa o estado OAuth de sua própria sessão, com o hostname validado pelo proxy HTTPS. A prova da rota confirma a chegada ao serviço. A autorização com o provedor verifica a configuração específica do aplicativo.
+
+### Diagnóstico de um erro 503
+
+O painel consulta o serviço no daemon e verifica a conexão HTTPS local com a CA da instância antes de liberar **Testar** ou **Gerar link**. Essa verificação independe do host em uso, que pode estar vazio antes da primeira prova. É possível salvar a preferência e copiar a prévia das URLs enquanto o serviço está indisponível.
+
+Se o link já emitido mostrar **Serviço de retorno indisponível**, a Web UI recebeu o pedido e falhou ao encaminhá-lo. Confira o serviço e gere outro link. Se a falha persistir, verifique o registro em `state/daemon/runtime/logs/callbacks.log`, a disponibilidade de `127.0.0.1:39393` e o material TLS em `state/daemon/services/callbacks/tls/`. A porta é interna e deve permanecer em loopback.
+
+> [!NOTE]
+> Abrir a página inicial da Web UI comprova apenas o acesso ao painel. A validação externa exige que o serviço Callbacks receba o desafio correto antes de **Confirmar**.
 
 ## Atualização e compatibilidade
 

@@ -7,10 +7,11 @@ from pathlib import Path
 import sys
 
 from ..mcp.oauth_broker import OAUTH_CALLBACKS
+from .callbacks import callback_readiness, enable_callbacks, require_callbacks
 from .catalog import PublicHostCatalog
 from .cloudflare import read_tunnel_inventory
 from .exception import PublicHostError
-from .oauth import CallbackHosts, callback_status, callback_validation, save_callback_host, verified_callback
+from .oauth import CallbackHosts, callback_validation, save_callback_host, verified_callback
 from .validation import HostValidation
 
 
@@ -21,6 +22,7 @@ FIELDS = {
     "rename": ("alias", "new_alias", "revision"),
     "delete": ("alias", "revision"),
     "oauth_save": ("revision", "origin"),
+    "oauth_enable": ("confirm",),
     "oauth_test": ("revision", "origin"),
     "oauth_external_start": ("revision", "origin"),
     "oauth_external_confirm": ("revision", "origin", "nonce"),
@@ -30,7 +32,7 @@ FIELDS = {
 def _oauth_panel(catalog, state, inventory):
     hosts = CallbackHosts(state, inventory)
     validation = HostValidation(catalog)
-    running, effective = callback_status(catalog.root)
+    service = callback_readiness(catalog.root)
     options = [{"origin": origin, "alias": host["alias"], "verified": verified_callback(validation, host)}
                for origin, host in hosts.options.items()]
     issue = hosts.issue
@@ -41,16 +43,20 @@ def _oauth_panel(catalog, state, inventory):
         issue = "Confira a configuração anterior de hosts em configs/web-ui/hosts.json."
     if inventory is None:
         issue = "O catálogo de túneis está indisponível. Aguarde a recuperação para validar ou salvar o host."
-    elif not issue and legacy and (selected or effective):
+    elif not issue and legacy and (selected or service.origin):
         issue = "O endereço de retorno segue a configuração anterior da Web UI até você salvar uma preferência."
     labels = {"btg": "BTG Empresas", "email": "E-mail", "google": "Google", "spotify": "Spotify",
               "mercadolivre": "Mercado Livre", "mercadopago": "Mercado Pago"}
     return {"options": options, "preferred": hosts.preferred, "selected": selected if selected in hosts.options else None,
-            "effective": effective, "running": running, "issue": issue,
+            "effective": service.origin, "running": service.running, "issue": issue,
+            "service_message": service.message, "can_start": service.can_start,
             "callbacks": [{"label": labels.get(name, name), "path": path} for path, name in OAUTH_CALLBACKS.items()]}
 
 
 def _oauth_action(catalog, action, payload):
+    if action == "oauth_enable":
+        enable_callbacks(catalog.root, payload["confirm"])
+        return {"message": "Callbacks habilitado e iniciado. Valide o host de retorno."}
     revision, origin = payload["revision"], payload["origin"]
     if type(revision) is not int or not isinstance(origin, str):
         raise PublicHostError("invalid_arguments", "Informe a revisão e o endereço da Web UI.")
@@ -58,6 +64,8 @@ def _oauth_action(catalog, action, payload):
         save_callback_host(catalog, revision, origin)
         return {"message": "Host padrão de OAuth salvo." if origin else "Preferência de OAuth removida."}
     validation, alias = callback_validation(catalog, origin)
+    if action in ("oauth_test", "oauth_external_start"):
+        require_callbacks(catalog.root)
     if action == "oauth_external_start":
         link = validation.start_external(alias, "callbacks", revision)
         return {"message": "Abra o link em uma rede externa e confirme em até dois minutos.",

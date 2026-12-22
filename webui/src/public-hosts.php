@@ -6,8 +6,13 @@ require_once __DIR__ . '/python-operation.php';
 
 function publicHostsCall(string $root, array $instance, string $action, array $input = []): array
 {
+    $timeout = match ($action) {
+        'oauth_enable' => 25,
+        'oauth_test' => 15,
+        default => 10,
+    };
     return webPythonOperation($root, $instance, 'onmyoji_daemon.public_hosts.web',
-        'Hosts da aplicação', $action, $action === 'oauth_test' ? 15 : 10, $input, maxOutputBytes: 1048576);
+        'Hosts da aplicação', $action, $timeout, $input, maxOutputBytes: 1048576);
 }
 
 function publicHostField(array $form, string $key): string
@@ -22,6 +27,12 @@ function publicHostField(array $form, string $key): string
 
 function submitPublicHosts(string $root, array $instance, string $action, array $form): array
 {
+    if ($action === 'oauth_enable') {
+        if (($form['confirm'] ?? null) !== '1') {
+            throw new RuntimeException('Confirme a ativação do serviço Callbacks.');
+        }
+        return publicHostsCall($root, $instance, $action, ['confirm' => true]);
+    }
     $messages = [
         'save' => 'Host vinculado à Web UI.',
         'save_mini_app' => 'Host vinculado à Mini App.',

@@ -4,18 +4,20 @@ function updateOAuthHost() {
     const select = document.getElementById('hosts-oauth-origin');
     if (!select) return;
     const form = select.form;
-    const { preferred, effective } = form.dataset;
+    const { preferred, effective, running } = form.dataset;
     const option = select.selectedOptions[0];
     const origin = select.value;
     const available = !!origin && !option.disabled;
+    const canTest = available && running === '1';
     const verified = option?.dataset.verified === '1';
     const status = form.querySelector('#hosts-oauth-verification');
     status.dataset.ok = verified ? '1' : '0';
     status.textContent = verified ? 'Confirmada' : available ? 'Pendente' : '—';
     form.querySelector('[data-oauth-warning]').hidden = !(preferred || effective) || origin === (preferred || effective);
-    form.querySelector('[value="hosts:oauth_test"]').disabled = !available;
+    form.querySelector('[value="hosts:oauth_test"]').disabled = !canTest;
+    form.querySelector('[value="hosts:oauth_external_start"]').disabled = !canTest;
     form.querySelector('[value="hosts:oauth_save"]').disabled = origin === preferred || (!available && !!origin);
-    form.querySelector('#hosts-oauth-external').hidden = !available;
+    form.querySelector('#hosts-oauth-external').hidden = !canTest;
     const challenge = form.querySelector('[data-oauth-challenge]');
     if (challenge) {
         challenge.hidden = challenge.dataset.oauthChallenge !== origin;
