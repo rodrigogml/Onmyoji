@@ -83,7 +83,8 @@ QUEUE_CHECK = r"""
                         return Response.json({message: active});
                     }
                     queued = queued ? update(queued, {text: `${queued.text}\n\n${payload.text}`, queue_revision: queued.queue_revision + 1})
-                        : {...message(`queued-${++sequence}`, sequence, payload.text, 'accepted'), queue_revision: 1};
+                        : {...message(`queued-${++sequence}`, sequence, payload.text, 'accepted'), queue_revision: 1,
+                            planning: payload.planning};
                     return Response.json({message: queued});
                 }
                 const after = Number(url.searchParams.get('after'));
@@ -293,6 +294,17 @@ QUEUE_CHECK = r"""
         const text = ${historyText};
         return text.indexOf('Resposta anterior concluída') < text.indexOf('Processar depois da resposta');
     })()`)) throw Error('A mensagem da fila precisa entrar depois da resposta anterior.');
+
+    const planning = node('[data-chat-planning-toggle]');
+    await click(planning);
+    await sendText('Planejar a próxima etapa', 'Planejar a próxima etapa');
+    if (!await evaluate(`queueFixture.posts.at(-1).planning === true && ${planning}.getAttribute('aria-pressed') === 'false'`)) {
+        throw Error('Só a mensagem enfileirada deve manter o modo Planejamento.');
+    }
+    await openQueue();
+    await click(action('edit'));
+    await waitFor(`${queue}.hidden && !${input}.readOnly && ${input}.value === 'Planejar a próxima etapa'
+        && ${planning}.getAttribute('aria-pressed') === 'false'`, 'Editar uma mensagem não deve reativar Planejamento.');
 """
 
 
@@ -305,6 +317,7 @@ def test_chat_composer_queue_stays_outside_history_and_offers_queue_actions(tmp_
     owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
     (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
     gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "web_planning_available", lambda: True)
     browser, cookies = new_browser()
 
     with closing(gateway.database):

@@ -95,6 +95,8 @@ BROWSER_CHECK = r"""
     if (!didShowDrop) throw Error('O arraste no histórico não destacou a área de soltura ou não bloqueou a navegação.');
     await waitFor(`${chips}.length === 2 && fixtureUploads.length === 0 && (${send}) && ${historyReady}`, 'O arraste deve entrar no rascunho sem upload, com envio disponível após abrir o histórico.');
 
+    const planning = "document.querySelector('[data-chat-planning-toggle]').getAttribute('aria-pressed')";
+    await click('[data-chat-planning-toggle]');
     await click('[data-chat-send]');
     await waitFor(`fixtureUploads.length === 1 && !document.querySelector('[data-chat-cancel-upload]').hidden &&
         document.querySelector('[data-chat-composer-feedback][role=status]').textContent.includes('Enviando arquivo') &&
@@ -106,10 +108,12 @@ BROWSER_CHECK = r"""
     if (!await evaluate(`${chips}.length === 2 && fixtureMessages.length === 0`)) throw Error('O preparo com falha perdeu o rascunho ou enviou uma mensagem parcial.');
     await click('[data-chat-send]');
     await waitFor(`fixtureUploads.length === 4 && fixtureMessages.length === 1 && ${feedback}.includes('indisponível') && (${send}) && !document.querySelector('[data-chat-input]').readOnly`, 'A falha ao admitir mensagem não deixou o envio disponível para nova tentativa.');
+    if (!await evaluate(`fixtureMessages[0].planning === true && ${planning} === 'true'`)) throw Error('Uma falha de envio desativou Planejamento no rascunho.');
     if (!await evaluate(`${chips}.length === 2`)) throw Error('A falha ao enviar a mensagem removeu os anexos do rascunho.');
     if (!await evaluate("fixtureUploads.slice(0, 3).every(({id}) => id === fixtureUploads[0].id) && fixtureUploads.every(({name}) => name !== 'remover.txt')")) throw Error('A tentativa alterou o ID de preparação ou enviou arquivo removido.');
     await click('[data-chat-send]');
     await waitFor(`${links}.length === 2 && ${chips}.length === 0`, 'A mensagem só com anexos não chegou ao histórico ou o rascunho não foi limpo.');
+    if (!await evaluate(`${planning} === 'false'`)) throw Error('O reenvio aceito deve desligar Planejamento.');
     if (!await evaluate('fixtureUploads.length === 4 && fixtureMessages.length === 2 && fixtureMessages[0].text === "" && JSON.stringify(fixtureMessages[0]) === JSON.stringify(fixtureMessages[1])')) throw Error('O retry mudou a mensagem ou refez uploads já confirmados.');
 
     await resize(320, 568);
@@ -144,8 +148,10 @@ BROWSER_CHECK = r"""
         input.dispatchEvent(new Event('input', {bubbles:true}));
     })()`);
     await waitFor(`${chips}.length === 1 && (${send}) && ${historyReady}`, 'O rascunho não aceitou texto e arquivo vazio juntos.');
+    await click('[data-chat-planning-toggle]');
     await click('[data-chat-send]');
     await waitFor(`fixtureMessages.length === 3 && ${links}.length === 1 && ${chips}.length === 0 && document.querySelector('[data-chat-live-history]').textContent.includes('Segue um arquivo vazio.')`, 'O histórico não reconciliou a mensagem aceita cuja confirmação se perdeu.');
+    if (!await evaluate(`fixtureMessages[2].planning === true && ${planning} === 'false'`)) throw Error('A confirmação pelo histórico deve desligar Planejamento.');
     const emptyDownload = await evaluate(`(async () => {
         const response = await fetch(${links}[0].href);
         return response.ok && (await response.arrayBuffer()).byteLength === 0;
@@ -215,6 +221,7 @@ def test_web_chat_attachments_use_one_draft_and_retry_ids_per_conversation(tmp_p
             gateway.store.reserve(conversation, 0, pending["id"], 30)
 
     monkeypatch.setattr(gateway, "_wake_worker", start_turn)
+    monkeypatch.setattr(gateway, "web_planning_available", lambda: True)
     browser, cookies = new_browser()
     with closing(gateway.database):
         gateway.store.web_create(owner, "Outra conversa")

@@ -390,10 +390,13 @@ PLANNING_CHECK = COMMAND_ACTIONS + r"""
     }
     await click(enter);
     await waitFor(`!${questions}.hidden && ${node(input)}.value === ''`, 'As perguntas do planejamento não apareceram.');
+    const normalMode = `${toggle}.getAttribute('aria-pressed') === 'false'`;
+    if (!await evaluate(normalMode)) throw Error('O envio deve desligar Planejamento antes de responder às perguntas.');
 
+    const loaded = await evaluate('performance.timeOrigin');
     await command('Page.reload');
-    await waitFor(`${open} && !${questions}.hidden && ${toggle}.getAttribute('aria-pressed') === 'true'`,
-        'Recarregar deve restaurar o modo e a pergunta pendente.');
+    await waitFor(`performance.timeOrigin !== ${loaded} && ${open} && !${questions}.hidden && ${normalMode}`,
+        'Recarregar deve restaurar a pergunta pendente sem reativar Planejamento.');
     await evaluate(`(() => {
         const panel = ${questions};
         panel.querySelector('input[type="radio"]').click();
@@ -404,11 +407,10 @@ PLANNING_CHECK = COMMAND_ACTIONS + r"""
     })()`);
     await waitFor(`${questions}.hidden`, 'O painel não fechou depois que o Codex aceitou as respostas.');
 
-    await click('[data-chat-planning-toggle]');
     await setText(input, 'Revise normalmente');
     await click(enter);
-    await waitFor(`${node(input)}.value === '' && ${toggle}.getAttribute('aria-pressed') === 'false'`,
-        'A mensagem normal não foi enviada depois de sair do planejamento.');
+    await waitFor(`${node(input)}.value === '' && ${normalMode}`,
+        'A mensagem seguinte deve sair no modo normal sem outro clique.');
     await command('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
     await waitFor(`${toggle}.getBoundingClientRect().right <= ${goalButton}.getBoundingClientRect().left
         && ${toggle}.getClientRects().length`, 'Planejamento deve continuar à esquerda de Meta no desktop.');

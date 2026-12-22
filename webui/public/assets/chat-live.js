@@ -2005,6 +2005,7 @@ export function initializeChat(chat) {
         const confirmedDraft = (thread.attempt?.text ?? confirmed.text) === thread.draft.trim();
         forgetAttempt(thread);
         if (confirmedDraft) {
+            selectPlanning(thread, false);
             attachments.clearDraft(thread);
             forgetDraftText(thread);
             skills.reset(thread);
@@ -2138,6 +2139,7 @@ export function initializeChat(chat) {
             const { message } = await request(endpoint(thread), payload);
             if (!validMessage(message)) throw new RequestError(0);
             sent = true;
+            selectPlanning(thread, false);
             queued = isQueuedMessage(message);
             thread.historyRequest = null;
             thread.pendingHistoryEdge = null;
@@ -2267,7 +2269,6 @@ export function initializeChat(chat) {
             if (thread === active) input.value = thread.draft;
             forgetAttempt(thread);
             if (queued) thread.voiceRequested = message.reply_mode === 'audio';
-            selectPlanning(thread, Boolean(message.planning));
             const feedback = skillsRestored ? (queued ? '' : 'Mensagem recuperada no rascunho.')
                 : 'Mensagem recuperada. Selecione novamente as skills indisponíveis.';
             setSendFeedback(thread, feedback, queued ? 'queue' : 'send', skillsRestored ? 'success' : 'warning');

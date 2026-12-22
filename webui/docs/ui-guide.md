@@ -263,6 +263,8 @@ A ferramenta **Meta** também está disponível no compositor vazio. Edite o obj
 
 O campo de mensagem ocupa toda a largura interna do compositor. A linha abaixo reúne as ferramentas à esquerda e o botão **Enviar** à direita, dentro do mesmo componente.
 
+Ative **Planejamento** para a próxima mensagem. Assim que o Gateway aceita o envio, mesmo na fila, o botão volta a ficar desligado. As perguntas do planejamento em andamento continuam disponíveis. Para usar o modo em outro envio, inclusive ao editar uma mensagem da fila, ative-o novamente. Se o envio for recusado, o rascunho mantém a seleção.
+
 Digite `$` seguido de parte do nome para localizar uma skill próxima ao cursor. Escolher uma skill acrescenta a menção ao rascunho. A skill segue com a mensagem quando você a envia. O catálogo mostra o que o App Server do executável configurado oferece para o workspace. A tela administrativa **Skills** é onde se gerenciam as skills da instância.
 
 Digite `/` no começo do rascunho para ver os comandos disponíveis. Para abrir as opções de meta, digite um espaço após `/goal` ou selecione o comando no menu. O submenu mostra os comandos completos e oferece `/goal [meta]` para deixar o cursor pronto para escrever o objetivo. Selecione com toque, clique ou com as setas e Enter. O resultado fica no rascunho para você revisar e enviar.
