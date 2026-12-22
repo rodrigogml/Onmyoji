@@ -8,12 +8,13 @@ $catalogIcon = $sections[$section]['icon'];
 $profiles = $mcpProfileState['profiles'] ?? [];
 $vaults = $mcpProfileState['vaults'] ?? [];
 $isBis = in_array($section, MCP_BIS_SECTIONS, true);
+$usesOAuth = in_array($section, MCP_OAUTH_SECTIONS, true);
 $needsInstallation = $isBis && empty($mcpProfileState['installations']);
 $catalogRevision = $mcpProfileState['revision'] ?? '';
 $catalogFallback = $section . ($vaults === [] ? '-configure-vault' : '-add-button');
 require __DIR__ . '/mcp-profile-controls.php';
 
-$editor = static function (?array $profile = null) use ($dialog, $fields, $renderRoots, $escape, $section, $vaults, $mcpProfileState, $isBis): void {
+$editor = static function (?array $profile = null) use ($dialog, $fields, $renderRoots, $escape, $section, $vaults, $mcpProfileState, $isBis, $usesOAuth): void {
     $name = $profile['name'] ?? null;
     $id = $section . ($name === null ? '-add' : '-editor-' . $name);
     $shownName = $name ?? $mcpProfileState['suggested_name'];
@@ -34,8 +35,13 @@ $editor = static function (?array $profile = null) use ($dialog, $fields, $rende
     $dialog($id, $name === null ? 'Adicionar perfil' : 'Editar perfil · ' . $name,
         $name === null ? 'Salvar como inativo' : 'Salvar alterações', 'Salvando perfil…',
         static function () use ($fields, $renderRoots, $escape, $section, $vaults, $name, $shownName, $profile, $id,
-            $entryId, $prefix, $suffix, $entry, $custom, $vault, $vaultMissing, $credentialFields, $fieldLabels): void {
+            $entryId, $prefix, $suffix, $entry, $custom, $vault, $vaultMissing, $credentialFields, $fieldLabels, $usesOAuth): void {
             $fields($name === null ? 'create' : 'edit'); ?>
+            <?php if ($usesOAuth) : ?>
+                <small class="form-field-hint"><?= ($profile['enabled'] ?? false)
+                    ? 'Para trocar as credenciais ou a conta de um perfil ativo, desative-o primeiro.'
+                    : 'Depois de salvar, use Autorizar, teste a conexão e ative o perfil.' ?></small>
+            <?php endif; ?>
             <div class="mcp-profile-editor-grid">
                 <label class="form-field"><span>Nome do perfil</span>
                     <input type="text" name="name" value="<?= $escape($shownName) ?>" autocomplete="off" autocapitalize="none"
@@ -54,7 +60,37 @@ $editor = static function (?array $profile = null) use ($dialog, $fields, $rende
             <label class="form-field"><span>Quando usar este perfil</span>
                 <input type="text" name="description" maxlength="240" value="<?= $escape($profile['description'] ?? '') ?>" required>
             </label>
-            <?php if ($section === 'mcp-forward-email') : ?>
+            <?php if ($section === 'mcp-google') : ?>
+                <div class="mcp-profile-editor-grid">
+                    <label class="form-field"><span>Usuário do Gmail</span>
+                        <input type="text" name="user_id" maxlength="254" value="<?= $escape($profile['user_id'] ?? 'me') ?>"
+                               autocapitalize="none" spellcheck="false" required>
+                        <small class="form-field-hint">Use <code>me</code> para a conta autorizada.</small>
+                    </label>
+                    <label class="form-field"><span>Identificador OAuth</span>
+                        <input type="text" name="oauth_profile" maxlength="2048" value="<?= $escape($profile['oauth_profile'] ?? '') ?>"
+                               autocapitalize="none" spellcheck="false" placeholder="Nome do perfil"<?= $name !== null ? ' required' : '' ?>>
+                        <small class="form-field-hint">Identifica o token nas notas da entrada KeePass.</small>
+                    </label>
+                </div>
+                <details class="mcp-profile-section">
+                    <summary>Pastas autorizadas</summary>
+                    <div class="mcp-profile-section-fields">
+                        <?php
+                        $renderRoots('readable_roots', 'Pastas de leitura', $profile['readable_roots'] ?? [],
+                            'Informe uma pasta por linha. Deixe vazio para bloquear a leitura de arquivos locais.');
+                        $renderRoots('writable_roots', 'Pastas de escrita', $profile['writable_roots'] ?? [],
+                            'Informe uma pasta por linha. Deixe vazio para bloquear a gravação de arquivos locais.');
+                        ?>
+                    </div>
+                </details>
+            <?php elseif ($section === 'mcp-spotify') : ?>
+                <label class="form-field"><span>Porta de retorno local</span>
+                    <input type="number" name="callback_port" inputmode="numeric" min="1024" max="65535"
+                           value="<?= $escape($profile['callback_port'] ?? 8888) ?>" required>
+                    <small class="form-field-hint">Usada pelo configurador no terminal. A autorização na Web UI usa o host de Callbacks.</small>
+                </label>
+            <?php elseif ($section === 'mcp-forward-email') : ?>
                 <label class="form-field"><span>Domínio padrão (opcional)</span>
                     <input type="text" name="domain" maxlength="253" value="<?= $escape($profile['domain'] ?? '') ?>"
                            autocapitalize="none" spellcheck="false" placeholder="Ex. exemplo.com">
@@ -123,13 +159,17 @@ $editor = static function (?array $profile = null) use ($dialog, $fields, $rende
                        data-keepass-entry-suffix="<?= $escape($suffix) ?>" data-keepass-entry-require-profile
                        autocapitalize="none" spellcheck="false" required<?= $custom ? '' : ' disabled' ?>>
             </label>
+            <?php if ($usesOAuth) : ?><div class="mcp-profile-editor-grid"><?php endif; ?>
             <?php foreach ($credentialFields as $credential) :
                 $setting = $credential['setting'];
                 $field = $profile[$setting] ?? $credential['default'];
-                $caption = count($credentialFields) === 1 ? 'Campo KeePass do token' : 'Campo KeePass · ' . $credential['label']; ?>
+                $caption = $setting === 'credential_field' ? 'Campo KeePass do token' : 'Campo KeePass · ' . $credential['label']; ?>
                 <label class="form-field"><span><?= $escape($caption) ?></span>
-                    <select name="<?= $escape($setting) ?>" data-mcp-profile-field="<?= $escape($credential['name']) ?>"
+                    <select name="<?= $escape($setting) ?>" data-mcp-profile-field="<?= $escape($credential['name']) ?>" required
                             data-mcp-profile-writable="<?= $escape(implode(' ', $credential['writable'])) ?>">
+                        <?php if (!in_array($field, $credential['options'], true)) : ?>
+                            <option value="" selected disabled>Substitua o campo <?= $escape($fieldLabels[$field] ?? $field) ?></option>
+                        <?php endif; ?>
                         <?php foreach ($credential['options'] as $option) :
                             $hint = in_array($option, $credential['writable'], true) ? '' : ' (reutilizar valor existente)'; ?>
                             <option value="<?= $escape($option) ?>"<?= $field === $option ? ' selected' : '' ?>>
@@ -139,6 +179,23 @@ $editor = static function (?array $profile = null) use ($dialog, $fields, $rende
                     </select>
                 </label>
             <?php endforeach; ?>
+            <?php if ($section === 'mcp-spotify') : ?>
+                <label class="form-field"><span>Campo KeePass · Refresh token</span>
+                    <select name="refresh_token_field" data-mcp-profile-field>
+                        <?php foreach ($fieldLabels as $value => $label) : ?>
+                            <option value="<?= $value ?>"<?= ($profile['refresh_token_field'] ?? 'password') === $value ? ' selected' : '' ?>>
+                                <?= $label ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+            <?php endif; ?>
+            <?php if ($usesOAuth) : ?>
+                </div>
+                <small class="form-field-hint"><?= $section === 'mcp-spotify'
+                    ? 'Use uma entrada exclusiva. A autorização substituirá o valor do campo escolhido para o refresh token.'
+                    : 'Use uma entrada dedicada ao Google. O campo Notas fica reservado aos tokens OAuth.' ?></small>
+            <?php endif; ?>
             <div class="mcp-profile-entry-check">
                 <button type="button" class="primary-button secondary-button" data-mcp-profile-inspect
                         aria-controls="<?= $escape($id . '-entry-status') ?>">Verificar entrada</button>
@@ -203,6 +260,9 @@ $renderContentPanel($section . '-profiles', $catalogIcon, 'Perfis ' . $catalogLa
             $name = $row['label'];
             $enabled = $row['profile']['enabled'];
             $iconButton('edit', 'Editar · ' . $name, $section . '-edit-' . $name, $section . '-editor-' . $name);
+            if (in_array($section, MCP_OAUTH_SECTIONS, true)) {
+                $iconButton('key', 'Autorizar · ' . $name, $section . '-authorize-' . $name, $section . '-oauth-' . $name);
+            }
             if ($section === 'mcp-bis2cmd') {
                 $iconButton('rename', 'Renomear · ' . $name, $section . '-rename-' . $name, $section . '-renaming-' . $name);
             } ?>
@@ -254,3 +314,7 @@ $renderContentPanel($section . '-profiles', $catalogIcon, 'Perfis ' . $catalogLa
             }, mode: 'remove');
     }
 }, classes: 'catalog-panel mcp-profile-catalog');
+
+if ($usesOAuth && $mcpProfileError === null) {
+    require __DIR__ . '/mcp-profile-oauth.php';
+}

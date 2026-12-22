@@ -72,8 +72,10 @@ def test_publication_snapshot_preserves_configured_url_when_public_route_is_unav
 @pytest.mark.parametrize("integration,callback", [
     ("btg", "/oauth/mcp/btg/callback"),
     ("email", "/oauth/mcp/email/callback"),
+    ("google", "/oauth/mcp/google/callback"),
     ("mercadolivre", "/oauth/mcp/mercadolivre/callback"),
     ("mercadopago", "/oauth/mcp/mercadopago/callback"),
+    ("spotify", "/oauth/mcp/spotify/callback"),
 ])
 def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatch, integration, callback, gateway_context):
     """Exercita o Gateway HTTPS, as sessões reais e adaptadores simulados."""
@@ -102,6 +104,10 @@ def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatc
             "integration": integration, "callbackUrl": origin + callback, "configuredRedirectUri": origin + callback, "redirectMatches": True,
         }
 
+        dynamic = integration in ("google", "spotify")
+        if dynamic:
+            # O host escolhido para a Web UI também pode ser atendido pelo Gateway.
+            callbacks.rpc("callbacks.publication.update", {"web_origin": origin})
         broker = callbacks._oauth_broker()
         issuer = "https://id.example.com"
         endpoint = issuer + "/authorize"
@@ -110,6 +116,7 @@ def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatc
         def adapter(provider, profile, action, **values):
             assert provider == integration and profile == "test"
             if action == "describe":
+                assert values == ({"redirectUri": origin + callback} if dynamic else {})
                 return {"issuer": issuer, "authorizationEndpoint": endpoint, "redirectUri": origin + callback, "storage_root": str(root / "state" / "mcp" / OAUTH_ADAPTERS[provider][1]), "binding": "test-binding", "requireIssuer": provider == "btg"}
             if action == "start":
                 return {"authorizationUrl": endpoint + "?" + urlencode({"state": values["state"], "redirect_uri": values["redirectUri"], "response_type": "code"}), "expiresIn": 60}
@@ -120,8 +127,8 @@ def test_oauth_callbacks_and_redirect_work_without_miniapps(tmp_path, monkeypatc
 
         original_start = broker.start
 
-        def start_and_wait(*args):
-            receipt = original_start(*args)
+        def start_and_wait(*args, **kwargs):
+            receipt = original_start(*args, **kwargs)
             sessions.append(receipt)
             oauth_started.set()
             assert allow_rpc_reply.wait(5), "O callback público foi bloqueado pelo RPC OAuth."

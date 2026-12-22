@@ -43,7 +43,8 @@ def _oauth_panel(catalog, state, inventory):
         issue = "O catálogo de túneis está indisponível. Aguarde a recuperação para validar ou salvar o host."
     elif not issue and legacy and (selected or effective):
         issue = "O endereço de retorno segue a configuração anterior da Web UI até você salvar uma preferência."
-    labels = {"btg": "BTG Empresas", "email": "E-mail", "mercadolivre": "Mercado Livre", "mercadopago": "Mercado Pago"}
+    labels = {"btg": "BTG Empresas", "email": "E-mail", "google": "Google", "spotify": "Spotify",
+              "mercadolivre": "Mercado Livre", "mercadopago": "Mercado Pago"}
     return {"options": options, "preferred": hosts.preferred, "selected": selected if selected in hosts.options else None,
             "effective": effective, "running": running, "issue": issue,
             "callbacks": [{"label": labels.get(name, name), "path": path} for path, name in OAUTH_CALLBACKS.items()]}

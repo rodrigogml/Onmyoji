@@ -160,6 +160,8 @@ $sections = [
     'mcp-aws' => ['label' => 'AWS', 'group' => 'MCP: Integrações', 'icon' => 'cloud', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-bis2cmd' => ['label' => 'BIS2CMD', 'group' => 'MCP: Integrações', 'icon' => 'server', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-bis10cmd' => ['label' => 'BIS10CMD', 'group' => 'MCP: Integrações', 'icon' => 'server', 'menu' => 'settings', 'profile_catalog' => true],
+    'mcp-google' => ['label' => 'Google', 'group' => 'MCP: Integrações', 'icon' => 'google', 'menu' => 'settings', 'profile_catalog' => true],
+    'mcp-spotify' => ['label' => 'Spotify', 'group' => 'MCP: Integrações', 'icon' => 'spotify', 'menu' => 'settings', 'profile_catalog' => true],
     'mcp-vintem' => ['label' => 'Vintém', 'group' => 'MCP: Integrações', 'icon' => 'vintem', 'menu' => 'settings'],
     'mcp-nfse' => ['label' => 'NFS-e Nacional', 'group' => 'MCP: Integrações', 'icon' => 'file', 'menu' => 'settings'],
     'conversas' => ['label' => 'Conversas', 'group' => '', 'icon' => 'chat'],
@@ -508,6 +510,11 @@ if ($method === 'POST' && $requestError === null && $section === 'skin') {
             $operation = substr($action, strlen($section) + 1);
             if ($isPortalRequest) {
                 session_write_close();
+            }
+            if ($isPortalRequest && in_array($section, MCP_OAUTH_SECTIONS, true) && str_starts_with($operation, 'oauth_')) {
+                require_once __DIR__ . '/../src/mcp-oauth-operation.php';
+                $oauth = submitMcpOAuth($root, readInstance($root), $section, substr($operation, 6), $post);
+                portalJson(['ok' => true, 'oauth' => $oauth]);
             }
             $mcpProfileResult = submitMcpProfileCatalog($root, readInstance($root), $section, $sections[$section]['label'], $operation, $_POST);
             $success = $mcpProfileResult['message'] ?? 'Entrada KeePass consultada.';
@@ -952,6 +959,8 @@ switch ($section) {
     case 'mcp-aws':
     case 'mcp-bis2cmd':
     case 'mcp-bis10cmd':
+    case 'mcp-google':
+    case 'mcp-spotify':
         $mcpProfileState = [];
         $mcpProfileError = null;
         try {

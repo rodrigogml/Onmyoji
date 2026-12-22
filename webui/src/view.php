@@ -81,6 +81,11 @@ $icon = static function (string $name): string {
         'alert' => '<circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/>',
         'error' => '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
         'activity' => '<path d="M2.5 12h4l2.7-6.5 4.1 13 2.7-6.5h5.5"/>',
+        'google' => '<path fill="currentColor" stroke="none" d="M21.7 10.2H12V14h5.6c-.6 2.5-2.7 4.1-5.6 4.1a6.1 6.1 0 1 1 4.1-10.6l2.9-2.8A10.1 10.1 0 1 0 12 22.1c6 0 10.8-4.6 9.7-11.9Z"/>',
+        'spotify' => '<path fill="currentColor" fill-rule="evenodd" stroke="none" d="M12 1.8a10.2 10.2 0 1 0 0 20.4 10.2 10.2 0 1 0 0-20.4Z'
+            . 'M5.8 7.5c4.6-1.4 9.8-.9 13.2 1.1a1 1 0 0 1-1 1.7c-3-1.7-7.6-2.1-11.6-.9a1 1 0 1 1-.6-1.9Z'
+            . 'M6.6 11.1c3.9-1.2 8.1-.7 11.2 1.2a.85.85 0 0 1-.9 1.45c-2.6-1.6-6.4-2.1-9.8-1a.85.85 0 1 1-.5-1.65Z'
+            . 'M7.3 14.5c3.5-.9 6.8-.5 9.3 1a.7.7 0 0 1-.7 1.2c-2.3-1.4-5-1.6-8.3-.8a.72.72 0 1 1-.3-1.4Z"/>',
         'todoist' => '<g transform="scale(.125)">'
             . '<path stroke-width="12" d="m31 118 23.77 13.33a6 6 0 0 0 5.93 0L108 104m-77-8 23.77 13.33a6 6 0 0 0 5.93 0L108 82m-77-8 23.77 13.33a6 6 0 0 0 5.93 0L108 60"/>'
             . '<path fill="currentColor" stroke="none" d="M156 36v120H36V36h120m6.6-12H29.4a5.4 5.4 0 0 0-5.4 5.4v133.2a5.4 5.4 0 0 0 5.4 5.4h133.2a5.4 5.4 0 0 0 5.4-5.4V29.4a5.4 5.4 0 0 0-5.4-5.4Z"/>'
@@ -251,6 +256,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <link rel="stylesheet" href="<?= $escape($versionedAsset('codex-settings.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('daemon-controls.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('public-hosts.css')) ?>">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('mcp-profile-oauth.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('skin.css')) ?>">
     <?php if ($skin['custom']) : ?>
         <link rel="stylesheet" href="<?= $escape(skinAssetUrl($skin, 'skin-css')) ?>">
@@ -261,6 +267,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <script type="importmap" nonce="<?= $escape($scriptNonce) ?>"><?= json_encode(['imports' => (object) $moduleImports], JSON_HEX_TAG | JSON_THROW_ON_ERROR) ?></script>
     <script src="<?= $escape($versionedAsset('portal.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('public-hosts.js')) ?>" type="module"></script>
+    <script src="<?= $escape($versionedAsset('mcp-profile-oauth.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('skin.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('keepass-vault.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('panel-resize.js')) ?>" type="module"></script>

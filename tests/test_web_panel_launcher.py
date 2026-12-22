@@ -404,7 +404,8 @@ def test_tls_panel_serves_only_registered_oauth_paths_without_portal_credentials
                     port = proxy.server_port
                     request_headers = {"Host": "panel.lan", "Cookie": "session=private", "Authorization": "Basic private",
                                        "X-Onmyoji-Client": "forged", "X-Onmyoji-Proxy-Token": "forged", "X-CSRF-Token": "portal-token"}
-                    paths = [f"/oauth/mcp/{provider}/callback?state=one%2Btwo&code=fixture" for provider in ("btg", "email", "mercadolivre", "mercadopago")]
+                    providers = ("btg", "email", "google", "mercadolivre", "mercadopago", "spotify")
+                    paths = [f"/oauth/mcp/{provider}/callback?state=one%2Btwo&code=fixture" for provider in providers]
                     for path in paths:
                         status, _, headers = _request(port, path, context=client_context, headers=request_headers)
                         assert status == 303

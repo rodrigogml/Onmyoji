@@ -40,6 +40,10 @@ BTG_INTEGRATION = "btg"
 BTG_CALLBACK_PATH = "/oauth/mcp/btg/callback"
 EMAIL_INTEGRATION = "email"
 EMAIL_CALLBACK_PATH = "/oauth/mcp/email/callback"
+GOOGLE_INTEGRATION = "google"
+GOOGLE_CALLBACK_PATH = "/oauth/mcp/google/callback"
+SPOTIFY_INTEGRATION = "spotify"
+SPOTIFY_CALLBACK_PATH = "/oauth/mcp/spotify/callback"
 MERCADOLIVRE_INTEGRATION = "mercadolivre"
 MERCADOLIVRE_CALLBACK_PATH = "/oauth/mcp/mercadolivre/callback"
 MERCADOPAGO_INTEGRATION = "mercadopago"
@@ -47,6 +51,8 @@ MERCADOPAGO_CALLBACK_PATH = "/oauth/mcp/mercadopago/callback"
 OAUTH_ADAPTERS = {
     BTG_INTEGRATION: ("onmyoji_daemon.mcp.btg.oauth_adapter", "btg-empresas", BTG_CALLBACK_PATH),
     EMAIL_INTEGRATION: ("onmyoji_daemon.mcp.email.oauth_adapter", "email", EMAIL_CALLBACK_PATH),
+    GOOGLE_INTEGRATION: ("onmyoji_daemon.mcp.google.oauth_adapter", "google", GOOGLE_CALLBACK_PATH),
+    SPOTIFY_INTEGRATION: ("onmyoji_daemon.mcp.spotify.oauth_adapter", "spotify", SPOTIFY_CALLBACK_PATH),
     MERCADOLIVRE_INTEGRATION: ("onmyoji_daemon.mcp.mercado.mercadolivre_oauth_adapter", "mercado", MERCADOLIVRE_CALLBACK_PATH),
     MERCADOPAGO_INTEGRATION: ("onmyoji_daemon.mcp.mercado.mercadopago_oauth_adapter", "mercado", MERCADOPAGO_CALLBACK_PATH),
 }
@@ -113,7 +119,9 @@ class McpOAuthBroker:
         ensure(integration in OAUTH_ADAPTERS, "Integração OAuth MCP inválida")
         provided = self.public_origin()
         callbacks = oauth_callback_urls(integration, (provided,) if isinstance(provided, str) else provided)
-        metadata = self.adapter(integration, profile, "describe")
+        # Nos perfis que também aceitam o setup local, a URI remota pertence à publicação.
+        remote = {"redirectUri": callbacks[0]} if integration in (GOOGLE_INTEGRATION, SPOTIFY_INTEGRATION) else {}
+        metadata = self.adapter(integration, profile, "describe", **remote)
         fields = {"issuer", "authorizationEndpoint", "redirectUri", "binding"}
         location = "storage_root"
         required = fields | {location}
@@ -138,9 +146,11 @@ class McpOAuthBroker:
         data = self.describe(integration, profile)
         return {"integration": integration, "profile": profile, "callbackUrl": data["callbackUrl"], "configuredRedirectUri": data["redirectUri"], "redirectMatches": data["redirectMatches"]}
 
-    def start(self, integration: str, profile: str, confirm: bool) -> dict[str, Any]:
+    def start(self, integration: str, profile: str, confirm: bool, *, expected_callback: str | None = None) -> dict[str, Any]:
         ensure(confirm is True, "Autorização explícita exigida para iniciar OAuth")
         data = self.describe(integration, profile)
+        if expected_callback is not None and data["callbackUrl"] != expected_callback:
+            raise OAuthError("A URL de retorno mudou. Confira o endereço antes de autorizar.", "callback_changed")
         ensure(data["redirectMatches"], "Cadastre a URL de callback no provedor e no perfil antes de iniciar")
         identifier, state, stamp = uuid.uuid4().hex, secrets.token_urlsafe(32), time.time()
         with self.lock, self.connection() as con:
@@ -148,7 +158,7 @@ class McpOAuthBroker:
             try:
                 con.execute("INSERT INTO authorization(id,integration,profile,stateHash,binding,issuer,redirectUri,status,createdAt,expiresAt,issuerRequired) VALUES(?,?,?,?,?,?,?,?,?,?,?)", (identifier, integration, profile, hash_value(state), data["binding"], data["issuer"], data["redirectUri"], "creating", stamp, stamp + 600, int(data.get("requireIssuer", False))))
             except sqlite3.IntegrityError as error:
-                raise OAuthError("Existe autorização ativa para este perfil; conclua ou cancele") from error
+                raise OAuthError("Já existe uma autorização ativa para este perfil. Conclua ou cancele.", "authorization_active") from error
         try:
             result = self.adapter(integration, profile, "start", state=state, sessionId=identifier, redirectUri=data["redirectUri"])
             url = result.get("authorizationUrl")
@@ -253,8 +263,14 @@ class McpOAuthBroker:
 
     def result(self, identifier: str) -> str:
         data = self.status(identifier)
-        labels = {"completed": "Autorização concluída. Você pode voltar ao chat.", "denied": "A autorização foi recusada. Você pode voltar ao chat.", "expired": "Este link de autorização expirou.", "cancelled": "A autorização foi cancelada.", "failed": "Não foi possível concluir a autorização. Consulte o agente no chat.", "interrupted": "A autorização foi interrompida. Consulte o agente no chat."}
-        message = labels.get(data["status"], "A autorização está em andamento. Consulte o agente no chat.")
+        web = data["integration"] in (GOOGLE_INTEGRATION, SPOTIFY_INTEGRATION)
+        back = "Volte às configurações do perfil." if web else "Você pode voltar ao chat."
+        help_text = back if web else "Consulte o agente no chat."
+        labels = {"completed": f"Autorização concluída. {back}", "denied": f"A autorização foi recusada. {back}",
+                  "expired": "Este link de autorização expirou.", "cancelled": "A autorização foi cancelada.",
+                  "failed": f"Não foi possível concluir a autorização. {help_text}",
+                  "interrupted": f"A autorização foi interrompida. {help_text}"}
+        message = labels.get(data["status"], f"A autorização está em andamento. {help_text}")
         code = data.get("errorCode")
         if data["status"] == "failed" and isinstance(code, str) and re.fullmatch(r"[a-z0-9_]+", code):
             message += " Código técnico: " + code + "."

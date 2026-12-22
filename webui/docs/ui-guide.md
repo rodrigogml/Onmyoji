@@ -91,6 +91,18 @@ Abra **Configurações › MCP: Ferramentas › Tabelas de dados**. A aba **Sche
 
 Na aba **Autoria**, **Permitir autoria de schemas** disponibiliza ao agente o workflow de criação e evolução das definições quando você solicitar esse trabalho. A opção funciona mesmo com o catálogo vazio. A instalação continua exigindo sua confirmação. Consulte a [estrutura dos schemas nas skills](../../onmyoji-daemon/docs/mcp-data-tables.md#fonte-versionada).
 
+## Google e Spotify
+
+Em **Configurações › MCP: Integrações**, abra **Google** ou **Spotify**. Os perfis do setup também aparecem na lista. Em telas estreitas, os botões ficam abaixo dos dados do perfil, alinhados à direita.
+
+1. Em **Autorização OAuth**, copie a URL de retorno e cadastre-a no aplicativo do provedor. Se a URL estiver indisponível, confira o serviço Callbacks e [valide o host da aplicação](../../docs/integrations/mcp-oauth.md#endereços-e-requisitos).
+2. Use **Adicionar perfil** e selecione a entrada KeePass. Informe os dados do cliente [Google](../../onmyoji-daemon/docs/mcp-google.md) ou [Spotify](../../onmyoji-daemon/docs/mcp-spotify.md). O perfil começa inativo.
+3. Clique na chave **Autorizar** e depois em **Gerar link**. Abra **Continuar no Google** ou **Continuar no Spotify**, conceda as permissões na nova aba e volte ao painel para acompanhar o resultado.
+4. Use **Testar conexão** e ative o perfil pelo interruptor. A ativação repete a verificação. Desative o perfil antes de alterar os dados da conta ou as credenciais. Remover o perfil preserva a entrada e os tokens no KeePass.
+
+> [!TIP]
+> Fechar o diálogo mantém a sessão em andamento. O link só aparece quando é gerado. Se perdeu o link, abra a chave novamente e use **Cancelar autorização** antes de gerar outro. O cancelamento preserva o token anterior.
+
 ## BIS2CMD e BIS10CMD
 
 Em **Configurações › MCP: Integrações**, abra **BIS2CMD** ou **BIS10CMD**. Cada tela usa o catálogo da respectiva integração. Em telas estreitas, as ações ficam abaixo dos dados do perfil, à direita. O interruptor indica se o perfil está ativo.

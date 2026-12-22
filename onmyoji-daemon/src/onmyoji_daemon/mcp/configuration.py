@@ -506,15 +506,29 @@ class McpConfiguration:
         self.validate_bis10cmd(data)
         self._save_profile_catalog(self.bis10cmd_path, self.bis10cmd, self._render_bis10cmd(data), expected_revision, None)
 
-    def save_google(self, data: dict[str, Any]) -> None:
-        try: validate_google(data)
-        except ValueError as error: raise McpConfigurationError(str(error)) from error
-        self._save(self.google_path, render_google(data)); McpReconciliation(self.root).mark_pending()
+    def validate_google(self, data: dict[str, Any]) -> None:
+        try:
+            validate_google(data)
+        except ValueError as error:
+            raise McpConfigurationError(str(error)) from error
 
-    def save_spotify(self, data: dict[str, Any]) -> None:
-        try: validate_spotify(data)
-        except ValueError as error: raise McpConfigurationError(str(error)) from error
-        self._save(self.spotify_path, render_spotify(data)); McpReconciliation(self.root).mark_pending()
+    def save_google(self, data: dict[str, Any], *, expected_revision: str | None = None,
+                    credential_update: ContextManager | None = None) -> None:
+        """Publica as referências Google e as credenciais do cliente na mesma revisão."""
+        self.validate_google(data)
+        self._save_profile_catalog(self.google_path, self.google, render_google(data), expected_revision, credential_update)
+
+    def validate_spotify(self, data: dict[str, Any]) -> None:
+        try:
+            validate_spotify(data)
+        except ValueError as error:
+            raise McpConfigurationError(str(error)) from error
+
+    def save_spotify(self, data: dict[str, Any], *, expected_revision: str | None = None,
+                     credential_update: ContextManager | None = None) -> None:
+        """Publica o catálogo Spotify e o Client ID sem gravar o token no TOML."""
+        self.validate_spotify(data)
+        self._save_profile_catalog(self.spotify_path, self.spotify, render_spotify(data), expected_revision, credential_update)
 
     def save_mercado(self, data: dict[str, Any]) -> None:
         try:

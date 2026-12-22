@@ -51,6 +51,15 @@ def test_btg_uses_its_own_callback_and_unknown_integrations_are_rejected(broker)
     with pytest.raises(OAuthError): service.start("other", "company", True)
 
 
+def test_start_rejects_a_new_publication_before_creating_a_session(broker):
+    service, adapter = broker
+    with pytest.raises(OAuthError) as caught:
+        service.start(BTG_INTEGRATION, "company", True, expected_callback="https://old.example.com" + BTG_CALLBACK_PATH)
+    assert caught.value.code == "callback_changed"
+    assert service.active(BTG_INTEGRATION, "company") is None
+    assert [action for _, _, action, _ in adapter.calls] == ["describe"]
+
+
 def test_oauth_state_is_stored_in_state_and_never_keeps_code(broker):
     service, _ = broker
     session = service.start(BTG_INTEGRATION, "company", True)

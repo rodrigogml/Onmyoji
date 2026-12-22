@@ -58,6 +58,10 @@ class GoogleService:
         if operation not in OPERATIONS: raise GoogleError("unsupported_operation", "Operação Google não permitida.")
         if operation in WRITE_OPERATIONS and arguments.get("confirm") is not True: raise GoogleError("confirmation_required", "Operações Google de escrita exigem confirm=true.")
         profile, defaults = self._profile(profile_name)
+        result = self._request(profile, defaults, operation, arguments)
+        return {"profile": profile_name, "operation": operation, "data": result}
+
+    def _request(self, profile: dict, defaults: dict, operation: str, arguments: Mapping[str, Any]) -> Any:
         method, template = OPERATIONS[operation]
         path = self._substitute(template, {"user_id": profile["user_id"], **self._mapping(arguments.get("params"), "params")})
         query = self._mapping(arguments.get("query"), "query")
@@ -80,7 +84,13 @@ class GoogleService:
                 if len(response) > defaults["max_binary_bytes"]: raise GoogleError("binary_too_large", "A resposta binária excede o limite; informe output_path em uma raiz autorizada.")
                 result = {"raw_base64": base64.b64encode(response).decode("ascii"), "bytes": len(response)}
         else: result = response
-        return {"profile": profile_name, "operation": operation, "data": result}
+        return result
+
+    def check_profile_connection(self, profile: dict, defaults: dict) -> None:
+        """Verifica o acesso ao Gmail antes da ativação, sem expor os dados da conta."""
+        account = self._request(profile, defaults, "gmail.profile.get", {})
+        if not isinstance(account, Mapping) or not isinstance(account.get("emailAddress"), str) or not account["emailAddress"].strip():
+            raise GoogleError("invalid_response", "O Google não confirmou o acesso ao perfil Gmail.")
 
     def test_connection(self, profile_name: str) -> dict[str, Any]:
         result = self.invoke(profile_name, "gmail.profile.get", {})

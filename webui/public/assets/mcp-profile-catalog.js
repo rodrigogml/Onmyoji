@@ -43,7 +43,15 @@
     }
 
     function writableField(select) {
-        return select.dataset.mcpProfileWritable.split(' ').includes(select.value);
+        return select.dataset.mcpProfileWritable?.split(' ').includes(select.value) ?? false;
+    }
+
+    function validateOAuthFields(form) {
+        const client = form.elements.client_id_field;
+        const other = form.elements.client_secret_field ?? form.elements.refresh_token_field;
+        if (!client || !other) return;
+        other.setCustomValidity(client.value === other.value
+            ? 'Escolha um campo KeePass diferente do campo do Client ID.' : '');
     }
 
     function updateSecretFields(form) {
@@ -64,6 +72,7 @@
         const group = target.closest(referenceSelector);
         clearInspection(group ?? target.form);
         if (group) updateSummary(group);
+        if (target.matches(fieldSelector)) validateOAuthFields(target.form);
         if (target.matches('[data-mcp-profile-writable]')) updateSecretFields(target.form);
     });
 
@@ -85,6 +94,7 @@
         queueMicrotask(() => {
             clearReferences(target);
             updateSecretFields(target);
+            validateOAuthFields(target);
             const installation = target.elements.installation_id;
             if (installation) updateSummary(installation.closest('.mcp-profile-section'));
         });
@@ -99,7 +109,9 @@
         const vault = group.querySelector('select[name$="credential_profile"]');
         const entry = group.querySelector('[data-keepass-entry-prefix]');
         const customize = group.querySelector('[data-keepass-entry-customize]');
-        if (!name.reportValidity() || !vault.reportValidity() || (customize.checked && !entry.reportValidity())) return;
+        const selects = [...group.querySelectorAll(fieldSelector)];
+        if (!name.reportValidity() || !vault.reportValidity() || (customize.checked && !entry.reportValidity())
+            || !selects.every(select => select.reportValidity())) return;
 
         clearInspection(group);
         const controller = new AbortController();
@@ -108,7 +120,6 @@
         const status = group.querySelector('[data-mcp-profile-status]');
         status.textContent = 'Consultando entrada KeePass…';
         const [section, operation] = action.value.split(':');
-        const selects = [...group.querySelectorAll(fieldSelector)];
         const body = new URLSearchParams({action: section + ':inspect', editor_action: operation,
             csrf: csrf.value, revision: revision.value, name: name.value.trim(), [vault.name]: vault.value,
             [entry.name]: entry.value.trim(), [customize.name]: customize.checked ? '1' : '0'});

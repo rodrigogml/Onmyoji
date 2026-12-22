@@ -4,12 +4,12 @@ A integração Google publica Gmail, People/Contatos, Drive e Calendar pelo serv
 
 ## Configuração e OAuth
 
-No setup, acesse `MCP > Google`. Cada perfil define a descrição que orienta o agente, um perfil de vault, uma entrada KeePass dedicada, o identificador interno do token OAuth, o usuário Gmail e raízes locais de leitura e escrita.
+Em **Configurações › MCP: Integrações › Google**, cadastre a descrição que orienta o agente, o perfil e a entrada KeePass, o identificador interno do token OAuth, o usuário Gmail e as raízes locais de leitura e escrita. O usuário padrão é `me`. As notas da entrada guardam os tokens por identificador. Os campos padrão do Client ID e do Client Secret são `username` e `password`.
 
-O Client ID é armazenado em `username`, o Client Secret em `password` e o estado OAuth versionado em `notes`. A ação `Autorizar conta no Google` inicia um callback temporário em `127.0.0.1`, abre o consentimento no navegador e grava somente o refresh token no vault. O callback não exige Gateway, túnel ou daemon ativo.
+Para autorizar pela Web UI, crie um cliente OAuth do tipo **Aplicativo da Web** no Google Cloud. Cadastre exatamente a [URL de retorno publicada](../../docs/integrations/mcp-oauth.md#endereços-e-requisitos) que termina em `/oauth/mcp/google/callback`. Ative Gmail, People, Drive e Calendar e confira os escopos no painel. O [fluxo Web do Google](https://developers.google.com/identity/protocols/oauth2/web-server) solicita acesso offline. Após [autorizar pelo painel](../../webui/docs/ui-guide.md#google-e-spotify), teste a conexão e ative o perfil. A ativação consulta o perfil do Gmail.
 
 > [!IMPORTANT]
-> Cadastre no Google Cloud um cliente OAuth do tipo aplicativo para computador. Ative as APIs Gmail, People, Drive e Calendar e conceda somente os escopos necessários à conta.
+> Para manter o fluxo local, use um cliente **Aplicativo para computador** em outra entrada KeePass. No setup, **MCP › Google › Autorizar conta no Google** abre o navegador e usa um retorno temporário em `127.0.0.1`, independente do Gateway, do túnel e do daemon. Os perfis locais existentes continuam disponíveis.
 
 ## Perfis e publicação
 

@@ -4,9 +4,11 @@ A integração Spotify publica catálogo, biblioteca, playlists, seguimento e pl
 
 ## Configuração e OAuth
 
-No setup, acesse `MCP > Spotify`. Cada perfil define uma descrição de uso, perfil de vault, entrada KeePass e porta do callback local. O Client ID fica em `username` e o fluxo OAuth grava o refresh token em `password`.
+Em **Configurações › MCP: Integrações › Spotify**, informe a descrição de uso, o perfil e a entrada KeePass. O Client ID e o token de renovação precisam de campos diferentes. Os padrões são `username` e `password`, respectivamente. O Spotify usa PKCE sem Client Secret.
 
-Cadastre no Spotify Dashboard a Redirect URI exibida pelo perfil, por padrão `http://127.0.0.1:8888/callback`. Depois use `Autorizar conta no Spotify`. O fluxo usa Authorization Code com PKCE, abre o navegador e não exige Client Secret, Gateway, túnel ou daemon ativo.
+No Spotify Dashboard, registre a [URL de retorno publicada](../../docs/integrations/mcp-oauth.md#endereços-e-requisitos) que termina em `/oauth/mcp/spotify/callback`. Confira as permissões, [autorize pelo painel](../../webui/docs/ui-guide.md#google-e-spotify), teste a conexão e ative o perfil. A ativação consulta a conta atual.
+
+Para autorizar localmente, registre também a URI de loopback, por padrão `http://127.0.0.1:8888/callback`, e use **MCP › Spotify › Autorizar conta no Spotify** no setup. A porta do perfil se aplica apenas a esse fluxo, que abre o navegador na máquina da instância e dispensa Gateway, túnel e daemon ativo.
 
 Consulte a documentação oficial do [Authorization Code com PKCE](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow) e o [guia de migração da Web API de fevereiro de 2026](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide).
 

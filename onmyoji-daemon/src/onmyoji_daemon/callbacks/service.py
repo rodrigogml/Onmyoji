@@ -106,7 +106,8 @@ class CallbacksService:
         if action == "oauth.cancel-active":
             return broker.cancel_active(integration, str(params["profile"]), params.get("confirm") is True)
         if action == "oauth.start":
-            return broker.start(integration, str(params["profile"]), params.get("confirm") is True)
+            return broker.start(integration, str(params["profile"]), params.get("confirm") is True,
+                                expected_callback=params.get("expected_callback"))
         if action == "oauth.status":
             return broker.status(str(params["session_id"]), integration, params.get("profile"))
         if action == "oauth.cancel":

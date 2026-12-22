@@ -65,7 +65,7 @@ def test_callbacks_proof_through_the_tls_panel_enables_the_selected_return_url(t
         perform(tmp_path, "oauth_external_confirm", {**params, "nonce": attempt["nonce"]})
         callbacks.rpc("callbacks.publication.update", coordinator._callback_origins())
         assert perform(tmp_path, "list", {})["oauth"]["options"][0]["verified"] is True
-        for name in ("btg", "email", "mercadolivre", "mercadopago"):
+        for name in ("btg", "email", "google", "mercadolivre", "mercadopago", "spotify"):
             result = callbacks.rpc("callbacks.oauth.callback-url", {"integration": name})
             assert result["callbackUrl"] == f"{origin}/oauth/mcp/{name}/callback"
 

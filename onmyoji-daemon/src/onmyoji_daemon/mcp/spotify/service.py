@@ -40,6 +40,10 @@ class SpotifyService:
         if operation not in OPERATIONS: raise SpotifyError("unsupported_operation", "Operação Spotify não permitida.")
         if operation in WRITE_OPERATIONS and arguments.get("confirm") is not True: raise SpotifyError("confirmation_required", "Operações Spotify de escrita exigem confirm=true.")
         profile, defaults = self._profile(profile_name)
+        result = self._request(profile, defaults, operation, arguments)
+        return {"profile": profile_name, "operation": operation, "data": result}
+
+    def _request(self, profile: dict, defaults: dict, operation: str, arguments: Mapping[str, Any]) -> Any:
         method, template = OPERATIONS[operation]
         query = self._mapping(arguments.get("query"), "query")
         if operation == "library.list":
@@ -57,7 +61,13 @@ class SpotifyService:
         url = defaults["api_base"] + path
         if query: url += "?" + urllib.parse.urlencode({key: value for key, value in query.items() if value is not None}, doseq=True)
         request = urllib.request.Request(url, data=data, headers={"Authorization": "Bearer " + access, **({"Content-Type": "application/json"} if body is not None else {})}, method=method)
-        return {"profile": profile_name, "operation": operation, "data": self._send(request, defaults)}
+        return self._send(request, defaults)
+
+    def check_profile_connection(self, profile: dict, defaults: dict) -> None:
+        """Confirma o acesso à conta antes da ativação, preservando a rotação de token."""
+        account = self._request(profile, defaults, "me.get", {})
+        if not isinstance(account, Mapping) or not isinstance(account.get("id"), str) or not account["id"].strip():
+            raise SpotifyError("invalid_response", "O Spotify não confirmou o acesso à conta.")
 
     def test_connection(self, profile_name: str) -> dict[str, Any]:
         result = self.invoke(profile_name, "me.get", {})

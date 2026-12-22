@@ -17,10 +17,12 @@ from .configuration import McpConfiguration, McpConfigurationError, ProfileCatal
 from .credentials import CredentialError, KeePassCredentialResolver
 from .credentials.keepass import KEEPASS_FIELDS
 from .forward_email import ForwardEmailError, ForwardEmailService
+from .google import GoogleError, GoogleService
 from .mysql import MySQLError, MySQLService
 from .notion import NotionError, NotionService
 from .omie import OmieError, OmieService
 from .reconciliation import McpReconciliationError
+from .spotify import SpotifyError, SpotifyService
 from .todoist import TodoistError, TodoistService
 from .web_bis_profiles import BIS_CATALOGS, BisCatalog, bis_action, bis_status
 
@@ -51,6 +53,7 @@ class ProfileCatalog:
     fields: tuple[CredentialField, ...]
     settings: tuple[str, ...] = ()
     connection_settings: tuple[str, ...] = ()
+    oauth: str = ""
 
     def entry_prefix(self, root: Path) -> str:
         return f"{identity(root)}/MCP/{self.entry_title}:"
@@ -68,6 +71,14 @@ MYSQL_FIELDS = (
 AWS_FIELDS = (
     CredentialField("access_key_id", "access_key_id_field", "Access Key ID", "username", tuple(KEEPASS_FIELDS), tuple(KEEPASS_FIELDS)),
     CredentialField("secret_access_key", "secret_access_key_field", "Secret Access Key", "password", tuple(KEEPASS_FIELDS), tuple(KEEPASS_FIELDS)),
+)
+GOOGLE_CLIENT_FIELDS = ("username", "password", "url")  # Notes contém o mapa de tokens por conta.
+GOOGLE_FIELDS = (
+    CredentialField("client_id", "client_id_field", "Client ID", "username", GOOGLE_CLIENT_FIELDS, GOOGLE_CLIENT_FIELDS),
+    CredentialField("client_secret", "client_secret_field", "Client Secret", "password", GOOGLE_CLIENT_FIELDS, GOOGLE_CLIENT_FIELDS),
+)
+SPOTIFY_FIELDS = (
+    CredentialField("client_id", "client_id_field", "Client ID", "username", tuple(KEEPASS_FIELDS), tuple(KEEPASS_FIELDS)),
 )
 CATALOGS = {
     **BIS_CATALOGS,
@@ -88,6 +99,14 @@ CATALOGS = {
                           McpConfiguration.save_aws, AwsService, AWS_FIELDS,
                           settings=("cli_path", "region", "expected_account_id", "readable_roots", "writable_roots"),
                           connection_settings=("cli_path", "region", "expected_account_id")),
+    "google": ProfileCatalog("Google", "Google", ":OAuth", McpConfiguration.google, McpConfiguration.validate_google,
+                             McpConfiguration.save_google, GoogleService, GOOGLE_FIELDS,
+                             settings=("oauth_profile", "user_id", "readable_roots", "writable_roots"),
+                             connection_settings=("oauth_profile", "user_id"), oauth="google"),
+    "spotify": ProfileCatalog("Spotify", "Spotify", ":OAuth", McpConfiguration.spotify, McpConfiguration.validate_spotify,
+                              McpConfiguration.save_spotify, SpotifyService, SPOTIFY_FIELDS,
+                              settings=("refresh_token_field", "callback_port"),
+                              connection_settings=("refresh_token_field",), oauth="spotify"),
 }
 
 
@@ -104,6 +123,32 @@ class InspectedCredentials:
         return self.values[field].strip()
 
 
+class OAuthConnectionCredentials(InspectedCredentials):
+    """Mantém o token fora do formulário e persiste uma eventual rotação do Spotify.
+
+    A troca do token no provedor já ocorreu quando save_field é chamado.
+    A credencial nova deve sobreviver mesmo se a consulta da conta falhar.
+    """
+
+    def __init__(self, resolver: KeePassCredentialResolver, vault: str, entry: str, values: dict[str, str],
+                 revision: str, token_field: str):
+        super().__init__(vault, entry, values)
+        self.resolver = resolver
+        self.revision = revision
+        self.token_field = token_field
+
+    def save_field(self, vault: str, entry: str, field: str, value: str) -> None:
+        if (vault, entry) != self.reference or field != self.token_field:
+            raise CredentialError("invalid_reference", "O destino do token OAuth mudou durante o teste.")
+        with self.resolver.managed_fields_update(vault, entry, {KEEPASS_FIELDS[field]: value},
+                                                 expected_revision=self.revision, replace=True):
+            self.values[field] = value
+        expected = {KEEPASS_FIELDS[key]: secret for key, secret in self.values.items()}
+        _, current, self.revision = self.resolver.inspect_managed_fields(vault, entry, tuple(expected))
+        if current != expected:
+            raise CredentialError("vault_changed", "A entrada KeePass mudou durante a renovação do token.")
+
+
 def _form_profile(catalog: ProfileCatalog, root: Path, name: str, form: dict, previous: dict | None, *, editing: bool) -> dict:
     profile = {**(previous or {}), "enabled": bool(previous and previous["enabled"]),
                "description": form.get("description", "").strip(), "credential_profile": form.get("credential_profile", "")}
@@ -118,14 +163,29 @@ def _form_profile(catalog: ProfileCatalog, root: Path, name: str, form: dict, pr
         if field not in credential.options:
             raise ProfileCatalogError("invalid_field", "Selecione um campo KeePass válido para cada credencial.")
         profile[credential.setting] = field
+    if catalog.oauth == "spotify":
+        token_field = form.get("refresh_token_field", (previous or {}).get("refresh_token_field", "password"))
+        if token_field not in KEEPASS_FIELDS or token_field == profile["client_id_field"]:
+            raise ProfileCatalogError("invalid_field", "Escolha campos distintos para o Client ID e o refresh token do Spotify.")
+        profile["refresh_token_field"] = token_field
     if editing:
+        defaults = {"cli_path": "aws", "oauth_profile": name, "user_id": "me", "callback_port": "8888"}
         for setting in catalog.settings:
-            default = (previous or {}).get("cli_path", "aws") if setting == "cli_path" else ""
+            if setting == "refresh_token_field":
+                continue
+            default = str((previous or {}).get(setting, defaults[setting])) if setting in defaults else ""
             value = form.get(setting, default).strip()
             if setting in {"readable_roots", "writable_roots"}:
-                profile[setting] = [line.strip() for line in value.splitlines() if line.strip()]
+                if setting in form or setting not in profile:
+                    profile[setting] = [line.strip() for line in value.splitlines() if line.strip()]
             elif setting == "allow_client_commands":
                 profile[setting] = value == "1"
+            elif setting == "callback_port":
+                if not re.fullmatch(r"[0-9]{4,5}", value) or not 1024 <= int(value) <= 65535:
+                    raise ProfileCatalogError("invalid_port", "Informe uma porta de callback local entre 1024 e 65535.")
+                profile[setting] = int(value)
+            elif setting == "oauth_profile":
+                profile[setting] = value or default
             else:
                 profile[setting] = value
         if "cli_path" in catalog.settings and profile["cli_path"] not in ("aws", (previous or {}).get("cli_path")):
@@ -135,6 +195,22 @@ def _form_profile(catalog: ProfileCatalog, root: Path, name: str, form: dict, pr
 
 def _reference(catalog: ProfileCatalog, profile: dict) -> tuple[str, ...]:
     return tuple(profile[key] for key in (*REFERENCE_FIELDS, *(field.setting for field in catalog.fields)))
+
+
+def _check_oauth_fields(config: McpConfiguration, catalog: ProfileCatalog, profiles: dict, profile: dict) -> None:
+    """Mantém valores reservados a segredos fora do Client ID, visível no link do provedor."""
+    secret = "client_secret_field" if catalog.oauth == "google" else "refresh_token_field"
+    client_id = profile["client_id_field"]
+    if client_id == profile[secret] or (catalog.oauth == "google" and "notes" in (client_id, profile[secret])):
+        raise ProfileCatalogError("invalid_field", "Escolha campos KeePass distintos e disponíveis para as credenciais OAuth.")
+    vaults = config.credentials()["profiles"]
+    database = vaults.get(profile["credential_profile"], {}).get("vault")
+    path = profile["credential_entry_path"].replace("\\", "/").strip("/")
+    for stored in profiles.values():
+        if (vaults.get(stored["credential_profile"], {}).get("vault") == database
+                and stored["credential_entry_path"].replace("\\", "/").strip("/") == path
+                and (stored[secret] == client_id or stored["client_id_field"] == profile[secret])):
+            raise ProfileCatalogError("credential_conflict", "O Client ID e o segredo OAuth não podem trocar de campo na mesma entrada. Escolha outra entrada KeePass.")
 
 
 def _shared_profiles(config: McpConfiguration, catalog: ProfileCatalog, profiles: dict, name: str,
@@ -193,7 +269,12 @@ def dispatch(config: McpConfiguration, catalog: ProfileCatalog | BisCatalog, act
     if action == "status":
         if isinstance(catalog, BisCatalog):
             return bis_status(config, catalog, document, revision)
-        return _status(config, catalog, profiles, revision, config.vault_profile_names())
+        result = _status(config, catalog, profiles, revision, config.vault_profile_names())
+        if catalog.oauth:
+            from .web_oauth import callback_url
+
+            result.update(scopes=document["defaults"]["scopes"], oauth_callback=callback_url(config.root, catalog.oauth))
+        return result
     if form.get("revision") != revision:
         raise ProfileCatalogConflict("O catálogo de perfis mudou. Reabra a página e revise a configuração.")
     name = form.get("name", "")
@@ -221,6 +302,8 @@ def dispatch(config: McpConfiguration, catalog: ProfileCatalog | BisCatalog, act
 
     editing = action in {"create", "edit"}
     profile = _form_profile(catalog, config.root, name, form, previous, editing=editing) if editing or action == "inspect" else previous
+    if catalog.oauth:
+        _check_oauth_fields(config, catalog, profiles, profile)
     reference = _reference(catalog, profile)
     unchanged = previous is not None and _reference(catalog, previous) == reference
     candidates = _credential_candidates(catalog, profile, form, unchanged) if editing else {}
@@ -228,6 +311,8 @@ def dispatch(config: McpConfiguration, catalog: ProfileCatalog | BisCatalog, act
         profiles[name] = profile
         catalog.validate(config, document)
     connection_changed = bool(previous and any(profile.get(key, "") != previous.get(key, "") for key in catalog.connection_settings))
+    if catalog.oauth and action == "edit" and profile["enabled"] and (not unchanged or connection_changed or candidates):
+        raise ProfileCatalogError("profile_enabled", "Desative o perfil antes de trocar a conta ou as credenciais OAuth.")
     if action == "edit" and unchanged and not candidates and not (profile["enabled"] and connection_changed):
         catalog.save(config, document, expected_revision=revision)
         return {"message": f"Perfil {catalog.label} atualizado."}
@@ -242,9 +327,14 @@ def _credential_action(config: McpConfiguration, catalog: ProfileCatalog, docume
         raise ProfileCatalogError("credential_required", "Selecione um perfil KeePass disponível.")
     resolver = KeePassCredentialResolver(config.root)
     attributes = {field: KEEPASS_FIELDS[field] for field in fields}
-    exists, snapshot, vault_revision = resolver.inspect_managed_fields(vault, entry, tuple(attributes.values()))
+    token_field = profile.get("refresh_token_field", "notes") if catalog.oauth and action in {"test", "enable"} else None
+    requested = tuple(attributes.values())
+    if token_field:
+        requested += (KEEPASS_FIELDS[token_field],)
+    exists, snapshot, vault_revision = resolver.inspect_managed_fields(vault, entry, requested)
     saved = {field: snapshot[attribute] for field, attribute in attributes.items()}
-    ticket = hashlib.sha256(json.dumps([catalog.label, name, reference, revision, vault_revision]).encode("utf-8")).hexdigest()
+    ticket_reference = (*reference, profile["refresh_token_field"]) if catalog.oauth == "spotify" else reference
+    ticket = hashlib.sha256(json.dumps([catalog.label, name, ticket_reference, revision, vault_revision]).encode("utf-8")).hexdigest()
     profiles = document["profiles"]
     shared = _shared_profiles(config, catalog, profiles, name, reference) if action == "inspect" or candidates else []
     if action == "inspect":
@@ -262,7 +352,16 @@ def _credential_action(config: McpConfiguration, catalog: ProfileCatalog, docume
     if any(not value.strip() for value in values.values()):
         code = "token_required" if catalog.fields == TOKEN else "credentials_required"
         raise ProfileCatalogError(code, "Informe as credenciais ou selecione uma entrada KeePass com os campos preenchidos.")
-    if action in {"test", "enable"} or profile["enabled"] or any(profiles[other]["enabled"] for other in shared):
+    shared_active = any(profiles[other]["enabled"] for other in shared)
+    if catalog.oauth and shared_active and values != saved:
+        raise ProfileCatalogError("credential_in_use", "Desative os outros perfis ativos que utilizam a mesma credencial antes de substituí-la.")
+    if token_field:
+        credentials = OAuthConnectionCredentials(resolver, vault, entry,
+                                                  {**values, token_field: snapshot[KEEPASS_FIELDS[token_field]]},
+                                                  vault_revision, token_field)
+        catalog.service(config.root, credentials).check_profile_connection(profile, document["defaults"])
+        vault_revision = credentials.revision
+    elif not catalog.oauth and (action in {"test", "enable"} or profile["enabled"] or shared_active):
         service = catalog.service(config.root, InspectedCredentials(vault, entry, values))
         if isinstance(service, OmieService):
             service.check_profile_connection(profile, document["defaults"], credential_revision=ticket if values == saved else None)
@@ -288,7 +387,8 @@ def main() -> int:
     catalog = CATALOGS[key]
     try:
         result = {"ok": True, "data": dispatch(McpConfiguration(arguments.home), catalog, action, json.load(sys.stdin))}
-    except (ProfileCatalogError, CredentialError, TodoistError, ForwardEmailError, OmieError, NotionError, MySQLError, AwsError) as error:
+    except (ProfileCatalogError, CredentialError, TodoistError, ForwardEmailError, OmieError, NotionError, MySQLError,
+            AwsError, GoogleError, SpotifyError) as error:
         result = {"ok": False, "error": {"code": error.code, "message": str(error)}}
     except ProfileCatalogConflict as error:
         result = {"ok": False, "error": {"code": "stale_revision", "message": str(error)}}

@@ -42,6 +42,12 @@
     inline-size: 100%;
 }
 
+/* O diálogo pode ser mais largo que a lista quando o painel de OAuth está ao lado. */
+:is(#mcp-google-profiles, #mcp-spotify-profiles) .mcp-profile-editor-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+    align-items: start;
+}
+
 .mcp-profile-entry-check {
     display: flex;
     align-items: center;
@@ -120,7 +126,7 @@
 }
 
 @container mcp-profile-catalog (max-width: 30rem) {
-    #mcp-bis2cmd-profiles .catalog-row-actions {
+    :is(#mcp-bis2cmd-profiles, #mcp-google-profiles, #mcp-spotify-profiles) .catalog-row-actions {
         gap: 0.25rem;
     }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/python-operation.php';
 
 const MCP_BIS_SECTIONS = ['mcp-bis2cmd', 'mcp-bis10cmd'];
+const MCP_OAUTH_SECTIONS = ['mcp-google', 'mcp-spotify'];
 
 /** Executa a operação no runtime que administra os perfis e resolve o KeePass. */
 function mcpProfileCatalogCall(string $root, array $instance, string $section, string $label, string $action,
@@ -15,7 +16,7 @@ function mcpProfileCatalogCall(string $root, array $instance, string $section, s
     $operation = substr($section, strlen('mcp-')) . ':' . $action;
     return webPythonOperation($root, $instance, 'onmyoji_daemon.mcp.web_profile_catalog', 'de ' . $label,
         $operation, $timeout, $input, sensitiveFields: ['token', 'app_key', 'app_secret',
-            'db_username', 'db_password', 'access_key_id', 'secret_access_key'], maxInputBytes: 32768);
+            'db_username', 'db_password', 'access_key_id', 'secret_access_key', 'client_id', 'client_secret'], maxInputBytes: 32768);
 }
 
 /** Encaminha os campos permitidos da operação, com a revisão observada pelo usuário. */
@@ -26,6 +27,8 @@ function submitMcpProfileCatalog(string $root, array $instance, string $section,
         'mcp-omie' => [['app_key_field', 'app_secret_field'], ['app_key', 'app_secret']],
         'mcp-mysql' => [['username_field', 'password_field'], ['db_username', 'db_password']],
         'mcp-aws' => [['access_key_id_field', 'secret_access_key_field'], ['access_key_id', 'secret_access_key']],
+        'mcp-google' => [['client_id_field', 'client_secret_field'], ['client_id', 'client_secret']],
+        'mcp-spotify' => [['client_id_field', 'refresh_token_field'], ['client_id']],
         'mcp-bis2cmd', 'mcp-bis10cmd' => [['username_field', 'password_field'], []],
         default => [['credential_field'], ['token']],
     };
@@ -40,6 +43,8 @@ function submitMcpProfileCatalog(string $root, array $instance, string $section,
         'mcp-notion' => ['readable_roots'],
         'mcp-mysql' => ['host', 'database', 'socket', 'readable_roots', 'allow_client_commands'],
         'mcp-aws' => ['cli_path', 'region', 'expected_account_id', 'readable_roots', 'writable_roots'],
+        'mcp-google' => ['oauth_profile', 'user_id', 'readable_roots', 'writable_roots'],
+        'mcp-spotify' => ['callback_port'],
         'mcp-bis2cmd' => ['installation_id', 'host', 'port', 'readable_roots', 'writable_roots'],
         'mcp-bis10cmd' => ['installation_id', 'host', 'port', 'locale'],
         default => [],

@@ -10,7 +10,7 @@ Habilite o serviço no configurador em **Daemon › Callbacks**. Na Web UI, abra
 
 1. Selecione um host HTTPS direto da Web UI ou um túnel ativo e provisionado com destino à interface da instância. Os endereços dedicados a Mini Apps ficam fora da seleção. Se houver uma única opção e nenhuma preferência anterior, o Supervisor a seleciona automaticamente.
 2. Use **Testar** para verificar a rota HTTPS até Callbacks. Quando o servidor só alcançar um endereço local, use **Validação externa**. Abra o link em um navegador de outra rede e confirme no painel em até dois minutos. O serviço verifica o recebimento do desafio e o operador confirma o uso da rede externa.
-3. Use **Salvar** para fixar a escolha. O teste não altera o vínculo salvo. Confira **Host em uso** após a próxima atualização do Supervisor. Em **URLs de retorno dos MCPs**, copie a URL do provedor e registre o mesmo endereço no perfil e no aplicativo OAuth.
+3. Use **Salvar** para fixar a escolha. O teste não altera o vínculo salvo. Confira **Host em uso** após a próxima atualização do Supervisor. Em **URLs de retorno dos MCPs**, copie a URL do provedor e registre o endereço no aplicativo OAuth. Nos perfis com campo de retorno explícito, atualize também esse campo. Google e Spotify usam diretamente o host publicado.
 
 > [!IMPORTANT]
 > A prova pública da rota vale por 24 horas. Repita a validação quando ela vencer ou a definição do host ou a revisão do túnel mudar. Um host escolhido explicitamente permanece salvo mesmo indisponível. Nesse caso, o serviço aguarda uma prova válida para voltar a usá-lo. Conclua autorizações pendentes antes de trocar de domínio e atualize as URIs no provedor e nos perfis afetados.
@@ -21,8 +21,10 @@ O lançador HTTPS encaminha as rotas abaixo, a página `/oauth/result/<sessionId
 | --- | --- |
 | BTG Empresas | `/oauth/mcp/btg/callback` |
 | E-mail remoto | `/oauth/mcp/email/callback` |
+| Google | `/oauth/mcp/google/callback` |
 | Mercado Livre | `/oauth/mcp/mercadolivre/callback` |
 | Mercado Pago | `/oauth/mcp/mercadopago/callback` |
+| Spotify | `/oauth/mcp/spotify/callback` |
 
 A autenticação do painel se aplica às páginas e APIs administrativas. O callback usa o estado OAuth de sua própria sessão, com o hostname validado pelo proxy HTTPS. A prova da rota confirma a chegada ao serviço. A autorização com o provedor verifica a configuração específica do aplicativo.
 
@@ -45,7 +47,7 @@ python -B -m onmyoji_daemon.cli --onmyoji-root <CODEX_HOME> callbacks oauth stat
 python -B -m onmyoji_daemon.cli --onmyoji-root <CODEX_HOME> callbacks oauth cancel --session-id <id> --confirm
 ```
 
-Use `--integration email`, `--integration mercadolivre` ou `--integration mercadopago` para escolher outro adaptador. BTG é o padrão. A CLI `mini-apps oauth`, o RPC `mini-apps.oauth.*` e as ferramentas MCP `mini_apps.oauth_*` permanecem como aliases.
+Escolha o adaptador com `--integration` seguido de `btg` (padrão), `email`, `google`, `mercadolivre`, `mercadopago` ou `spotify`. A CLI `mini-apps oauth` e o RPC `mini-apps.oauth.*` permanecem como aliases. As ferramentas MCP `mini_apps.oauth_*` continuam destinadas ao BTG.
 
 `info` retorna callback esperado, URI configurada e `redirectMatches`. `start` exige autorização explícita, devolve sessionId, authorizationUrl, callbackUrl, expiresIn e status. Apresente authorizationUrl no canal atual sem abrir navegador no servidor. A infraestrutura não envia mensagens externas nem notificações sozinha.
 
@@ -59,11 +61,19 @@ O callback aceita GET com exatamente um state e um code, ou um error do provedor
 
 A URI/issuer/binding do adaptador são conferidos novamente antes da troca. Se o perfil mudou, a sessão falha sem trocar o código. O adaptador recebe o código somente por stdin de um subprocesso local fixo; URLs, comandos e arquivos arbitrários não podem ser fornecidos pelo agente para escolher o receptor.
 
-Após o processamento, Callbacks redireciona para `/oauth/result/<sessionId>`, removendo code/state da URL da página final. A página informa apenas o resultado e orienta voltar ao chat. Usa no-store, no-referrer, CSP sem recursos externos e bloqueio de enquadramento. O listener OAuth e o proxy da Web UI omitem query strings OAuth de seus logs. Aplique o mesmo critério ao configurar logs de borda.
+Após o processamento, Callbacks redireciona para `/oauth/result/<sessionId>`, removendo code/state da URL da página final. A página informa o resultado e orienta voltar ao painel ou ao chat conforme a integração. Usa no-store, no-referrer, CSP sem recursos externos e bloqueio de enquadramento. O listener OAuth e o proxy da Web UI omitem query strings OAuth de seus logs. Aplique o mesmo critério ao configurar logs de borda.
 
 Callbacks inválidos não consomem uma sessão válida. Sessões em processamento interrompidas por mais de 5 minutos ficam interrupted; não retomam a troca automaticamente. Falha após o provedor consumir o código ou gravar o token exige conferir a situação pelo adaptador MCP, sem repetir o callback. Cancelamento bloqueia o retorno primeiro; se a limpeza de estado falhar, status informa cancellation_cleanup_failed.
 
-## Adaptador MCP BTG
+## Google e Spotify pela Web UI
+
+Em **Configurações › MCP: Integrações**, abra [Google](../../onmyoji-daemon/docs/mcp-google.md) ou [Spotify](../../onmyoji-daemon/docs/mcp-spotify.md). O painel mostra o retorno HTTPS em uso e os escopos solicitados. É possível cadastrar o perfil inativo antes de publicar o host. [Fluxo de consentimento no painel](../../webui/docs/ui-guide.md#google-e-spotify)
+
+Na geração do link, o painel confere a revisão do catálogo e a URI exibida. O broker confirma a URI com a publicação vigente. Ao descrever esses dois adaptadores, envia em `redirectUri` a primeira URL publicada. Assim os perfis continuam compatíveis com o callback local do setup. Uma divergência de host, perfil ou credenciais impede a conclusão com dados diferentes dos autorizados.
+
+Os adaptadores usam Authorization Code com PKCE S256. Cada sessão dura até dez minutos. O verificador permanece em um campo protegido da entrada KeePass, `Onmyoji.google.OAuth.Pending` ou `Onmyoji.spotify.OAuth.Pending`. O adaptador limpa a pendência ao cancelar ou consumir a sessão e descarta pendências vencidas na próxima tentativa. Uma nova autorização substitui o token de renovação somente após uma troca bem-sucedida e uma nova conferência do destino no cofre.
+
+## Contrato dos adaptadores
 
 Fonte: `onmyoji_daemon.mcp.btg.oauth_adapter`, executada no runtime privado do MCP. O broker restringe cada integração a um módulo e caminho registrados no código.
 
@@ -90,10 +100,11 @@ Para Banking, o aplicativo BTG precisa ser confidencial. PKCE adicional no aplic
 
 ## Validação
 
-Os testes locais cobrem os quatro retornos por HTTPS com os adaptadores simulados e Mini Apps parado, o encaminhamento pelo hostname da Web UI, a proteção contra repetição e a transferência do listener.
+Os testes locais cobrem os seis retornos por HTTPS com Mini Apps parado, o encaminhamento pelo hostname da Web UI, a proteção contra repetição e a transferência do listener. Para Google e Spotify também exercitam o painel, o RPC, os adaptadores e um KeePass descartável com as respostas dos provedores simuladas.
 
 ```powershell
 python -B -m pytest onmyoji-daemon/tests/test_mcp_oauth_broker.py onmyoji-daemon/tests/test_miniapps_publication.py onmyoji-daemon/tests/test_public_hosts_oauth.py onmyoji-daemon/tests/test_callback_publication.py tests/test_web_panel_launcher.py tests/test_public_host_validation.py tests/test_web_public_hosts_http.py -q
+python -B -m pytest onmyoji-daemon/tests/test_mcp_profile_oauth.py onmyoji-daemon/tests/test_mcp_web_oauth.py onmyoji-daemon/tests/test_mcp_oauth_web_profiles.py tests/test_web_mcp_oauth_http.py -q
 ```
 
 A homologação real usa o provedor e o perfil de cada integração na instância. [Diretrizes OAuth](https://www.rfc-editor.org/rfc/rfc9700.html).
