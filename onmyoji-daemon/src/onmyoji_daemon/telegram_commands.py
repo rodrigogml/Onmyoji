@@ -16,6 +16,8 @@ _OWNER_COMMANDS = (
     ("excluir", "Excluir o contexto Codex desta conversa"),
     ("topic", "Renomear o tópico atual: /topic <nome>"),
     ("config", "Configurar esta conversa"),
+    ("memoria", "Conversar com a memória e revisar orientações"),
+    ("memory", "Abrir o agente de memória (mesmo que /memoria)"),
     ("channel", "Gerenciar canal de envio"),
     ("usage", "Consultar consumo, franquia e conta Codex"),
     ("resetusage", "Consultar cupons e confirmar resgate da franquia Codex"),

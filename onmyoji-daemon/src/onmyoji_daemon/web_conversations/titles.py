@@ -74,7 +74,31 @@ def generate_title(root: Path, text: str, model: str, effort: str) -> str | None
                          timeout=_TITLE_TIMEOUT, read_output=_title_from_output)
 
 
-def adapt_message(root, payload, model, effort, *, instructions, schema_document, timeout, read_output):
+def _run_cancellable(command, *, text, timeout, cancelled, **options):
+    """Libera a reserva do assistente ao cancelar mesmo enquanto o CLI ainda lê a entrada."""
+    finished = threading.Event()
+    with subprocess.Popen(command, stdin=subprocess.PIPE, **options) as process:
+        def watch():
+            while not finished.wait(0.25):
+                if cancelled():
+                    process.kill()
+                    return
+
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+        try:
+            process.communicate(input=text, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise
+        finally:
+            finished.set()
+            watcher.join()
+        return process.returncode
+
+
+def adapt_message(root, payload, model, effort, *, instructions, schema_document, timeout, read_output, cancelled=None):
     """Executa adaptação textual isolada com o Codex autenticado da instância."""
     launch = CodexLaunch.from_system(root)
     working_root = root.resolve() / "tmp" / "web-ui"
@@ -101,12 +125,14 @@ def adapt_message(root, payload, model, effort, *, instructions, schema_document
         if effort:
             command.extend(("--config", "model_reasoning_effort=" + json.dumps(effort)))
         command.append("-")
-        result = subprocess.run(command, cwd=workspace, env=launch.environment(),
-                                input=json.dumps(payload, ensure_ascii=False),
-                                encoding="utf-8", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                timeout=timeout, check=False,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return read_output(output) if result.returncode == 0 else None
+        options = dict(cwd=workspace, env=launch.environment(), encoding="utf-8", stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        text = json.dumps(payload, ensure_ascii=False)
+        if cancelled is None:
+            code = subprocess.run(command, input=text, timeout=timeout, check=False, **options).returncode
+        else:
+            code = _run_cancellable(command, text=text, timeout=timeout, cancelled=cancelled, **options)
+        return read_output(output) if code == 0 else None
 
 
 class WebConversationTitles:

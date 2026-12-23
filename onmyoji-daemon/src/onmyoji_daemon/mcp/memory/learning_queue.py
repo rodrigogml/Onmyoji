@@ -15,6 +15,9 @@ SUSPENDED = ("off", "isolated")
 
 
 def migrate(db: sqlite3.Connection):
+    from .assistant_sessions import migrate as migrate_sessions
+
+    migrate_sessions(db)
     db.execute("""CREATE TABLE IF NOT EXISTS learning_policy (
         id TEXT PRIMARY KEY, settings TEXT NOT NULL, revision INTEGER NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS learning_inputs (
@@ -128,6 +131,7 @@ class LearningQueue:
             if "isolated" in (before, after):
                 if self.busy(chat):
                     raise ValueError("conversation_busy")
+                self.db.execute("DELETE FROM memory_dialogs WHERE chat=?", (chat,))
                 self.db.execute("INSERT OR REPLACE INTO learning_boundaries VALUES (?,1,?)",
                                 (chat, link["generation"]))
             if after in SUSPENDED:
@@ -152,6 +156,7 @@ class LearningQueue:
             ('pending','running','accepted','uncertain','uncertain_legacy') LIMIT 1""", (chat,)).fetchone() is not None
 
     def discard(self, chat, *, delete=False):
+        self.db.execute("DELETE FROM memory_dialogs WHERE chat=? AND (linked=1 OR ?)", (chat, delete))
         self.db.execute("DELETE FROM learning_inputs WHERE chat=?", (chat,))
         self.db.execute("DELETE FROM learning_proposals WHERE chat=? AND status='pending'", (chat,))
         if delete:
@@ -161,6 +166,7 @@ class LearningQueue:
             self.db.execute("DELETE FROM learning_boundaries WHERE chat=?", (chat,))
 
     def invalidate(self, epoch):
+        self.db.execute("DELETE FROM memory_dialogs WHERE epoch IS NOT ?", (epoch,))
         # A desativação geral tem uma geração própria, mesmo se religada entre dois ciclos.
         self.db.execute("DELETE FROM learning_inputs WHERE epoch IS NOT ?", (epoch,))
         self.db.execute("DELETE FROM learning_proposals WHERE epoch IS NOT ? AND status='pending'", (epoch,))
@@ -250,14 +256,30 @@ class LearningQueue:
             raise ValueError("not_found")
         settings = self.effective(chat, link["project"])
         epoch = self.epoch()
-        result = {**settings, "enabled": epoch is not None, "pending": 0, "expired": 0, "history": []}
+        counts = dict.fromkeys(("waiting", "requested", "running", "failed", "review", "unchanged", "approved", "rejected"), 0)
+        result = {**settings, "enabled": epoch is not None, "pending": 0, "expired": 0, "history": [],
+                  "counts": counts, "last_run": None}
         if epoch and settings["mode"] not in SUSPENDED:
-            for state, count in self.db.execute("""SELECT state,COUNT(DISTINCT execution) FROM learning_inputs
-                WHERE chat=? AND generation=? AND epoch=? GROUP BY state""", (chat, link["generation"], epoch)):
-                if state in ("pending", "failed", "running"):
+            params = (chat, link["generation"], epoch)
+            for state, count in self.db.execute("""SELECT CASE WHEN state='pending' THEN
+                CASE WHEN requested THEN 'requested' ELSE 'waiting' END ELSE state END AS bucket,
+                COUNT(DISTINCT execution) FROM learning_inputs
+                WHERE chat=? AND generation=? AND epoch=? AND state IN ('pending','failed','running','expired')
+                GROUP BY bucket""", params):
+                if state in counts:
+                    counts[state] = count
                     result["pending"] += count
                 elif state == "expired":
                     result["expired"] += count
+            for state, total in self.db.execute("""SELECT status,COUNT(*) FROM learning_proposals
+                WHERE chat=? AND generation=? AND epoch=? GROUP BY status""", params):
+                counts[{"pending": "review", "automatic": "approved"}.get(state, state)] += total
+            last = self.db.execute("""SELECT status,at,changes FROM learning_runs
+                WHERE chat=? AND generation=? ORDER BY at DESC LIMIT 1""", params[:2]).fetchone()
+            if last:
+                result["last_run"] = dict(zip(("status", "at", "changes"), last))
+                counts["unchanged"] = self.db.execute("""SELECT COUNT(*) FROM learning_runs
+                    WHERE chat=? AND generation=? AND status='completed' AND changes=0""", params[:2]).fetchone()[0]
             for _, _, when, seq, identifier in self._legacy(chat, link["generation"]):
                 result["history"].append({"id": identifier, "at": when, "sequence": seq})
                 if len(result["history"]) >= 100:

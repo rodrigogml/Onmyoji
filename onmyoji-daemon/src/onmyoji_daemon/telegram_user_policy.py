@@ -53,7 +53,7 @@ LEGACY_DM_COMMANDS = frozenset({"/new", "/resolver"})
 OWNER_DM_COMMANDS = frozenset({
     "/new", "/topic", "/resolver", "/config", "/channel", "/usage",
     "/resetusage", "/login", "/fila", "/direcionar", "/cancel",
-    "/totp", "/users", *THREAD_LIFECYCLE_COMMANDS,
+    "/totp", "/users", "/memoria", "/memory", *THREAD_LIFECYCLE_COMMANDS,
 })
 OWNER_GROUP_COMMANDS = frozenset({"/new", "/topic", "/resolver", "/config", "/channel", *THREAD_LIFECYCLE_COMMANDS})
 

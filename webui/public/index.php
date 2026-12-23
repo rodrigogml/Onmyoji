@@ -218,7 +218,7 @@ $returnToSection = '?section=' . $section . match ($section) {
     'mcp-data-tables' => '&tab=' . $dataTablesTab,
     default => '',
 };
-$memoryTab = in_array($_GET['tab'] ?? null, ['memorias', 'aprendizado'], true) ? $_GET['tab'] : 'configuracoes';
+$memoryTab = in_array($_GET['tab'] ?? null, ['memorias', 'aprendizado', 'assistente', 'diagnostico'], true) ? $_GET['tab'] : 'configuracoes';
 if ($section === 'mcp-memory' && $memoryTab !== 'configuracoes') {
     $returnToSection .= '&tab=' . $memoryTab;
 }

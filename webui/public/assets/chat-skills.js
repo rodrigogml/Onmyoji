@@ -14,6 +14,19 @@ const commands = [
             { name: 'clear', description: 'Remover a meta da conversa.' },
         ],
     },
+    {
+        name: '/memoria',
+        description: 'Conversar com o agente de memória.',
+        parameters: [
+            {name: 'ensinar', description: 'Ensinar uma orientação reutilizável.'},
+            {name: 'consultar', description: 'Pesquisar regras salvas.'},
+            {name: 'corrigir', description: 'Revisar uma preferência.'},
+            {name: 'esquecer', description: 'Propor a desativação de uma regra.'},
+            {name: 'analisar', description: 'Analisar a conversa atual.'},
+            {name: 'revisar', description: 'Diagnosticar duplicidades e conflitos.'},
+            {name: 'testar', description: 'Simular a aplicação de regras.'},
+        ],
+    },
 ];
 
 function tokenAt(text, caret) {
@@ -27,19 +40,20 @@ function tokenAt(text, caret) {
     };
 }
 
-function commandAt(text, caret) {
+function commandAt(text, caret, memory) {
     const match = /^([ \t]*)(\/[a-z]*)(?:[ \t]+([a-z]*))?$/i.exec(text.slice(0, caret));
     if (!match) return null;
     const [, leading, typed, argument] = match;
     const end = caret + /^[a-z]*/i.exec(text.slice(caret))[0].length;
     const rest = text.slice(end);
     if (rest && !/^[ \t]/.test(rest)) return null;
-    const query = typed.toLowerCase();
+    const query = typed.toLowerCase() === '/memory' ? '/memoria' : typed.toLowerCase();
+    const available = memory ? commands : commands.filter(item => item.name !== '/memoria');
     let matches;
     if (argument === undefined) {
-        matches = commands.filter((item) => item.name.startsWith(query));
+        matches = available.filter((item) => item.name.startsWith(query));
     } else if (!rest.trim()) {
-        const exact = commands.find((item) => item.name === query);
+        const exact = available.find((item) => item.name === query);
         const prefix = argument.toLowerCase();
         matches = exact?.parameters
             .filter((item) => item.name.startsWith(prefix))
@@ -199,7 +213,7 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
             hide();
             return;
         }
-        const command = commandAt(input.value, input.selectionStart);
+        const command = commandAt(input.value, input.selectionStart, chat.hasAttribute('data-chat-memory-enabled'));
         const token = command ?? (/^\s*\/goal(?:\s|$)/iu.test(input.value) ? null : tokenAt(input.value, input.selectionStart));
         if (!token || (!command && updateSelection(thread, input.value).picks.some((item) => item.start === token.start && item.end === token.end))) {
             hide();

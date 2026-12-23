@@ -63,6 +63,7 @@ _OPTIONS_WAIT = 0.9
 _OPTIONS_TTL = 30
 _OPTIONS_FAILURE_TTL = 4
 IDENTIFIER = r"[A-Za-z0-9_-]{16,64}"
+MEMORY_SESSIONS_PATH = "/api/conversations/memory-sessions"
 CONVERSATION_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})")
 PROJECT_PATH = re.compile(rf"/api/projects/({IDENTIFIER})")
 HISTORY_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages(?:/({IDENTIFIER}))?")
@@ -611,6 +612,20 @@ class _Handler(BaseHTTPRequestHandler):
             if query:
                 raise ValueError
             return 200, execution_settings(self.server.gateway, self._json() if self.command == "POST" else None)
+        if path == MEMORY_SESSIONS_PATH:
+            from ..mcp.memory.assistant_sessions import DialogError
+            from ..mcp.memory.store import MemoryStoreError
+
+            if self.command == "GET" and len(query) <= 1 and not query.keys() - {"id", "conversation", "project"}:
+                fields = {"action": "get" if "id" in query else "list", **query}
+            elif self.command == "POST" and not query:
+                fields = self._json()
+            else:
+                raise ValueError
+            try:
+                return 200, self.server.gateway.learning.assistant.control(owner, fields)
+            except (DialogError, MemoryStoreError) as error:
+                return getattr(error, "status", 409), {"error": {"code": error.code, "message": str(error)}}
         if path == "/api/conversations/learning":
             from ..mcp.memory.store import MemoryStoreError
 
@@ -973,7 +988,7 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError
             task_path = TASK_PATH.fullmatch(target.path)
             if (not task_path and not self.server.conversations_enabled
-                    and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, CODEX_LOGIN_PATH, BROWSER_SETTINGS_PATH, "/api/conversations/learning")):
+                    and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, CODEX_LOGIN_PATH, BROWSER_SETTINGS_PATH, "/api/conversations/learning", MEMORY_SESSIONS_PATH)):
                 self._error(404, "not_found")
                 return
             allowed = None
@@ -985,7 +1000,7 @@ class _Handler(BaseHTTPRequestHandler):
                   or TURN_CONTROL_PATH.fullmatch(target.path)
                   or READ_PATH.fullmatch(target.path) or PLANNING_ANSWER_PATH.fullmatch(target.path)):
                 allowed = "POST"
-            elif target.path in ("/api/conversations", "/api/conversations/learning", PROJECTS_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+            elif target.path in ("/api/conversations", "/api/conversations/learning", MEMORY_SESSIONS_PATH, PROJECTS_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
             elif target.path == OPTIONS_PATH:
                 allowed = "GET"

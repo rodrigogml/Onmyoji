@@ -47,6 +47,30 @@ A busca textual combina os termos por OU no índice FTS5 e tolera diferenças de
 
 A aba **Memórias** permite consultar, criar, editar, mudar o escopo, desativar, restaurar e excluir instruções mesmo com o MCP desativado. O catálogo mostra 20 registros por página. A busca mostra as ativas. Limpe o filtro para incluir as desativadas. O histórico mostra dez versões por página. Cada restauração repõe conteúdo, estado e escopo em uma nova versão. A exclusão definitiva requer confirmação e remove o histórico associado.
 
+## Ensino por diálogo
+
+No menu **Aprendizado** de uma conversa, **Ensinar agora** inicia um diálogo privado com um rascunho próprio. Funciona mesmo durante uma tarefa do agente principal. Para começar sem uma conversa, abra **Configurações → MCP: Ferramentas → Memória → Assistente** e confira o escopo. Na aba **Aprendizado** também é possível levar uma sugestão pendente ao assistente, revisar a redação e tomar a decisão ali.
+
+| Intenção | O que acontece |
+| --- | --- |
+| Ensinar, corrigir ou esquecer | O assistente consulta regras pertinentes e prepara uma proposta. Esquecer significa desativar. |
+| Analisar agora | A fila recebe prioridade sobre o aprendizado automático. Aguarda a conversa ficar livre. A proposta exige revisão e a análise pode terminar sem sugestões. |
+| Testar memória | A simulação discute quais regras se aplicariam. O pedido simulado não é executado. |
+| Revisar o catálogo | O diagnóstico percorre regras ativas em lotes, informa a cobertura e aponta possíveis conflitos. Uma nova mensagem pode pedir uma correção. |
+
+O MCP e o App Server precisam estar habilitados para o diálogo. Em **Configurações**, o modelo auxiliar vazio usa a seleção automática do catálogo do Codex. Um identificador explícito indisponível gera aviso antes da execução. O vínculo opcional com um proprietário do Telegram permite que ele selecione um projeto no privado. Veja [Telegram](Telegram.md). O modo **Desligado** admite uma orientação digitada diretamente, sem importar mensagens. **Isolado** bloqueia o diálogo na conversa e invalida o vínculo anterior. Mensagens capturadas fora da política permitida não ficam disponíveis ao reativar o aprendizado.
+
+> [!IMPORTANT]
+> Uma única proposta pode ser aprovada com “pode salvar assim”. Para várias, confira todas e use o botão ou peça para manter somente as desejadas. Áudio transcrito pode compor o pedido, mas a confirmação precisa ser escrita diretamente ou feita pelo botão. O usuário pode descartar a proposta, desfazer uma gravação por uma nova versão ou excluir apenas o diálogo. A exclusão definitiva de uma regra continua no catálogo administrativo.
+
+### Contrato e recuperação
+
+O portal autentica o principal e protege as alterações com CSRF em `/api/conversations/memory-sessions`. GET lista as sessões ou consulta uma por `id`. POST admite abertura, envio, decisão e controle do diálogo. `client_id` identifica uma tentativa e `revision` vincula a ação ao estado exibido. O cliente acompanha os estados `queued` e `processing` até a resposta, proposta, cancelamento ou falha. Atualize o diálogo se outra sessão já tiver modificado a regra. Uma aprovação válida grava imediatamente na base de instruções. A regra estará disponível na próxima consulta compatível com o escopo.
+
+O Gateway mantém o texto e os rascunhos no próprio banco operacional, separados da inbox, sem alimentar o aprendizado automático. A sessão expira após 30 dias sem interação. As regras gravadas, versões e evidências seguem a retenção do catálogo. O modelo auxiliar recebe um histórico limitado, contexto selecionado e candidatas autorizadas. É uma execução efêmera sem ferramentas. Só o Gateway processa a confirmação e valida novamente escopo e versões. A decisão registra um recibo junto com todas as alterações, inclusive em divisões e unificações. Se a confirmação se perder, repetir o mesmo pedido recupera o resultado. A inicialização retoma interpretações interrompidas sem conceder permissão de gravação.
+
+Na atualização, reinicie o Gateway e o servidor Web para registrar a rota e iniciar o processamento. A criação das tabelas de diálogo é aditiva e mantém as regras e decisões existentes. Os indicadores do assistente cobrem as sessões do operador e as execuções dos últimos 30 dias. O acompanhamento da fila de extração permanece em **Aprendizado → Atividade e falhas**.
+
 ## Busca híbrida local
 
 Em **MCP → Memória → Configurações**, escolha **Preparar e ativar busca híbrida**. Confirme o download de aproximadamente 135 MB de modelo e tokenizador, além das bibliotecas de CPU. A preparação valida tamanho e SHA-256 dos arquivos, executa um teste isolado de inferência e consulta e constrói os vetores das regras ativas. O estado de habilitação do MCP permanece como estava. A operação requer Python e SQLite compatíveis com extensões nativas e pacotes binários para a plataforma.

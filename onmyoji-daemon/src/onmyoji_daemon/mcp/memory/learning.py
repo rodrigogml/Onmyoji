@@ -27,6 +27,9 @@ class Learning:
         self.lock = gateway.store.lock
         self.wake = threading.Event()
         self.thread = threading.Thread(target=self._run, name="memory-learning-worker", daemon=True)
+        from .assistant_sessions import MemoryAssistant
+
+        self.assistant = MemoryAssistant(self)
 
     @contextmanager
     def _write(self):
@@ -89,6 +92,7 @@ class Learning:
             with self._write():
                 if self.gateway.stop_event.is_set() or not self.queue.valid(job):
                     return False
+                selected = self._exclude_saved(selected)
                 enforced = self.db.execute("SELECT MAX(requested) FROM learning_inputs WHERE lease=?",
                                            (job["lease"],)).fetchone()[0]
                 for i, item in enumerate(selected):
@@ -105,6 +109,22 @@ class Learning:
                 self.queue.finish(job, "failed", 0, int((time.monotonic() - start) * 1000), tokens)
             self.gateway._diagnostic("learning.failed", reason="extraction_unavailable")
         return True
+
+    def _exclude_saved(self, selected):
+        """Uma orientação pode ter sido ensinada em paralelo, depois da busca do extrator."""
+        if not any(change["action"] == "create" for change in selected):
+            return selected
+        with MemoryStore(self.root, project=None).transaction() as db:
+            result = []
+            for change in selected:
+                if change["action"] == "create":
+                    saved = db.execute("""SELECT instruction FROM instructions WHERE active=1 AND scope=?
+                        AND applies_when_normalized=?""",
+                        (change["scope"], normalize_text(change["applies_when"]))).fetchone()
+                    if saved and normalize_text(saved[0]) == normalize_text(change["instruction"]):
+                        continue
+                result.append(change)
+            return result
 
     def _apply(self, proposal, item, *, automatic=False):
         """Recibo transacional permite recuperar uma queda entre as duas bases."""
@@ -213,7 +233,7 @@ class Learning:
                 self.db.execute("""UPDATE learning_proposals SET body=json_set(body,'$.auto',json('false'))
                     WHERE id=? AND status='pending' AND revision=?""", (identifier, revision))
 
-    def pending(self, owner, offset):
+    def pending(self, owner, offset, chat=None):
         if type(offset) is not int or not 0 <= offset <= 2**31:
             raise ValueError("invalid_request")
         epoch = self.queue.epoch()
@@ -225,7 +245,8 @@ class Learning:
             LEFT JOIN web_conversations w ON w.gateway_id=p.chat
             LEFT JOIN web_projects g ON g.id=p.project AND g.owner=w.owner
             WHERE p.status='pending' AND p.epoch=? AND (w.owner=? OR p.chat NOT LIKE 'web:%')
-            ORDER BY p.created,p.id LIMIT 20 OFFSET ?""", (epoch, owner, offset)))
+            AND (? IS NULL OR p.chat=?)
+            ORDER BY p.created,p.id LIMIT 20 OFFSET ?""", (epoch, owner, chat, chat, offset)))
         store = MemoryStore(self.root, project=None)
         for row in rows:
             body = json.loads(row.pop("body"))
@@ -269,6 +290,8 @@ class Learning:
                 chat = "web:" + conversation
                 if not self._visible(chat, owner):
                     raise ValueError("not_found")
+                if action == "pending":
+                    return self.pending(owner, fields.get("offset", 0), chat)
                 if action == "save":
                     self.queue.update("chat:" + chat, {"mode": fields.get("mode")}, fields.get("revision"))
                 elif action == "analyze":

@@ -988,6 +988,8 @@ export function initializeChat(chat) {
                     attachments.renderMessageFiles(thread, entry.node.querySelector('[data-chat-message-files]'), files, item.voice_note_ids);
                 }
                 if (entry.userActions) entry.userActions.hidden = !item.text?.trim();
+                const memoryAction = entry.node.querySelector('[data-message-memory]');
+                if (memoryAction) memoryAction.hidden = item.state !== 'completed' || item.intermediate || !item.text?.trim();
                 const notSent = role === 'user' && item.state === 'failed' && item.failure_code === 'input_not_sent';
                 if (failure && liveStates.has(entry.item?.state) && entry.failure !== failure) {
                     status.textContent = failure.join('. ');
@@ -2086,6 +2088,12 @@ export function initializeChat(chat) {
         let thread = composerThread();
         if (thread.sending || thread.recoveringDraft || thread.attachmentDraftRestore || thread.queueAction) return;
         if (attachments.transcribing(thread)) return;
+        const composerText = input.value;
+        if (learning.command(composerText, () => {
+            if (composerThread() !== thread || input.value !== composerText) return;
+            input.value = '';
+            input.dispatchEvent(new Event('input', {bubbles:true}));
+        })) return;
         if (goals.command(thread, input.value)) return;
         const text = input.value.trim();
         const blocked = sendBlockReason(thread, text);
@@ -2140,6 +2148,7 @@ export function initializeChat(chat) {
             if (!validMessage(message)) throw new RequestError(0);
             sent = true;
             selectPlanning(thread, false);
+            learning.suggest(thread, text);
             queued = isQueuedMessage(message);
             thread.historyRequest = null;
             thread.pendingHistoryEdge = null;
@@ -2472,7 +2481,8 @@ export function initializeChat(chat) {
         connectionMessage,
         projectDefaults: projects.defaults,
     });
-    const learning = bindLearning(chat, composerThread, request, syncControls, selectLearning);
+    const learning = bindLearning(chat, composerThread, request, syncControls, selectLearning,
+        (text, kind) => notifyChat(input, {text, kind}, {key:'memory-learning'}));
     modelShortcut.addEventListener('click', () => {
         if (!modelShortcut.disabled) openModel(composerThread());
     });

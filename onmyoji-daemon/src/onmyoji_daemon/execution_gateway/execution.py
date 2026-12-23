@@ -1860,14 +1860,15 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
         self.settings = replace(self.settings, sandbox=sandbox, approval=approval)
 
     @contextmanager
-    def reserve_web_title(self) -> Iterator[bool]:
-        """Mantém a conta e o executável estáveis durante uma sugestão Web independente."""
+    def reserve_web_title(self, *, memory_dialog: bool = False) -> Iterator[bool]:
+        """Reserva separadamente títulos e diálogos, ambos incompatíveis com troca de conta ou executável."""
+        active = self._memory_dialog_active if memory_dialog else self._web_title_active
         reserved = False
         with self.store.lock:
             if not self._codex_update_pending.is_set() and self._login_lock.acquire(blocking=False):
                 try:
-                    if not (self._login_session or self._web_title_active.is_set() or self.stop_event.is_set()):
-                        self._web_title_active.set()
+                    if not (self._login_session or active.is_set() or self.stop_event.is_set()):
+                        active.set()
                         reserved = True
                 finally:
                     self._login_lock.release()
@@ -1875,7 +1876,7 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
             yield reserved
         finally:
             if reserved:
-                self._web_title_active.clear()
+                active.clear()
 
     @contextmanager
     def codex_binary_maintenance(self, cancelled: Callable[[], bool], *, timeout: float) -> Iterator[None]:
@@ -1914,7 +1915,7 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
 
     def _begin_codex_binary_maintenance(self) -> bool:
         with self.store.lock:
-            if self._web_title_active.is_set() or not self._login_lock.acquire(blocking=False):
+            if self._web_title_active.is_set() or self._memory_dialog_active.is_set() or not self._login_lock.acquire(blocking=False):
                 return False
             try:
                 if self._login_session is not None or not self._client_start_lock.acquire(blocking=False):

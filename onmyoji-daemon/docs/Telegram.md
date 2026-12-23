@@ -217,6 +217,8 @@ Telegram. `DM` significa conversa privada com o bot.
 | `/excluir` | Excluir o contexto do agente no chat ou tópico atual após confirmação. | Não permitido. |
 | `/topic <nome>` | Tópicos de DM e de grupos: renomear o tópico atual, sem iniciar Codex. | Não permitido. |
 | `/config` | DM: abrir preferências; grupos: ajustar a janela de contexto com argumentos numéricos. | Não permitido. |
+| `/memoria` | Somente DM do proprietário e tópicos privados. Conversar com o agente de memória. | Não permitido. |
+| `/memory` | Mesmo acesso e comportamento de `/memoria`. | Não permitido. |
 | `/channel` | DM e grupos: cadastrar, identificar e gerenciar canais. | Não permitido, inclusive para solicitar cadastro. |
 | `/usage` | Somente DM (inclusive tópicos privados): consultar os limites e o consumo da conta Codex. | Não permitido; nenhuma informação da franquia é consultada ou enviada. |
 | `/resetusage` | Somente DM (inclusive tópicos privados): resgatar uma renovação extra mediante confirmação com código temporário. | Não permitido; não consulta nem consome créditos. |
@@ -344,6 +346,19 @@ mensagens e o tópico nativos do Telegram, outros destinos e arquivos criados
 pelo usuário no workspace permanecem preservados. A próxima solicitação abre
 uma nova geração de conversa Codex.
 
+## Conversar com a memória
+
+Abra **/config → Aprendizado → Conversar com a memória** ou envie `/memoria`. Use **Responder** no cartão do assistente para continuar por texto ou áudio. Mensagens soltas seguem para a conversa normal. Os cartões são privados e vinculados ao tópico, à conta e à revisão apresentada. É possível retomar o diálogo pelo menu por 30 dias de inatividade.
+
+- `/memoria ensinar Prefiro relatórios agrupados por mês.` inicia um diálogo independente da fila de aprendizado. Ao responder a uma mensagem sua ou do bot com o comando, o texto selecionado acompanha a orientação como contexto.
+- `/memoria consultar`, `/memoria corrigir`, `/memoria esquecer`, `/memoria revisar` e `/memoria testar` permitem consultar regras, pedir ajustes, revisar o catálogo ou simular uma decisão.
+- `/memoria analisar` solicita a análise dos turnos elegíveis da conversa atual. Acompanhe a fila em **/config → Aprendizado** e abra **/memoria → Sugestões para revisar** para discutir, aprovar ou descartar as propostas desse tópico. A seleção por resposta respeita a geração, a retenção de até sete dias e o modo de aprendizado em que a mensagem foi recebida.
+
+Peça ajustes respondendo ao cartão da proposta. Para confirmar uma única proposta, responda em texto com “pode salvar assim” ou use o botão. Confira todas as alterações de uma proposta múltipla antes de aprová-la pelo botão. A transcrição de áudio respeita as configurações do canal e exige confirmação por texto ou botão. Excluir o diálogo preserva as regras salvas e as mensagens já entregues pelo Telegram.
+
+> [!IMPORTANT]
+> O diálogo usa o escopo global por padrão. Para trabalhar com um projeto, autorize o ID do proprietário do Telegram no painel Web de Memória e escolha **Abrir no projeto** no menu de `/memoria`. Verifique o escopo de cada proposta antes de salvar. O modo **Isolado** bloqueia o assistente. No modo **Desligado**, o ensino explícito continua disponível.
+
 ## Menu de comandos do bot
 
 O catálogo central em `telegram_commands.py` publica o conjunto completo de
@@ -357,6 +372,8 @@ comandos no chat privado de cada owner:
 | `/excluir` | Excluir o contexto Codex atual com confirmação do owner. |
 | `/topic <nome>` | Renomear o tópico atual diretamente no Telegram. |
 | `/config` | Configurar a conversa atual. |
+| `/memoria` | Consultar, ensinar, revisar e ajustar memórias globais. |
+| `/memory` | Abrir o mesmo agente de memória. |
 | `/channel` | Gerenciar canal de envio. |
 | `/usage` | Consultar consumo e franquia do Codex. |
 | `/resetusage` | Resgatar uma renovação extra da franquia do Codex com confirmação. |

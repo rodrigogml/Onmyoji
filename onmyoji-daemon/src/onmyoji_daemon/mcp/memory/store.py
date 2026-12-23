@@ -130,7 +130,7 @@ class MemoryStore:
         return row
 
     @staticmethod
-    def revision(row: sqlite3.Row) -> str:
+    def revision(row: sqlite3.Row | dict) -> str:
         return instruction_revision({"id": row["id"], "version": row["version"], "scope": row["scope"]})
 
     @classmethod
@@ -238,16 +238,23 @@ class MemoryStore:
             return [{**self._item(r), **{key: r[key] for key in ("version", "scope", "active", "operation",
                      "origin", "evidence", "changed_at")}} for r in rows]
 
-    def restore(self, identifier: str, version: int, *, expected_revision: str) -> dict:
+    def historical(self, identifier: str, version: int, *, db: sqlite3.Connection) -> dict:
+        """Obtém a mesma versão para prévia e restauração, dentro da transação administrativa."""
         if self.project is not None or type(version) is not int or not 1 <= version < 2**63:
             raise MemoryStoreError("Versão inválida.", code="invalid_version")
-        with self.transaction(write=True) as db:
-            self._current(db, identifier, expected_revision)
-            row = db.execute("SELECT * FROM instruction_history WHERE id=? AND version=?", (identifier, version)).fetchone()
-            if not row:
-                raise MemoryStoreError("Versão não encontrada.", code="not_found")
-            return self._replace(db, identifier, row["scope"], row["applies_when"], row["instruction"],
-                                 row["keywords_json"], row["active"], "operator", f"Versão {version}", "restore")
+        row = db.execute("SELECT * FROM instruction_history WHERE id=? AND version=?", (identifier, version)).fetchone()
+        if not row:
+            raise MemoryStoreError("Versão não encontrada.", code="not_found")
+        return {**self._item(row), "scope": row["scope"], "version": version, "active": bool(row["active"])}
+
+    def restore(self, identifier: str, version: int, *, expected_revision: str, origin="operator",
+                evidence: str | None = None, db: sqlite3.Connection | None = None) -> dict:
+        with self.transaction(write=True, db=db) as connection:
+            self._current(connection, identifier, expected_revision)
+            row = self.historical(identifier, version, db=connection)
+            return self._replace(connection, identifier, row["scope"], row["applies_when"], row["instruction"],
+                                 json.dumps(row["keywords"], ensure_ascii=False), row["active"], origin,
+                                 evidence if evidence is not None else f"Versão {version}", "restore")
 
     def delete(self, identifier: object, *, expected_revision: str | None = None) -> dict[str, object]:
         value = self._text(identifier, "id", 1, 100)

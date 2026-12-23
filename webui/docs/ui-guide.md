@@ -255,6 +255,16 @@ Use o resumo de arquivos da resposta para abrir **Alterações**. Selecione um a
 
 O indicador **Contexto** no cabeçalho mostra a última medição da conversa aberta. Quando o Codex informa a capacidade do modelo, o indicador mostra também o limite e a ocupação. A medição pode diminuir após uma compactação. Uma conversa nova ou ramificada começa a mostrar o uso assim que recebe sua própria medição.
 
+## Conversar com o agente de memória
+
+Abra **Aprendizado → Ensinar agora** ou use `/memoria ensinar Agrupe os relatórios por projeto`. A conversa especializada tem campo de mensagem próprio. No computador ela pode aparecer ao lado da tarefa principal. Em telas estreitas, use Voltar para retomar a tarefa. Fechar o painel preserva o diálogo em **Memória → Assistente** por até 30 dias desde a última interação.
+
+Use `/memoria consultar`, `/memoria corrigir`, `/memoria esquecer`, `/memoria revisar` ou `/memoria testar` para outras tarefas. O alias `/memory` também funciona. Para partir de uma resposta, selecione mensagens elegíveis do histórico e diga qual comportamento deve ser repetido. O conteúdo selecionado serve como contexto.
+
+Confira o escopo, a versão anterior e a proposta. Ajuste por escrito ou por áudio, por exemplo “vale só para este projeto” e “separe em duas orientações”. Quando houver uma única proposta, escreva “pode salvar assim” ou use o botão. Para voltar à versão anterior use **Desfazer**. Alterações concorrentes exigem nova revisão.
+
+Para extrair sugestões em segundo plano, use **Analisar agora**. Acompanhe as pendências e abra cada sugestão para discutir ajustes. Em **Configurações → MCP: Ferramentas → Memória → Diagnóstico**, teste uma situação sem executar a tarefa ou revise as regras existentes.
+
 ## Usar skills e metas em Conversas
 
 Pressione **Esc** para fechar a conversa e voltar ao compositor. **Nova conversa** também abre o compositor sem criar um cartão. O primeiro envio de texto, arquivo ou áudio cria a conversa. O Codex sugere um título curto em paralelo à execução, usando o modelo mais leve disponível. O título provisório já permite identificar a conversa e pode ser renomeado manualmente.

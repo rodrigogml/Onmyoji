@@ -26,7 +26,7 @@ from onmyoji_daemon.telegram_commands import (
 
 
 COMMAND_NAMES = [
-    "new", "arquivar", "desarquivar", "excluir", "topic", "config", "channel", "usage", "resetusage",
+    "new", "arquivar", "desarquivar", "excluir", "topic", "config", "memoria", "memory", "channel", "usage", "resetusage",
     "login", "fila", "direcionar", "cancel", "resolver", "users", "register", "status", "unregister",
 ]
 

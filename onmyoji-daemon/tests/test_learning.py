@@ -10,7 +10,8 @@ from uuid import uuid4
 
 import pytest
 
-from onmyoji_daemon.mcp.memory import learning
+from onmyoji_daemon.mcp.memory import assistant_model, learning
+from onmyoji_daemon.mcp.memory.assistant_sessions import DialogError
 from onmyoji_daemon.mcp.memory.extractor import validate_changes
 from onmyoji_daemon.mcp.memory.learning_queue import DEFAULTS, eligible
 from onmyoji_daemon.mcp.memory.service import MemoryService, MemoryError
@@ -476,3 +477,162 @@ def test_daily_preserves_same_rule_in_other_project_and_distinct_negation(unit):
     assert not learning.consolidate(unit, next_daily())
     assert unit.pending(OWNER, 0)["total"] == 0
     assert unit.reader.list(10, 0)["total"] == 2 and other.list(10, 0)["total"] == 1
+
+
+def dialog(unit, action, **fields):
+    return unit.assistant.control(OWNER, {"client_id": uuid4().hex, "action": action, **fields})
+
+
+@pytest.mark.parametrize("suspended", ["isolated", "off"])
+def test_dialog_never_reuses_messages_from_suspended_learning(unit, suspended):
+    mode(unit, suspended)
+    turn(unit, "Trecho que deve continuar privado.")
+    previous = [entry["id"] for entry in unit.store.web_history(OWNER, unit.conversation)["messages"]]
+    assert len(previous) == 2
+    if suspended == "off":
+        assert dialog(unit, "open", conversation=unit.conversation, text=TEXT)["status"] == "queued"
+    else:
+        with pytest.raises(DialogError):
+            dialog(unit, "open", conversation=unit.conversation, text=TEXT)
+    with pytest.raises(DialogError):
+        dialog(unit, "open", conversation=unit.conversation, message_ids=previous)
+    mode(unit, "manual")
+    for identifier in previous:
+        with pytest.raises(DialogError):
+            dialog(unit, "open", conversation=unit.conversation, message_ids=[identifier])
+
+
+def test_dialog_forwards_only_selected_completed_messages_and_drops_link_on_isolation(unit, monkeypatch):
+    turn(unit, "Mensagem fora do recorte.")
+    turn(unit)
+    messages = unit.store.web_history(OWNER, unit.conversation)["messages"]
+    ids = [m["id"] for m in messages[-2:]]
+    forwarded = []
+
+    def respond(_gateway, payload, _model):
+        forwarded.extend(payload["context"])
+        return {"reply": "Como devo aplicar essa preferência?", "lookup": "", "changes": []}
+
+    monkeypatch.setattr(assistant_model, "respond", respond)
+    other = unit.store.web_create(OWNER, project_id=unit.project)["id"]
+    with pytest.raises(DialogError):
+        dialog(unit, "open", conversation=other, message_ids=ids)
+    session = dialog(unit, "open", conversation=unit.conversation, message_ids=ids, text="Explique a orientação.")
+    assert unit.assistant.process()
+    assert forwarded == [{"role": "user", "text": TEXT}, {"role": "assistant", "text": "Entendido."}]
+    assert dialog(unit, "get", id=session["id"])["status"] == "ready"
+    mode(unit, "isolated")
+    mode(unit, "manual")
+    with pytest.raises(DialogError):
+        dialog(unit, "get", id=session["id"])
+    assert not dialog(unit, "list")["sessions"]
+
+
+def test_only_one_dialog_can_apply_a_pending_suggestion(unit):
+    turn(unit)
+    request(unit)
+    assert unit.process()
+    proposal, = unit.pending(OWNER, 0)["items"]
+    source = {"proposal": proposal["id"], "proposal_revision": proposal["revision"]}
+    first = dialog(unit, "open", **source)
+    second = dialog(unit, "open", **source)
+    assert first["status"] == second["status"] == "proposed"
+    decision = dialog(unit, "approve", id=first["id"], revision=first["revision"])
+    with pytest.raises(DialogError):
+        dialog(unit, "approve", id=second["id"], revision=second["revision"])
+    assert not unit.pending(OWNER, 0)["total"]
+    assert unit.queue.options(unit.chat)["counts"]["approved"] == 1
+    assert unit.reader.list(10, 0)["total"] == 1
+    assert decision["rules"][0]["version"] == 1
+
+
+def test_dialog_rejects_invalid_requests_and_cross_owner_access_and_rechecks_capture_epoch(unit, monkeypatch):
+    assistant = unit.assistant
+    monkeypatch.setattr(assistant_model, "respond", lambda *a: pytest.fail("O diálogo expirado usou o modelo."))
+    opening = {"action": "open", "conversation": unit.conversation, "client_id": uuid4().hex, "text": TEXT}
+    for invalid in (None, {}, dict(opening, client_id=""), dict(opening, mode=None), dict(opening, text=123),
+                    dict(opening, text="senha de acesso"), dict(opening, context_text="Injeção externa"),
+                    dict(opening, message_ids=[{}]), dict(opening, voice="false")):
+        with pytest.raises(DialogError):
+            assistant.control(OWNER, invalid)
+    session = assistant.control(OWNER, opening)
+    other = "b" * 64
+    assert not assistant.control(other, {"action": "list"})["sessions"]
+    get = {"action": "get", "id": session["id"]}
+    for attempt in (opening, get, {"action": "list", "project": unit.project},
+                    dict(get, action="delete", client_id=uuid4().hex, revision=session["revision"])):
+        with pytest.raises(DialogError) as denied:
+            assistant.control(other, attempt)
+        assert denied.value.status == 404
+    config = unit.queue.configuration
+    config.save_memory({**config.memory(), "enabled": False})
+    config.save_memory({**config.memory(), "enabled": True})
+    with pytest.raises(DialogError):
+        assistant.control(OWNER, get)
+    assistant.process()
+    assert not dialog(unit, "list")["sessions"]
+
+
+def test_dialog_cancel_discards_late_proposal_and_retry_is_idempotent(unit, monkeypatch):
+    session = dialog(unit, "open", project=unit.project, text=TEXT)
+    identifier = session["id"]
+
+    def cancel(*_args):
+        dialog(unit, "cancel", id=identifier, revision=session["revision"])
+        return {"reply": "Resposta atrasada.", "lookup": "", "changes": [RULE]}
+
+    monkeypatch.setattr(assistant_model, "respond", cancel)
+    assert unit.assistant.process()
+    cancelled = dialog(unit, "get", id=identifier)
+    assert cancelled["status"] == "cancelled" and not cancelled["changes"]
+    assert cancelled["messages"] == session["messages"]
+    retry = {"action": "retry", "id": identifier, "revision": cancelled["revision"], "client_id": uuid4().hex}
+    resumed = unit.assistant.control(OWNER, retry)
+    assert resumed["status"] == "queued" and unit.assistant.control(OWNER, retry) == resumed
+    with pytest.raises(DialogError):
+        unit.assistant.control(OWNER, dict(retry, action="delete"))
+    monkeypatch.setattr(assistant_model, "respond", lambda *a: {"reply": "Confira.", "lookup": "", "changes": [RULE]})
+    assert unit.assistant.process() and not unit.assistant.process()
+    complete = unit.assistant.control(OWNER, retry)
+    assert complete["status"] == "proposed" and len(complete["messages"]) == 2
+    assert unit.reader.list(10, 0)["total"] == 0
+
+
+def test_dialog_resumes_interrupted_work_after_gateway_restart_then_expires(unit, monkeypatch):
+    session = dialog(unit, "open", project=unit.project, text=TEXT)
+
+    def shutdown(*_args):
+        unit.gateway.stop_event.set()
+        return {"reply": "Descartar.", "lookup": "", "changes": []}
+
+    monkeypatch.setattr(assistant_model, "respond", shutdown)
+    assert unit.assistant.process()
+    assert dialog(unit, "get", id=session["id"])["status"] == "processing"
+    unit.gateway.stop_event.clear()
+    resumed = learning.Learning(unit.gateway)
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", lambda self: None)
+        resumed.assistant.start()
+    assert dialog(resumed, "get", id=session["id"])["status"] == "queued"
+    monkeypatch.setattr(assistant_model, "respond", lambda *a: {"reply": "Confira.", "lookup": "", "changes": [RULE]})
+    assert resumed.assistant.process()
+    proposal = dialog(resumed, "get", id=session["id"])
+    assert [m["text"] for m in proposal["messages"]] == [TEXT, "Confira."]
+    saved = dialog(resumed, "approve", id=session["id"], revision=proposal["revision"])
+    monkeypatch.setattr(time, "time", lambda: saved["updated"] + 30 * 86400 + 1)
+    assert not dialog(resumed, "list")["sessions"]
+    with pytest.raises(DialogError):
+        dialog(resumed, "get", id=session["id"])
+    assert unit.reader.get(saved["rules"][0]["id"])["instruction"] == RULE["instruction"]
+
+
+def test_conversation_activity_distinguishes_no_suggestions_from_an_unprocessed_turn(unit, monkeypatch):
+    turn(unit)
+    assert unit.queue.options(unit.chat)["counts"]["waiting"] == 1
+    assert request(unit)["counts"]["requested"] == 1
+    monkeypatch.setattr(learning, "extract", lambda *a: {"changes": []})
+    assert unit.process()
+    result = unit.queue.options(unit.chat)
+    assert result["pending"] == 0 and result["counts"]["unchanged"] == 1
+    assert result["last_run"]["status"] == "completed" and result["last_run"]["changes"] == 0
+    assert not any(result["counts"][k] for k in ("waiting", "requested", "running", "review", "failed"))

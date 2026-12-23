@@ -2,7 +2,8 @@
 
 declare(strict_types=1);
 
-$memoryTabs = ['configuracoes' => 'Configurações', 'memorias' => 'Memórias', 'aprendizado' => 'Aprendizado'];
+$memoryTabs = ['configuracoes' => 'Configurações', 'memorias' => 'Memórias', 'aprendizado' => 'Aprendizado',
+    'assistente' => 'Assistente', 'diagnostico' => 'Diagnóstico'];
 $memoryUrl = $sectionUrl('mcp-memory');
 ?>
 <div class="memory-workspace scheduler-tabset" data-mcp-memory data-memory-csrf="<?= $escape($csrf) ?>" data-portal-tabs data-maintenance-only>
@@ -98,6 +99,59 @@ $memoryUrl = $sectionUrl('mcp-memory');
                     <button id="memory-save-settings" type="submit" class="primary-button" disabled>Salvar configurações</button>
                 </footer>
             </form>
+        <?php }); ?>
+        <?php $renderContentPanel('memory-agent-settings', 'memory', 'Agente de memória', static function (): void { ?>
+            <form id="memory-agent-options" class="form-fields" autocomplete="off">
+                <label class="form-field">Modelo auxiliar
+                    <input id="memory-agent-model" name="model" placeholder="Automático" maxlength="100" disabled>
+                    <small class="form-field-hint">Informe o identificador de um modelo disponível no Codex ou deixe em branco para seleção automática.</small>
+                </label>
+                <label class="form-field">ID do proprietário no Telegram
+                    <input id="memory-telegram-owner" inputmode="numeric" pattern="[1-9][0-9]{0,18}" maxlength="19" placeholder="Sem vínculo" disabled>
+                </label>
+                <label class="form-field">Projeto autorizado no Telegram
+                    <select id="memory-telegram-project" disabled></select>
+                    <small class="form-field-hint">Opcional. O vínculo permite consultar e ajustar as memórias deste projeto no chat privado do proprietário. Limpe os dois campos para revogar o acesso.</small>
+                </label>
+                <p data-ma-status class="form-field-hint" role="status"></p>
+                <div class="memory-actions"><button type="submit" class="primary-button" disabled>Salvar preferências do agente</button></div>
+            </form>
+        <?php }); ?>
+    </div>
+
+    <div class="memory-tab-content" id="memory-panel-assistente" role="tabpanel" aria-labelledby="memory-tab-assistente"
+         data-portal-panel="assistente"<?= $memoryTab === 'assistente' ? '' : ' hidden' ?>>
+        <?php $renderContentPanel('memory-assistant', 'memory', 'Agente de memória', static function (): void { ?>
+            <div class="form-fields">
+                <label class="form-field">Escopo para novas conversas<select data-ma-scope></select></label>
+                <div class="memory-actions">
+                    <button type="button" class="primary-button" data-ma-open="chat" disabled>Conversar com a memória</button>
+                    <button type="button" class="primary-button secondary-button" data-ma-open="teach" disabled>Ensinar agora</button>
+                    <button type="button" class="primary-button secondary-button" data-ma-open="search" disabled>Consultar memórias</button>
+                </div>
+                <p role="status" class="form-field-hint" data-ma-status></p>
+                <section>
+                    <h3>Conversas recentes</h3>
+                    <p class="form-field-hint">Você pode retomar o diálogo por 30 dias após a última interação. As memórias salvas permanecem no catálogo.</p>
+                    <div class="ma-links" id="memory-sessions"></div>
+                </section>
+            </div>
+        <?php }); ?>
+    </div>
+    <div class="memory-tab-content" id="memory-panel-diagnostico" role="tabpanel" aria-labelledby="memory-tab-diagnostico"
+         data-portal-panel="diagnostico"<?= $memoryTab === 'diagnostico' ? '' : ' hidden' ?>>
+        <?php $renderContentPanel('memory-diagnosis', 'search', 'Diagnóstico das memórias', static function (): void { ?>
+            <div class="form-fields">
+                <p class="form-field-hint">Procure orientações duplicadas ou contraditórias e simule um pedido para conhecer as regras aplicáveis. O teste não executa a tarefa.</p>
+                <label class="form-field">Escopo<select data-ma-scope></select></label>
+                <div class="memory-actions">
+                    <button type="button" class="primary-button" data-ma-open="simulate" disabled>Testar aplicação</button>
+                    <button type="button" class="primary-button secondary-button" data-ma-open="review" disabled>Revisar catálogo</button>
+                </div>
+                <p class="form-field-hint" role="status" data-ma-status></p>
+                <h3>Atividade do assistente</h3>
+                <dl class="memory-metric-list" id="memory-assistant-metrics"></dl>
+            </div>
         <?php }); ?>
     </div>
 
@@ -211,6 +265,8 @@ $memoryUrl = $sectionUrl('mcp-memory');
                 <div class="memory-actions">
                     <button type="button" id="memory-history" class="primary-button secondary-button" aria-expanded="false" aria-controls="memory-history-list">Histórico</button>
                     <button type="button" id="memory-revoke" class="primary-button secondary-button">Desativar</button>
+                    <button type="button" id="memory-discuss" class="primary-button secondary-button">Discutir com o agente</button>
+                    <button type="button" id="memory-simulate" class="primary-button secondary-button">Testar aplicação</button>
                 </div>
                 <div id="memory-history-list" hidden></div>
                 <div id="memory-version-prompt" hidden>

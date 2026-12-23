@@ -53,6 +53,7 @@ from .codex_execution import CodexExecutionError, CodexLaunch
 from .codex_model_catalog import fetch_models, model_identifier, preferred_reasoning_effort, reasoning_efforts_for_model, service_tiers_for_model, valid_service_tier
 from .mcp.credentials import CredentialError, KeePassCredentialResolver
 from .mcp.eccovox import EccoVoxError, EccoVoxService
+from .mcp.memory.telegram_assistant import TelegramMemory
 from .mcp.reconciliation import mcp_reconciliation_pending
 from .telegram_stickers import load as load_sticker_catalog
 from .mcp.artifacts import ArtifactPathError, authorized_file, transfer_roots
@@ -629,6 +630,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         self.database.commit()
         self._init_channel_tables(); self._init_external_table()
         self.store = GatewayStore(self.database, self.database_lock)
+        self.telegram_memory = TelegramMemory(self)
         self.store.project_settings = lambda: self.settings
         self.store.queue_limits = lambda: (self.settings.max_pending_items, self.settings.max_global_pending_items)
         # Phase 1: registry is read/write-ready, but no inbound/outbound path uses it yet.
@@ -841,6 +843,9 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             self._web_conversations = start_web_conversations(self)
             if self.settings.app_server_enabled:
                 self.learning.thread.start()
+                self.learning.assistant.start()
+                if receiver and self.api:
+                    threading.Thread(target=self.telegram_memory.watch, name="memory-telegram", daemon=True).start()
             if self.api:
                 threading.Thread(target=self._owner_commands_watch, daemon=True).start()
             threading.Thread(target=self._notification_watch, daemon=True).start()
@@ -1958,6 +1963,13 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             self._remember_channel_label(conversation_id, chat_name, str(topic_name or ""))
         text = str(message.get("text") or message.get("caption") or "").strip(); assert self.api
         command, separator, recipient = text.split(maxsplit=1)[0].casefold().partition("@") if text else ("", "", "")
+        memory_command = command in {"/memoria", "/memory"}
+        memory_answer = (verified_user_dm and not text.startswith("/") and message.get("reply_to_message")
+                         and self.telegram_memory.is_reply(conversation_id, message["reply_to_message"]))
+        if memory_command or memory_answer:
+            if (not verified_user_dm or conversation_id.startswith("direct:") or sender["id"] not in self.contacts.owners()
+                    or "edited_message" in update or (memory_command and separator and recipient != self.bot_username.casefold())):
+                return
         if command in THREAD_LIFECYCLE_COMMANDS:
             if (sender["id"] in self.contacts.owners() and sender.get("is_bot") is not True and (not private or verified_user_dm)
                     and "edited_message" not in update and len(text.split()) == 1 and isinstance(message.get("text"), str)
@@ -1972,7 +1984,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 identify = self.channel_identify_sessions.get(conversation_id)
                 if identify and (identify.get("generation") != generation or time.time() > float(identify["expires_at"])):
                     self.channel_identify_sessions.pop(conversation_id, None)
-                elif identify and sender.get("id") == identify["owner_id"] and text and not text.startswith("/"):
+                elif identify and sender.get("id") == identify["owner_id"] and text and not text.startswith("/") and not memory_answer:
                     incoming_generation = getattr(self._input_local, "generation", None)
                     if incoming_generation is not None and incoming_generation != generation: return
                     self._channel_set_alias(conversation_id, text)
@@ -2082,6 +2094,9 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             else: self._ephemeral(conversation_id, "TOTP não está habilitado para este Shikigami. Configure-o no setup do Gateway Telegram.")
             return
         if command == "/config": self._open_config(conversation_id); return
+        if memory_command or memory_answer:
+            self.telegram_memory.message(conversation_id, sender["id"], message, command=memory_command)
+            return
         if command in {"/fila", "/direcionar"}:
             self._input_local.route = "queue" if command == "/fila" else "steer"
             text = text[len(text.split(maxsplit=1)[0]):].strip()
@@ -2122,6 +2137,9 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             if structured: self._enqueue_turn(conversation_id, text, attachments, context, structured)
             else: self._enqueue_turn(conversation_id, text, attachments, context)
         except Exception as error: self._record_error(error); self._ephemeral(conversation_id, f"Não foi possível enfileirar a mensagem: {error}")
+        else:
+            if verified_user_dm and is_owner and "edited_message" not in update and not command.startswith("/"):
+                self.telegram_memory.offer(conversation_id, sender["id"], message)
 
     def _group_message(self, conversation_id: str, chat: dict[str, Any], sender: dict[str, Any], message: dict[str, Any], text: str) -> None:
         """Caches every delivered group item but only routes explicit authorized invocations."""
@@ -2387,11 +2405,18 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             labels = {"": "Herdar", "auto": "Automático", "manual": "Manual", "off": "Desligado", "isolated": "Isolado"}
             rows = [[{"text": ("✓ " if current["override"] == mode else "") + label,
                       "callback_data": f"cfg:{token}:learn-{mode or 'inherit'}"}] for mode, label in labels.items()]
-            title = (f"Aprendizado · {labels[current['mode']]}\n{current['pending']} turno(s) aguardando análise. "
-                     f"{current['expired']} expirado(s). Conteúdo disponível por até 7 dias.\n"
-                     "Desligar descarta pendências. Isolar também limpa o contexto. Revise as sugestões no painel Web.")
+            counts = current["counts"]
+            title = (f"Aprendizado · {labels[current['mode']]}\n"
+                     f"Aguardando {counts['waiting']} · Solicitados {counts['requested']} · Em análise {counts['running']}\n"
+                     f"Falhas {counts['failed']} · Expirados {current['expired']} · Sem sugestões {counts['unchanged']}\n"
+                     f"Para revisar {counts['review']} · Aprovadas {counts['approved']} · Rejeitadas {counts['rejected']}\n"
+                     "Desligar descarta pendências. Isolar também limpa o contexto. O conteúdo fica disponível por até sete dias.")
+            if current["mode"] != "isolated":
+                rows.append([{"text": "🧠 Conversar com a memória", "callback_data": f"cfg:{token}:learn-assistant"}])
             if current["mode"] in ("manual", "auto"):
-                if current["pending"]:
+                if counts["review"]:
+                    rows.append([{"text": "Sugestões para revisar", "callback_data": f"cfg:{token}:learn-review"}])
+                if counts["waiting"] or counts["failed"]:
                     rows.append([{"text": "Analisar agora", "callback_data": f"cfg:{token}:learn-run"}])
                 for index, item in enumerate(current["history"][:8]):
                     when = time.strftime("%d/%m %H:%M", time.localtime(item["at"]))
@@ -2497,6 +2522,11 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                         or callback.get("message", {}).get("message_id") != session["message_id"]):
                     raise DeliverySuppressed("Controle indisponível.")
                 page = "learning"
+                if action in {"learn-assistant", "learn-review"}:
+                    if own_dm_sender(callback.get("from"), callback.get("message", {}).get("chat")):
+                        show = self.telegram_memory.open if action == "learn-assistant" else self.telegram_memory.pending
+                        show(chat, sender, generation)
+                    return True
                 with self.database_lock, self.database:
                     queue = self.store.learning
                     link = queue.binding(chat)
@@ -2516,7 +2546,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                                      session.get("learning_revision"))
                 self.learning.wake.set()
                 if action == "learn-run" or action.startswith("learn-old-"):
-                    self._ephemeral(chat_id, "Análise solicitada. Revise as sugestões em Memória › Aprendizado.")
+                    self._ephemeral(chat_id, "Análise solicitada. Revise em /memoria › Sugestões para revisar.", 15)
             elif action == "audio":
                 mode = "text" if settings["reply_mode"] == "audio" else "audio"
                 if mode == "audio" and not self.settings.voice_enabled: raise RuntimeError("Respostas em áudio não estão configuradas para esta instância.")
@@ -2825,6 +2855,11 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 if parts[0] in {"lg", "cfg", "ag"}:
                     self._diagnostic("menu.callback_ack", stage=parts[0], duration_ms=int((time.monotonic() - received_at) * 1000))
         threading.Thread(target=acknowledge, daemon=True).start()
+        if parts[0] == "mem":
+            if (own_dm_sender(sender, message.get("chat")) and not conversation_id.startswith("direct:")
+                    and conversation_id not in self.totp_sessions):
+                self.telegram_memory.callback(conversation_id, chat_id, callback)
+            return
         if parts[0] == "rb":
             from .execution_gateway.telegram_response import submit_telegram_choice
 

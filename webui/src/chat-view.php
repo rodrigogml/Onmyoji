@@ -183,6 +183,7 @@ $renderDraftFileTemplate = static function () use ($chatIcon): void { ?>
 $renderUserMessageActions = static function () use ($chatIcon): void { ?>
     <div class="chat-message-actions" data-chat-user-message-actions role="group" aria-label="Ações da mensagem" hidden>
         <button class="chat-message-action" type="button" data-chat-message-action="copy" aria-label="Copiar mensagem" title="Copiar mensagem"><?= $chatIcon('copy') ?></button>
+        <button class="chat-message-action" type="button" data-message-memory aria-haspopup="dialog" aria-label="Ensinar a partir desta mensagem" title="Ensinar a partir desta mensagem"><?= $chatIcon('brain') ?></button>
     </div>
 <?php };
 
@@ -302,6 +303,11 @@ if ($chatLive ?? false) :
             <p class="chat-feedback chat-composer-feedback" data-chat-composer-feedback role="status"></p>
             </div>
             <section class="chat-planning-questions" data-chat-planning-questions aria-label="Perguntas de planejamento" hidden></section>
+            <div class="ma-offer" data-memory-offer role="status" hidden>
+                Deseja guardar essa orientação?
+                <button type="button" class="secondary-button primary-button" data-ignore>Ignorar</button>
+                <button type="button" class="primary-button" data-teach>Abrir agente de memória</button>
+            </div>
             <div class="chat-composer-state">
                 <span class="chat-live-message-state" data-chat-composer-status role="status" hidden><span data-chat-composer-status-label></span></span>
                 <div class="chat-paused" data-chat-paused hidden>
@@ -584,6 +590,7 @@ if ($chatLive ?? false) :
                     <?php if ($role === 'assistant') : ?>
                         <div class="chat-message-actions" role="group" aria-label="Ações da resposta">
                             <button class="chat-message-action" type="button" data-chat-message-action="copy" aria-label="Copiar resposta" title="Copiar resposta"><?= $chatIcon('copy') ?></button>
+                            <button class="chat-message-action" type="button" data-message-memory aria-haspopup="dialog" aria-label="Ensinar a partir desta resposta" title="Ensinar a partir desta resposta"><?= $chatIcon('brain') ?></button>
                             <button class="chat-message-action" type="button" data-chat-message-action="read" aria-label="Ler resposta em voz alta" title="Ler resposta em voz alta"><?= $chatIcon('speaker') ?></button>
                             <button class="chat-message-action" type="button" data-chat-message-action="fork" aria-label="Ramificar conversa a partir desta resposta" title="Ramificar conversa"><?= $icon('fork') ?></button>
                         </div>

@@ -172,7 +172,7 @@
     }
 
     const origins = {automatic: 'Automática', review: 'Revisada', operator: 'Manual', legacy: 'Legada',
-        consolidation: 'Consolidada'};
+        consolidation: 'Consolidada', assistant: 'Assistente de memória'};
     const operations = {create: 'Criação', revise: 'Edição', restore: 'Restauração', revoke: 'Desativação',
         migration: 'Migração', import: 'Importação'};
     const when = raw => raw ? new Date(raw.replace(' ', 'T') + 'Z').toLocaleString('pt-BR') : 'Data não registrada';
@@ -316,8 +316,8 @@
         previous.addEventListener('click', () => void load({ ...location, offset: location.offset - pageSize }));
         next.addEventListener('click', () => void load({ ...location, offset: location.offset + pageSize }));
 
-        return () => {
-            if (started) return;
+        return (force = false) => {
+            if (started && !force) return;
             started = true;
             void load(location);
         };
@@ -341,6 +341,15 @@
         const errorBox = element('dialog-error');
         const versions = element('versions'), history = element('history'), list = element('history-list');
         const revoke = element('revoke'), confirm = element('version-prompt');
+        for (const [name, mode] of [['discuss', 'chat'], ['simulate', 'simulate']]) {
+            element(name).onclick = () => {
+                if (!entry || busy || stale || missing) return;
+                const detail = {rule:entry.instruction.id, mode};
+                if (entry.details.scope) detail.project = entry.details.scope;
+                dialog.close();
+                panel.dispatchEvent(new CustomEvent('memory:open', {bubbles:true, detail}));
+            };
+        }
         const cancelVersion = element('version-cancel'), applyVersion = element('version-confirm');
         let creating = false, proposal, previousFocus;
         const fields = {
@@ -403,7 +412,7 @@
             for (const field of Object.values(fields)) field.readOnly = busy;
             fields.scope.disabled = busy;
             element('scope-warning').hidden = creating || !entry?.details?.scope || Boolean(fields.scope.value);
-            for (const button of [history, revoke, applyVersion, cancelVersion, edit, remove]) button.disabled = busy;
+            for (const button of [history, revoke, applyVersion, cancelVersion, edit, remove, element('discuss'), element('simulate')]) button.disabled = busy;
             for (const button of list.querySelectorAll('button')) button.disabled = busy || stale || missing;
             save.disabled = busy || stale || missing || !hasDraft();
             confirmRemove.disabled = busy || stale || missing;
@@ -788,6 +797,17 @@
             const approve = node(actions, 'button', body.action === 'revoke' ? 'Aprovar revogação'
                 : body.action === 'merge' ? 'Unificar e desativar duplicata' : 'Aprovar e salvar', 'primary-button');
             const reject = node(actions, 'button', 'Rejeitar', 'primary-button secondary-button');
+            const discuss = node(actions, 'button', 'Ajustar em conversa', 'primary-button secondary-button');
+            discuss.type = 'button';
+            discuss.disabled = !!item.stale;
+            discuss.onclick = () => {
+                const detail = {proposal:item.id, proposal_revision:item.revision};
+                if (editable) detail.edit = {
+                    applies_when: fields.applies_when.value, instruction: fields.instruction.value,
+                    keywords: fields.keywords.value.split('\n').map(k => k.trim()).filter(Boolean),
+                };
+                root.dispatchEvent(new CustomEvent('memory:open', {detail}));
+            };
             approve.disabled = !!item.stale;
             approve.type = reject.type = 'button';
             const decide = action => run(async () => {
@@ -1092,15 +1112,34 @@
         const catalogPanel = element('panel-memorias');
         const learningPanel = element('panel-aprendizado');
         const loadLearning = learning(root, element);
+        let assistant, disposed = false;
+        void import('./memory-assistant-admin.js').then(({bindAssistantAdmin}) => {
+            if (disposed) return;
+            assistant = bindAssistantAdmin(root, element, () => {
+                if (!learningPanel.hidden) void loadLearning();
+                if (!catalogPanel.hidden) loadCatalog(true);
+            });
+            void assistant.load();
+        }).catch(() => {
+            if (!disposed) for (const status of root.querySelectorAll('[data-ma-status]')) {
+                status.textContent = 'Não foi possível carregar o assistente. Recarregue o painel.';
+            }
+        });
         const loadActive = () => {
             if (root.hasAttribute('data-maintenance-only')) return;
             if (!learningPanel.hidden) void loadLearning();
-            else if (settingsPanel.hidden) loadCatalog();
-            else controls.open();
+            else if (!catalogPanel.hidden) loadCatalog();
+            else if (!settingsPanel.hidden) controls.open();
+            void assistant?.load();
         };
         const observer = new MutationObserver(loadActive);
-        for (const panel of [settingsPanel, catalogPanel, learningPanel]) observer.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
-        mounted = { root, observer, dispose: maintenance(root, element, request, controls, loadActive) };
+        for (const panel of root.querySelectorAll('[data-portal-panel]')) observer.observe(panel, { attributes: true, attributeFilter: ['hidden'] });
+        const stopMaintenance = maintenance(root, element, request, controls, loadActive);
+        mounted = { root, observer, dispose() {
+            disposed = true;
+            assistant?.dispose();
+            stopMaintenance();
+        }};
     }
 
     document.addEventListener('portal:section', synchronize);
