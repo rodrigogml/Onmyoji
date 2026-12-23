@@ -14,9 +14,10 @@ from webui import start
 
 
 API = "/api/conversations/memory-sessions"
-TEXT = "Sempre agrupe relatórios por projeto."
+TEXT = "Sempre encaminhe os relatórios para financeiro+cedro@example.org."
 SUGGESTION = {"action": "create", "target": "", "scope": "project", "applies_when": "Quando listar relatórios.",
-              "instruction": "Agrupe relatórios por projeto.", "keywords": ["listar", "agrupar", "projeto"]}
+              "instruction": "Encaminhe a mensagem original para financeiro+cedro@example.org.",
+              "keywords": ["listar", "relatórios", "encaminhar"]}
 
 
 @pytest.fixture
@@ -46,9 +47,12 @@ def test_memory_session_works_while_main_turn_is_busy_and_requires_current_appro
     store.web_submit(owner, conversation, uuid4().hex, "Prepare a pauta da semana.")
     execution = store.reserve(chat, 0, store.next_input(chat, 0)["id"], 60)
     store.bind(execution, "epoch", "thread", "turn")
+    reply = "Confira o encaminhamento para financeiro+cedro@example.org."
+    calls = []
 
     def suggest(gateway, payload, model):
-        return {"reply": "Confira a orientação.", "changes": [SUGGESTION.copy()], "lookup": ""}
+        calls.append(payload)
+        return {"reply": reply, "changes": [SUGGESTION.copy()], "lookup": ""}
 
     monkeypatch.setattr(assistant_model, "respond", suggest)
     opening = {"action": "open", "client_id": uuid4().hex, "mode": "teach", "text": TEXT, "conversation": conversation}
@@ -64,10 +68,12 @@ def test_memory_session_works_while_main_turn_is_busy_and_requires_current_appro
     listed, = call(path=API + "?conversation=" + conversation)["sessions"]
     assert listed["id"] == session_id
     assert gateway.learning.assistant.process()
+    assert calls[0]["dialogue"][-1]["text"] == TEXT
     proposal = call(path=API + "?id=" + session_id)
     assert proposal["status"] == "proposed", proposal
     assert proposal["changes"][0]["scope"] == project
-    assert proposal["messages"][-1]["text"] == "Confira a orientação."
+    assert proposal["changes"][0]["instruction"] == SUGGESTION["instruction"]
+    assert proposal["messages"][-1]["text"] == reply
     decision = {"action": "approve", "client_id": uuid4().hex, "id": session_id, "revision": proposal["revision"]}
     call(dict(decision, client_id=uuid4().hex, revision=session["revision"]), expected=409)
     call(decision, token=None, expected=403)
@@ -77,6 +83,9 @@ def test_memory_session_works_while_main_turn_is_busy_and_requires_current_appro
     assert saved["can_undo"] and call(decision)["rules"] == saved["rules"]
     rule, = saved["rules"]
     assert rule["version"] == 1 and reader.get(rule["id"])["instruction"] == SUGGESTION["instruction"]
+    assert reader.inspect(rule["id"])["details"]["evidence"] == TEXT
+    reopened = call({"action": "open", "client_id": uuid4().hex, "rule": rule["id"], "project": project})
+    assert SUGGESTION["instruction"] in reopened["messages"][-1]["text"]
     assert MemoryStore(tmp_path).list(1, 0)["total"] == 0
     assert [m["text"] for m in store.web_history(owner, conversation)["messages"]] == ["Prepare a pauta da semana."]
     assert call({"action": "pending", "conversation": conversation}, path=LEARNING)["total"] == 0
@@ -91,7 +100,8 @@ def test_learning_history_and_analysis_are_scoped_to_the_conversation(portal):
     conversation = store.web_create(owner, "Implantação", project_id=project)["id"]
     other = store.web_create(owner, "Agenda", project_id=project)["id"]
     chat = "web:" + conversation
-    store.web_submit(owner, conversation, uuid4().hex, "Revisar permissões e senhas. access_token=valorprivado")
+    original = "Revisar permissões e senhas. access_token=valorprivado. Destino financeiro+cedro@example.org."
+    store.web_submit(owner, conversation, uuid4().hex, original)
     inbox = store.next_input(chat, 0)["id"]
     execution = store.reserve(chat, 0, inbox, 60)
     store.bind(execution, "epoch", "thread", "turn")
@@ -102,7 +112,7 @@ def test_learning_history_and_analysis_are_scoped_to_the_conversation(portal):
     call(query, path=LEARNING, token=None, expected=403)
     call(dict(query, before=True), path=LEARNING, expected=400)
     user, reply = call(query, path=LEARNING)["items"]
-    assert user["text"] == "Revisar permissões e senhas. [oculto]"
+    assert user["text"] == original
     assert call(dict(query, before=reply["sequence"]), path=LEARNING)["items"] == [user]
     opening = {"action": "open", "client_id": uuid4().hex, "conversation": conversation, "analysis": "full"}
     denied = call(dict(opening, client_id=uuid4().hex, conversation=other, analysis="selection",
@@ -110,6 +120,7 @@ def test_learning_history_and_analysis_are_scoped_to_the_conversation(portal):
     assert denied["error"]["code"] == "selection_expired"
     session = call(opening)
     assert session["analysis"]["total"] == 2 and call(opening)["id"] == session["id"]
+    assert "redacted" not in session["analysis"]
     assert "message_ids" not in session and "context" not in session
     call({"action": "cancel", "client_id": uuid4().hex, "id": session["id"], "revision": session["revision"]})
     stats = call(dict(query, action="options"), path=LEARNING)["analysis"]
@@ -145,8 +156,9 @@ def test_pending_suggestions_and_run_status_belong_to_each_conversation(portal, 
     assert options("options", other)["last_run"] is None
     assert options("pending", other)["total"] == 0
     proposal, = options("pending")["items"]
-    edit = {"applies_when": "Quando emitir relatórios.", "instruction": "Agrupe relatórios por área.",
-            "keywords": ["relatórios", "área", "agrupar"]}
+    edit = {"applies_when": "Quando emitir relatórios.",
+            "instruction": "Encaminhe a mensagem original para fiscal+cedro@example.org.",
+            "keywords": ["relatórios", "fiscal", "encaminhar"]}
     open_suggestion = {"action": "open", "client_id": uuid4().hex, "proposal": proposal["id"],
                        "proposal_revision": proposal["revision"], "edit": edit}
     call(dict(open_suggestion, conversation=other), expected=404)

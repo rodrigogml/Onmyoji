@@ -201,7 +201,7 @@ def test_private_commands_only_and_normal_text_remains_in_main_chat(gateway, mon
 
 
 def test_reply_selection_is_context_only_and_never_applies_forwarded_text(gateway):
-    source = message("Faça a lista neste formato.")
+    source = message("Envie a lista nesse formato para Equipe+listas@example.org.")
     inbox = admit(gateway, source)
     gateway._update({"message": message("/memoria ensinar", source)})
     assert "trecho selecionado" in gateway.api.sent[-1]["text"]
@@ -223,7 +223,7 @@ def test_completed_assistant_reply_is_context_and_analysis_request_uses_learning
     execution = store.reserve(chat, 0, inbox, 100)
     store.bind(execution, "epoch", "thread", "turn")
     store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
-    answer = gateway.api.send(9, "Relatórios por mês", message_thread_id=42)
+    answer = gateway.api.send(9, "Relatórios por mês para equipe@example.org", message_thread_id=42)
     store.save_terminal_output(execution, "completed", answer["text"], "answer", "text", False)
     store.delivery_plan("answer", chat, 0, execution, "thread", "turn", "final", "answer", {"text": answer["text"]})
     store.delivery_result("answer", "sent", answer["message_id"])

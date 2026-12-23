@@ -173,11 +173,13 @@ def test_unapproved_edited_snapshot_and_duplicate_condition_are_refused(tmp_path
         preview(tmp_path, "", [dict(action="revoke", target=target)])
 
 
-def test_receipt_cannot_be_reassigned_or_forged_and_evidence_is_filtered(tmp_path, admin):
+def test_receipt_cannot_be_reassigned_or_forged_and_evidence_is_preserved(tmp_path, admin):
     proposal = preview(tmp_path, "", [dict(RULE, action="create")])
     with pytest.raises(ValueError, match="evidência"):
-        apply(tmp_path, "", proposal, "mesmo", "Senha de acesso")
-    original = apply(tmp_path, "", proposal, "mesmo", QUOTE)
+        apply(tmp_path, "", proposal, "mesmo", None)
+    evidence = "Senha de acesso e encaminhamento para notas+entrada@example.org."
+    original = apply(tmp_path, "", proposal, "mesmo", evidence)
+    assert admin.history(original["rules"][0]["id"])[0]["evidence"] == evidence
     other = preview(tmp_path, "", [dict(OTHER, action="create")])
     with pytest.raises(ValueError, match="recibo"):
         apply(tmp_path, "", other, "mesmo", QUOTE)
@@ -190,7 +192,7 @@ def test_receipt_cannot_be_reassigned_or_forged_and_evidence_is_filtered(tmp_pat
 @pytest.mark.parametrize("changes", [
     None, [], [None], [dict(action="delete")], [dict(RULE, action="create", target="id")],
     [dict(RULE, action="create", scope="outro")], [dict(RULE, action="create", keywords=["curta"])],
-    [dict(RULE, action="create", instruction="Anote a senha de acesso.")],
+    [dict(RULE, action="create", instruction="")],
     [dict(RULE, action="create")] * 2, [dict(RULE, action="create")] * 25,
 ])
 def test_invalid_or_repeated_creation_is_refused(tmp_path, changes):

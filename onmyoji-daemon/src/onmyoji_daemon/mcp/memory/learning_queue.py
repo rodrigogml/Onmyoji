@@ -199,10 +199,8 @@ class LearningQueue:
 
     def accept_voice(self, inbox, chat, generation, transcripts):
         """Só recebe notas de voz do operador vinculadas à entrada admitida."""
-        from .extractor import safe_text
-
         text = "\n".join(transcripts)
-        if not inbox or not text or len(text) > 32000 or not safe_text(text):
+        if not inbox or not text or len(text) > 32000:
             return
         with self.store.lock, self.db:
             self.db.execute("""UPDATE learning_inputs SET voice=? WHERE inbox=? AND chat=?
@@ -369,8 +367,6 @@ class LearningQueue:
 
     def read(self, job):
         """Relaciona a projeção confirmada e a resposta final sem consumir ferramentas ou anexos."""
-        from .extractor import safe_text
-
         if not self.valid(job):
             return []
         rows = records(self.db.execute("""SELECT i.id,i.origin,i.route,i.text,i.turn_context,q.completed,q.mode,
@@ -391,10 +387,8 @@ class LearningQueue:
             if row["voice"]:
                 user = "\n".join(part for part in (user, row["voice"]) if part)
             reply = (row["web_reply"] if web else row["terminal_text"]) or ""
-            if not user.strip() or not safe_text(user) or len(user) > 32000:
+            if not user.strip() or len(user) > 32000:
                 continue
-            if not safe_text(reply):
-                reply = ""
             reply = reply[:4000]
             if size + len(user) + len(reply) > 64000:
                 remainder = job["ids"][job["ids"].index(row["id"]):]
@@ -414,7 +408,7 @@ class LearningQueue:
                 job["epoch"], rows[0]["completed"] - 3600, rows[0]["completed"])).fetchall()
             for text, web_text, reply in context:
                 user = web_text or text
-                if user and safe_text(user) and safe_text(reply or ""):
+                if user:
                     turns.insert(0, {"user": user[:3000], "assistant": (reply or "")[:2000], "context": True})
         return turns
 

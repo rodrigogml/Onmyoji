@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .extractor import safe_text
 from .store import MemoryStore, MemoryStoreError, instruction_revision, normalize_text
 
 
@@ -20,18 +19,11 @@ def _scope(value, project):
     return scope
 
 
-def _safe(rule):
-    if not all(safe_text(value) for value in (rule["applies_when"], rule["instruction"], *rule["keywords"])):
-        raise ValueError("A instrução contém conteúdo sensível ou não permitido.")
-
-
 def _fields(item):
     if not isinstance(item, dict):
         raise ValueError("Instrução de memória inválida.")
     values = MemoryStore.fields(*(item.get(key) for key in _FIELDS))
-    rule = dict(zip(_FIELDS, values))
-    _safe(rule)
-    return rule
+    return dict(zip(_FIELDS, values))
 
 
 def _current(store, db, identifier, project, seen):
@@ -42,7 +34,6 @@ def _current(store, db, identifier, project, seen):
     if rule["id"] in seen:
         raise ValueError("A mesma memória aparece mais de uma vez na proposta.")
     seen.add(rule["id"])
-    _safe(rule)
     return {**rule, "scope": details["scope"], "version": details["version"],
             "active": bool(details["active"])}, item["revision"]
 
@@ -84,7 +75,6 @@ def _prepare(store, db, project, changes, *, confirmed=False):
             rule = store.historical(current["id"], version, db=db)
             scope = _scope(rule["scope"], project)
             active = rule["active"]
-            _safe(rule)
         elif action in ("revoke", "change_scope"):
             rule = current
             if action == "change_scope":
@@ -193,8 +183,8 @@ def _commit(root, project, receipt, request, evidence, *, reverting):
             if previous["signature"] != signature:
                 raise ValueError("Este recibo já identifica outra decisão.")
             return json.loads(previous["result"])
-        if not safe_text(evidence):
-            raise ValueError("A evidência contém conteúdo sensível ou não permitido.")
+        if not isinstance(evidence, str):
+            raise ValueError("A evidência deve ser um texto.")
         changes = _inverse(db, request) if reverting else request
         prepared = _prepare(store, db, project, changes, confirmed=True)
         if not reverting and prepared != changes:

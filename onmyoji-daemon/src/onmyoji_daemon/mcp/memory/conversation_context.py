@@ -2,43 +2,9 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 
 from .learning_queue import SUSPENDED, eligible
-
-
-# O histórico é material de referência. Citar permissões, tokens ou senhas em
-# uma discussão técnica não invalida as outras decisões contidas na mensagem.
-_PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.S)
-_CREDENTIAL = re.compile(
-    r"""(?ix)
-    (?: \b(?:senha|password|passwd|(?:access_|refresh_|id_)?token|(?:client_)?secret|
-             api[_ -]?key|chave\ da\ api|totp|otp|credencial)
-            \b ["']? \s* (?:[:=]|\bé\b|\bis\b) \s*
-        | \b(?:bearer|basic)\s+
-    )
-    (?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s,;]+)
-    | \b(?:sk-|gh[pousr]_)[a-z0-9_-]{10,}
-    | \beyJ[\w-]+\.[\w-]+\.[\w-]+
-    | (?<=://)[^/\s:@]+:[^/\s@]+@
-    | [\w.+-]{1,128}@[\w.-]{1,255}\.[a-z]{2,}
-    | \b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b
-    | (?:\b[a-z]:[\\/]users[\\/]|/(?:home|users)/)[^\s/\\]+
-    | (?P<opaque>\b[a-z0-9+/_-]{36,}\b={0,2})
-    """)
-_UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.I)
-
-
-def redact_context(text: str) -> str:
-    """Mascara valores prováveis sem tratar o trecho como uma solicitação de permissão."""
-    def hide(match):
-        value = match.group()
-        if match.lastgroup == "opaque" and (_UUID.fullmatch(value) or len(set(value)) < 6):
-            return value
-        return "[oculto]"
-
-    return _CREDENTIAL.sub(hide, _PRIVATE_KEY.sub("[oculto]", text))
 
 
 class ConversationContext:
@@ -114,7 +80,7 @@ class ConversationContext:
         for identifier, sequence, role, text in self._rows(before=before, text=True):
             if len(items) == 50:
                 return {"items": items[::-1], "before": items[-1]["sequence"]}
-            preview = redact_context(text.strip())
+            preview = text.strip()
             items.append(dict(id=identifier, sequence=sequence, role=role,
                               text=preview[:260] + ("…" if len(preview) > 260 else "")))
         return {"items": items[::-1], "before": None}
@@ -127,7 +93,7 @@ class ConversationContext:
         if not rows:
             return None
         return ([row[0] for row in reversed(rows)],
-                dict(kind=kind, total=len(rows), through=rows[0][1], redacted=0))
+                dict(kind=kind, total=len(rows), through=rows[0][1]))
 
     def read(self, ids):
         rows = list(self._rows(ids=ids, text=True))

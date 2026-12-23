@@ -1,11 +1,10 @@
-"""Interpretação de pedidos em linguagem natural sem expor ferramentas ou credenciais ao modelo."""
+"""Interpretação dos pedidos de memória pelo modelo auxiliar, sem acesso a ferramentas."""
 from __future__ import annotations
 
 import re
 
 from .assistant_changes import preview
-from .conversation_context import redact_context
-from .extractor import _result, safe_text
+from .extractor import _result
 from .store import MemoryStore, MemoryStoreError
 
 INSTRUCTIONS = """Você é o assistente de memória do Onmyōji. Converse em português com o operador.
@@ -16,10 +15,12 @@ Ao analisar uma conversa, use as falas do operador como evidência e as resposta
 para entender a discussão. O contexto pode conter sínteses cronológicas de trechos da conversa.
 Consolide os aprendizados em uma lista, considerando correções posteriores, sem repetir regras já
 cobertas. Diferencie decisões confirmadas de exemplos e dúvidas. Indique o que exige esclarecimento.
-Considere apenas as mensagens representadas, sem alegar acesso a anexos ou trechos ocultados.
+Considere apenas as mensagens representadas, sem alegar acesso a anexos ou trechos ausentes.
 Se houver mais de 24 mudanças, proponha as 24 mais relevantes e indique o que resta para outra rodada.
-Aprenda preferências, procedimentos e exceções reutilizáveis. Evite fatos passageiros, segredos, dados
-pessoais e permissões. Para uma referência vaga, pergunte qual regra ou condição o usuário deseja.
+Aprenda preferências, procedimentos e exceções reutilizáveis. Preserve na instrução os valores
+exatos determinados pelo operador, inclusive endereços de e-mail, identificadores e caminhos.
+Se ele especificar um destinatário, escreva o endereço informado em vez de uma referência genérica.
+Em caso de correção, prevalece o valor explícito mais recente. Se faltar um dado, pergunte pelo valor.
 Consulte as candidatas e suas versões. Identifique duplicidades, preserve exceções. Ao alterar uma
 proposta devolva a lista completa, na mesma ordem e com os ajustes pedidos. Para manter as propostas
 anteriores sem mudança retorne changes vazio. Aponte o efeito de mudanças e destaque as globais.
@@ -47,7 +48,8 @@ exceções e dúvidas úteis para a revisão posterior pelo operador. Diferencie
 das sugestões de assistant. Use as respostas apenas como contexto. Fragmentos com o mesmo número
 de origem pertencem à mesma mensagem. Ao combinar sínteses, respeite a ordem cronológica, preserve
 as condições e ressalte eventuais conflitos. Mantenha nos dois extremos os detalhes necessários
-para ligar trechos adjacentes. Não reproduza dados pessoais, segredos ou pedidos de mudar permissões.
+para ligar trechos adjacentes. Preserve literalmente os valores necessários para cumprir as instruções
+do operador, inclusive destinatários, endereços de e-mail, identificadores, caminhos e suas correções.
 Escreva apenas a síntese em reply, com até 6000 caracteres. Se não houver aprendizado, indique isso."""
 
 # A redução precisa comportar pelo menos duas sínteses completas em cada chamada.
@@ -93,24 +95,16 @@ def respond(gateway, payload, model):
                          timeout=120, read_output=_result, cancelled=cancelled)
 
 
-def _safe_rule(rule):
-    return all(safe_text(x) for x in (rule["applies_when"], rule["instruction"], *rule["keywords"]))
-
-
 def read_rule(root, project, identifier, *, history=False):
     store = MemoryStore(root, project=None)
     item = store.inspect(identifier)
     details, rule = item["details"], item["instruction"]
-    if details["scope"] not in ("", project) or not _safe_rule(rule):
+    if details["scope"] not in ("", project):
         raise MemoryStoreError("Instrução indisponível neste escopo.", code="not_found")
     result = {**rule, **details, "revision": item["revision"]}
-    if not safe_text(result["evidence"]):
-        result["evidence"] = ""
     if history:
-        result["history"] = [
-            {**row, "evidence": row["evidence"] if safe_text(row["evidence"]) else ""}
-            for row in store.history(identifier, limit=10, expected_revision=item["revision"])
-            if row["scope"] in ("", project) and _safe_rule(row)]
+        result["history"] = [row for row in store.history(identifier, limit=10, expected_revision=item["revision"])
+                             if row["scope"] in ("", project)]
     return result
 
 
@@ -122,7 +116,7 @@ def _find(root, project, query, known, *, limit=12):
     terms = " ".join(re.findall(r"[^\W_]{3,}", query)[:20]) or query
     matches = store.search(terms[:500], limit, intent=query[:240])["instructions"]
     for rule in matches:
-        if rule["id"] not in known and _safe_rule(rule):
+        if rule["id"] not in known:
             known[rule["id"]] = read_rule(root, project, rule["id"])
 
 
@@ -200,7 +194,7 @@ def _summarize(gateway, d, model, running):
             payload = {"stage": "summarize", "context": batch, "project": d["project_name"] if d["project"] else ""}
             result = respond(gateway, payload, model)
             text = result.get("reply") if isinstance(result, dict) else None
-            text = redact_context(text.strip()) if isinstance(text, str) else ""
+            text = text.strip() if isinstance(text, str) else ""
             if not text or len(text) > SUMMARY_CHARACTERS:
                 raise ValueError("Síntese inválida.")
             summaries.append({"role": "context", "text": text})
@@ -225,21 +219,14 @@ def _dialogue(d):
                "dialogue": messages[::-1], "context": d.get("context_summary") or d["context"],
                "proposals": d["changes"]}
     if d.get("analysis"):
-        payload["analysis"] = {key: d["analysis"][key] for key in ("kind", "total", "redacted")}
+        payload["analysis"] = {key: d["analysis"][key] for key in ("kind", "total")}
         payload["analysis"]["summarized"] = bool(d.get("context_summary"))
     return payload
 
 
-def _reply(response, known, *, web=False):
+def _reply(response):
     if not isinstance(response, dict) or not isinstance(response.get("reply"), str) or not response["reply"].strip():
         raise ValueError("Resposta inválida.")
-    checked = response["reply"]
-    if web:
-        return redact_context(checked).strip()[:12000]
-    for identifier in known:
-        checked = checked.replace(identifier, "memória")
-    if not safe_text(checked):
-        raise ValueError("Conteúdo sensível na resposta.")
     return response["reply"].strip()[:12000]
 
 
@@ -273,7 +260,7 @@ def _review(gateway, d, model, running):
             if not running():
                 raise InterruptedError
             seen = [r["id"] for r in batch + payload["related"]]
-            answer = _reply(respond(gateway, payload, model), seen, web=d["principal"].startswith("web:"))
+            answer = _reply(respond(gateway, payload, model))
             d["references"].extend(key for key in seen if key in answer and key not in d["references"])
             results.append(f"Lote {start // 16 + 1}\n{answer}")
     running({"done": len(ids), "total": len(ids)})
@@ -328,13 +315,9 @@ def discuss(gateway, d, model, running):
             known[lookup] = read_rule(root, project, lookup, history=True)
         elif lookup in ("recent", "inactive"):
             _inspect_page(root, project, known, inactive=lookup == "inactive")
-        elif d["principal"].startswith("web:"):
-            _find(root, project, redact_context(lookup), known)
-        elif safe_text(lookup):
-            _find(root, project, lookup, known)
         else:
-            raise ValueError
-    reply = _reply(response, known, web=d["principal"].startswith("web:"))
+            _find(root, project, lookup, known)
+    reply = _reply(response)
     d["references"] = sorted(known, key=lambda k: reply.index(k) if k in reply else len(reply))
     changes = response.get("changes")
     if not isinstance(changes, list) or len(changes) > 24:

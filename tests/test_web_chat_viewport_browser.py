@@ -8,8 +8,43 @@ import pytest
 
 from onmyoji_daemon.web_conversations.service import start_web_conversations
 from tests.test_web_conversations_http import gateway_for, panel
+from tests.test_web_execution_controls import execution_panel
 from tests.web_admin_http import create_admin, new_browser, sign_in
 from tests.web_chromium import run_browser_check
+
+
+def test_composer_wraps_only_when_visible_button_groups_no_longer_fit(tmp_path, monkeypatch):
+    with execution_panel(tmp_path, monkeypatch, chat=True) as (_, url, _, cookies, _):
+        run_browser_check(tmp_path, url, cookies, r"""
+            await command('Page.navigate', {url:base + '/?section=conversas'});
+            await waitFor("document.querySelector('[data-chat-new]')?.matches(':enabled')", 'Chat indisponível.');
+            await evaluate("document.querySelector('[data-chat-new]').click()");
+            await waitFor("document.querySelector('[data-chat-input]')?.matches(':enabled')", 'Campo indisponível.');
+            for (const width of [320, 375, 435, 600]) {
+                await command('Emulation.setDeviceMetricsOverride', {width, height:680, deviceScaleFactor:1, mobile:false});
+                await evaluate(`(() => {
+                    const row = document.querySelector('[data-chat-live] .chat-compose-row');
+                    const bounds = row.getBoundingClientRect();
+                    const [tools, actions] = row.children;
+                    // Simule as combinações de atalhos habilitados antes da próxima atualização do chat.
+                    for (const button of row.querySelectorAll('button')) button.hidden = false;
+                    for (const [specialist, stop] of [[true, true], [true, false], [false, false]]) {
+                        row.querySelector('[data-specialist-open]').hidden = !specialist;
+                        row.querySelector('[data-chat-stop]').hidden = !stop;
+                        const left = tools.getBoundingClientRect(), right = actions.getBoundingClientRect();
+                        const fits = left.width + right.width + parseFloat(getComputedStyle(row).columnGap) <= bounds.width;
+                        const sameLine = Math.abs(left.y + left.height / 2 - right.y - right.height / 2) < 1;
+                        if (sameLine !== fits || Math.abs(left.left - bounds.left) > 1 || Math.abs(right.right - bounds.right) > 1
+                            || (sameLine ? left.right > right.left : left.bottom > right.top)
+                            || row.scrollWidth > row.clientWidth || left.height > 45 || right.height > 45) {
+                            throw Error('Grupos mal posicionados. ' + JSON.stringify({innerWidth, specialist, stop, left, right}));
+                        }
+                        if (specialist && !stop && sameLine !== (innerWidth >= 375))
+                            throw Error('Quebra incorreta com nove botões em ' + innerWidth + ' px.');
+                    }
+                })()`);
+            }
+        """)
 
 
 @pytest.mark.parametrize("width", [390, 1024])

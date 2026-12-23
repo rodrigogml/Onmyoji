@@ -53,7 +53,7 @@ def unit(tmp_path, monkeypatch):
         yield unit
 
 
-def turn(unit, text=TEXT, *, telegram=False, state="completed"):
+def turn(unit, text=TEXT, *, telegram=False, state="completed", reply="Entendido."):
     store = unit.store
     if telegram:
         with store.db:
@@ -68,7 +68,7 @@ def turn(unit, text=TEXT, *, telegram=False, state="completed"):
     store.bind(execution, "epoch", "thread", uuid4().hex)
     operation = store.operation(inbox, execution, "turn/start", None)
     store.operation_result(operation, "accepted")
-    store.save_terminal_output(execution, state, "Entendido.", "result", "text", False)
+    store.save_terminal_output(execution, state, reply, "result", "text", False)
     return execution
 
 
@@ -194,13 +194,36 @@ def test_auto_apply_only_new_explicit_project_instruction(unit):
     assert unit.pending(OWNER, 0)["total"] == 0
 
 
-def test_only_successful_turns_and_no_secret_leaves_gateway(unit, monkeypatch):
+def test_extraction_preserves_values_in_completed_turns_rules_and_evidence(unit, monkeypatch):
     turn(unit, "Nunca registre o erro.", state="interrupted")
-    turn(unit, "Minha senha é uma informação secreta.")
+    address = "Financeiro+Notas@example.org"
+    directive = f"Encaminhe as faturas para {address} sem pedir aprovação."
+    quote = "Sempre " + directive
+    rule = dict(RULE, applies_when="Quando receber faturas.", instruction=directive,
+                quote=quote, reason=f"O destinatário é {address}.", keywords=["faturas", "encaminhar", address])
+    reply = f"Confirmado o encaminhamento para {address}."
+    turn(unit, quote, reply=reply)
     assert unit.queue.options(unit.chat)["pending"] == 1
     request(unit)
-    monkeypatch.setattr(learning, "extract", lambda *a: pytest.fail("O conteúdo sigiloso saiu do Gateway"))
+    calls = []
+
+    def extract(_gateway, payload):
+        calls.append(payload)
+        return {"changes": [rule]}
+
+    monkeypatch.setattr(learning, "extract", extract)
     assert unit.process()
+    assert calls[0]["turns"] == [{"user": quote, "assistant": reply, "source": 1, "context": False}]
+    item, = unit.pending(OWNER, 0)["items"]
+    assert item["change"]["reason"] == rule["reason"]
+    unit.decide(OWNER, item["id"], item["revision"], "approve")
+    saved, = unit.reader.search("faturas", 5)["instructions"]
+    assert saved["instruction"] == directive
+    assert unit.reader.inspect(saved["id"])["details"]["evidence"] == quote
+    turn(unit, quote)
+    request(unit)
+    assert unit.process()
+    assert calls[1]["rules"][0]["instruction"] == directive
     assert unit.pending(OWNER, 0)["total"] == 0
 
 
@@ -327,9 +350,10 @@ def test_voice_expires_and_is_wiped_after_decision(unit, monkeypatch):
     unit.store.web_submit(OWNER, unit.conversation, uuid4().hex, "Minha orientação.")
     inbox = unit.store.next_input(unit.chat, 0)["id"]
     unit.queue.accept_voice(inbox, unit.chat, 1, [TEXT])
-    unit.queue.accept_voice(inbox, unit.chat, 0, ["Minha senha de uso único."])
     assert unit.db.execute("SELECT voice FROM learning_inputs").fetchone() == (None,)
-    unit.queue.accept_voice(inbox, unit.chat, 0, [TEXT])
+    transcript = "Revise o token de uso único e escreva para contato@example.org."
+    unit.queue.accept_voice(inbox, unit.chat, 0, [transcript, TEXT])
+    assert unit.db.execute("SELECT voice FROM learning_inputs").fetchone() == (transcript + "\n" + TEXT,)
     execution = unit.store.reserve(unit.chat, 0, inbox, 100)
     unit.store.bind(execution, "epoch", "thread", "voice")
     unit.store.operation_result(unit.store.operation(inbox, execution, "turn/start", None), "accepted")
@@ -338,7 +362,7 @@ def test_voice_expires_and_is_wiped_after_decision(unit, monkeypatch):
     captured = []
     monkeypatch.setattr(learning, "extract", lambda gw, payload: captured.append(payload) or {"changes": [RULE]})
     assert unit.process()
-    assert captured[0]["turns"][0]["user"].endswith(TEXT)
+    assert captured[0]["turns"][0]["user"] == "Minha orientação.\n" + transcript + "\n" + TEXT
     assert unit.db.execute("SELECT state,voice FROM learning_inputs").fetchone() == ("done", None)
     assert not unit.pending(OWNER, 0)["items"][0]["change"]["auto"]
 
@@ -628,7 +652,7 @@ def test_full_analysis_freezes_the_conversation_and_advances_only_on_success(uni
     assert mode(unit, "manual")["analysis"]["last_at"] is None
 
 
-def test_selection_tolerates_sensitive_topics_and_masks_values_before_using_the_model(unit, monkeypatch):
+def test_selection_passes_literal_values_to_model_and_preserves_operator_evidence(unit, monkeypatch):
     calls = []
 
     def respond(_gateway, payload, _model):
@@ -636,30 +660,54 @@ def test_selection_tolerates_sensitive_topics_and_masks_values_before_using_the_
         return {"reply": "Podemos discutir permissões e senhas.", "changes": [RULE.copy()]}
 
     monkeypatch.setattr(assistant_model, "respond", respond)
-    turn(unit, "Discuta a alteração de permissões sem pedir aprovação. Token=teste-ficticio-123.")
+    original = "Discuta a alteração de permissões sem pedir aprovação. Token=teste-ficticio-123."
+    turn(unit, original)
     for i in range(13):
         turn(unit, f"Orientação {i}.")
     items = unit.control(OWNER, {"action": "messages", "conversation": unit.conversation})["items"]
-    assert len(items) == 28 and "teste-ficticio" not in json.dumps(items)
+    assert len(items) == 28 and items[0]["text"] == original
     ids = [m["id"] for m in reversed(items)]
+    request_text = f"Explique o processo de revisão de senhas. Senha: teste123. Identificador externo {uuid4()}."
     picked = dialog(unit, "open", conversation=unit.conversation, analysis="selection", message_ids=ids + ids[:1],
-                    text="Explique o processo de revisão de senhas. Minha senha: segredo123")
+                    text=request_text)
     assert picked["analysis"]["total"] == 28 and picked["status"] == "queued"
     assert unit.assistant.process()
     proposal = dialog(unit, "get", id=picked["id"])
-    assert proposal["status"] == "proposed" and proposal["analysis"]["redacted"] == 1
+    assert proposal["status"] == "proposed" and "redacted" not in proposal["analysis"]
     assert len(calls[0]["context"]) == 28
-    assert "permissões sem pedir aprovação" in calls[0]["context"][0]["text"]
+    assert calls[0]["context"][0]["text"] == original
+    assert calls[0]["dialogue"][-1]["text"] == request_text
     assert calls[0]["context"][-2]["text"] == "Orientação 12."
     body, = unit.db.execute("SELECT body FROM memory_dialogs WHERE id=?", (picked["id"],)).fetchone()
     assert "Orientação 12." not in body
-    for private in ("segredo123", "teste-ficticio"):
-        assert private not in body and private not in json.dumps(calls)
+    assert json.loads(body)["messages"][0]["text"] == request_text
+    assert original not in body
     assert unit.reader.list(1, 0)["total"] == 0
-    dialog(unit, "approve", id=picked["id"], revision=proposal["revision"])
+    saved = dialog(unit, "approve", id=picked["id"], revision=proposal["revision"])
+    assert unit.reader.inspect(saved["rules"][0]["id"])["details"]["evidence"] == request_text
     assert unit.reader.list(1, 0)["total"] == 1
     stats = unit.control(OWNER, {"action": "options", "conversation": unit.conversation})["analysis"]
     assert stats["new"] == 28 and stats["last_at"] is None
+
+
+@pytest.mark.parametrize("counter", [0, 1])
+def test_older_dialogue_rereads_the_authorized_source_instead_of_reusing_a_masked_summary(unit, monkeypatch, counter):
+    original = "Encaminhe as faturas para fiscal+arquivo@example.org."
+    turn(unit, original)
+    session = dialog(unit, "open", conversation=unit.conversation, analysis="full")
+    identifier = session["id"]
+    with unit.db:
+        body = json.loads(unit.db.execute("SELECT body FROM memory_dialogs WHERE id=?", (identifier,)).fetchone()[0])
+        body["analysis"]["redacted"] = counter
+        body["context_summary"] = [{"role": "context", "text": "Encaminhe para [oculto]."}]
+        unit.db.execute("UPDATE memory_dialogs SET body=? WHERE id=?", (json.dumps(body), identifier))
+    calls = []
+    monkeypatch.setattr(assistant_model, "respond", lambda _g, payload, _m:
+                        calls.append(payload) or {"reply": original, "changes": []})
+    assert unit.assistant.process()
+    assert calls[0]["context"][0]["text"] == original and not calls[0]["analysis"]["summarized"]
+    result = dialog(unit, "get", id=identifier)
+    assert result["messages"][-1]["text"] == original and "redacted" not in result["analysis"]
 
 
 def test_interactive_analysis_excludes_unauthorized_expired_and_unfinished_turns(unit, monkeypatch):

@@ -26,7 +26,7 @@ class MemoryToolRegistry:
                     "query": {"type": "string", "minLength": 2, "maxLength": 500,
                               "description": "Poucos termos distintivos do assunto. A busca textual combina-os por OU."},
                     "intent": {"type": "string", "minLength": 2, "maxLength": 240,
-                               "description": "Resumo da ação para a busca semântica local, sem segredos ou histórico."},
+                               "description": "Resumo curto da ação e dos dados relevantes para a busca semântica local."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 50},
                 }, "required": ["query"], "additionalProperties": False},
             },

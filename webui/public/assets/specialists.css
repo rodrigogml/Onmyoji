@@ -237,14 +237,6 @@
     .specialist-destination:not(:empty) { display: block; }
 }
 
-@container chat-actions (max-width: 28rem) {
-    [data-chat-live] .chat-compose-row:has([data-specialist-open]:not([hidden])) .chat-compose-tools {
-        grid-column: 1 / -1;
-        flex-wrap: wrap;
-        gap: .3rem;
-    }
-}
-
 @media (max-width: 31rem) {
     .specialist-search { grid-template-columns: 1fr; }
     .specialist-body .specialist-actions button { width: 100%; }

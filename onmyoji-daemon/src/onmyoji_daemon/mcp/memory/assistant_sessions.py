@@ -10,8 +10,7 @@ import time
 
 from ..reconciliation import McpReconciliation
 from . import assistant_changes
-from .conversation_context import ConversationContext, redact_context
-from .extractor import safe_text
+from .conversation_context import ConversationContext
 from .store import MemoryStore, MemoryStoreError
 
 RETENTION = 30 * 86400
@@ -71,12 +70,8 @@ def _revision(value, expected):
         raise DialogError("A versão mudou. Consulte a versão atual antes de confirmar.", "revision_conflict", 409)
 
 
-def _safe(value, limit=12000, *, known=()):
+def _text(value, limit=12000):
     _require(isinstance(value, str) and 0 < len(value.strip()) <= limit, f"Informe de 1 a {limit} caracteres.")
-    checked = value
-    for identifier in known:
-        checked = checked.replace(identifier, "memória")
-    _require(safe_text(checked), "Remova dados sensíveis ou instruções de alteração de permissões.")
     return value.strip()
 
 
@@ -169,6 +164,11 @@ class MemoryAssistant:
         _available(row)
         d = dict(json.loads(row[0]), revision=row[1], status=row[2], updated=row[3])
         self._validate(d)
+        # Nas sessões antigas a síntese podia omitir dados mesmo com o contador
+        # zerado. A próxima interação relê as mensagens autorizadas na origem.
+        if d.get("message_ids") and "redacted" in d["analysis"]:
+            del d["analysis"]["redacted"]
+            d.pop("context_summary", None)
         return d
 
     def _save(self, d, *, advance=True):
@@ -350,7 +350,7 @@ class MemoryAssistant:
                 raise DialogError(message, "no_messages", 409)
             d["message_ids"], d["analysis"] = snapshot
         elif context:
-            d["context"] = [{"role": "context", "text": _safe(context)}]
+            d["context"] = [{"role": "context", "text": _text(context)}]
         if source:
             self._import(d, fields, source)
         if fields.get("rule"):
@@ -374,23 +374,14 @@ class MemoryAssistant:
                           mode, "O que você deseja consultar, ensinar ou corrigir?"))
         return d
 
-    def _operator_text(self, d, text):
-        from .assistant_model import read_rule
-
-        _require(isinstance(text, str) and 0 < len(text.strip()) <= 12000)
-        ids = set(RULE_ID.findall(text))
-        _require(len(ids) <= 24)
-        for identifier in ids:
-            read_rule(self.root, d["project"], identifier)
-        if d["principal"].startswith("web:"):
-            return redact_context(text.strip())
-        return _safe(text, known=ids)
-
     def _enqueue(self, d, text, voice):
         if not getattr(self.gateway.settings, "app_server_enabled", True):
             raise DialogError("Ative o App Server do Codex para conversar com a memória.", "assistant_offline", 503)
-        text = self._operator_text(d, text)
-        d["references"] = list(dict.fromkeys(RULE_ID.findall(text) + d.get("references", [])))
+        text = _text(text)
+        # Um UUID pode identificar outro objeto do operador. Só a consulta
+        # dentro do escopo decide se ele também referencia uma memória.
+        identifiers = list(dict.fromkeys(RULE_ID.findall(text)))[:24]
+        d["references"] = list(dict.fromkeys(identifiers + d.get("references", [])))
         if not any(m["role"] == "user" for m in d["messages"]):
             d["title"] = text[:85]
         _message(d, "user", text)
@@ -554,8 +545,6 @@ class MemoryAssistant:
                 return False
             if progress:
                 active["progress"] = d["progress"] = progress
-                if "analysis" in d:
-                    active["analysis"] = d["analysis"]
                 self._save(active, advance=False)
             return True
 
@@ -575,12 +564,6 @@ class MemoryAssistant:
                         d["context"] = history.read(d["message_ids"])
                     except ValueError:
                         error = "O trecho selecionado mudou ou não está mais disponível. Faça uma nova seleção."
-                masked = 0
-                for message in d["context"]:
-                    clean = redact_context(message["text"])
-                    masked += clean != message["text"]
-                    message["text"] = clean
-                d["analysis"]["redacted"] = masked
             if not error:
                 reply, changes = discuss(self.gateway, d, model, running)
         except MemoryStoreError as exc:
@@ -609,10 +592,10 @@ class MemoryAssistant:
                     ConversationContext(self.queue, d["chat"], d["owner"]).complete(analysis["through"])
                     d["analysis_done"] = True
                 if changes and changes != d["changes"]:
-                    evidence = RULE_ID.sub("memória", d["messages"][-1]["text"])
+                    evidence = d["messages"][-1]["text"]
                     if analysis and evidence == ANALYZE:
                         evidence = f"{ANALYSES[analysis['kind']]} · {analysis['total']} mensagens."
-                    d["evidence"] = evidence[:500] if safe_text(evidence) else "Orientação revisada no diálogo de memória."
+                    d["evidence"] = evidence[:500]
                 _message(d, "assistant", reply)
                 d.update(status="proposed" if changes else "ready", changes=changes)
             self._save(d)

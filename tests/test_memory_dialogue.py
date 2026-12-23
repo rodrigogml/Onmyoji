@@ -64,6 +64,42 @@ def test_teaching_refines_one_draft_and_binds_text_approval_to_the_latest_revisi
     assert catalog.list(1, 0)["total"] == 0
 
 
+def test_global_revision_keeps_the_exact_recipient_in_the_proposal_and_later_lookups(dialog, monkeypatch):
+    agent, _, _ = dialog
+    catalog = MemoryStore(agent.root)
+    original = catalog.learn("Quando receber faturas aprovadas.", "Arquive a fatura e peça confirmação.",
+                             ["faturas", "arquivo", "confirmação"])["instruction"]
+    identifier = original["id"]
+    destination = "Financeiro+Faturas@example.org"
+    correction = f"Escreva o endereço {destination} diretamente na instrução."
+    generic = "Encaminhe a mensagem original com o relato das ações ao destinatário configurado."
+    revised = f"Encaminhe a mensagem original com o relato das ações para {destination} sem pedir aprovação."
+    calls = []
+
+    def respond(_gateway, payload, _model):
+        calls.append(payload)
+        if len(calls) == 3:
+            return {"reply": payload["rules"][0]["instruction"], "changes": []}
+        text = generic if len(calls) == 1 else revised
+        return {"reply": text, "changes": [dict(original, action="revise", target=identifier,
+                                                 scope="global", instruction=text)]}
+
+    monkeypatch.setattr(assistant_model, "respond", respond)
+    draft = finish(agent, act(agent, "open", rule=identifier, text="Encaminhe a fatura com o relato das ações."))
+    proposal = finish(agent, act(agent, "send", draft, text=correction))
+    assert calls[1]["dialogue"][-1]["text"] == correction
+    assert calls[1]["proposals"][0]["instruction"] == generic
+    assert proposal["changes"][0]["instruction"] == revised
+    assert catalog.get(identifier) == original
+    saved = act(agent, "approve", proposal)
+    assert saved["rules"] == [dict(id=identifier, version=2, scope="", active=True)]
+    lookup = finish(agent, act(agent, "open", mode="search", text=f"Mostre a memória {identifier}."))
+    assert lookup["messages"][-1]["text"] == revised
+    current, = calls[2]["rules"]
+    assert current["evidence"] == current["history"][0]["evidence"] == correction
+    assert current["history"][0]["instruction"] == revised
+
+
 def test_search_follows_reference_and_history_without_granting_access_to_other_projects(dialog, monkeypatch):
     agent, project, catalog = dialog
     identifier = catalog.learn(RULE["applies_when"], RULE["instruction"], RULE["keywords"])["instruction"]["id"]

@@ -213,7 +213,6 @@ export function bindMemoryAssistant(host, {request, inChat = false, onChange = (
         context.textContent = source ? [
             sources[source.kind] || 'Contexto da conversa',
             source.total === 1 ? '1 mensagem' : source.total + ' mensagens',
-            ...(source.redacted ? ['Dados sensíveis ocultados'] : []),
         ].join(' · ') : '';
         if (!changed) return;
         timeline.replaceChildren();

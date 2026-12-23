@@ -12,7 +12,7 @@ from ..configuration import McpConfiguration
 from ..reconciliation import McpReconciliation
 from . import learning_metrics
 from .consolidation import consolidate
-from .extractor import INSTRUCTIONS, candidates, equivalent, extract, safe_text, validate_changes
+from .extractor import INSTRUCTIONS, candidates, equivalent, extract, validate_changes
 from .learning_queue import SUSPENDED, records
 from .store import MemoryStore, MemoryStoreError, normalize_text
 
@@ -143,8 +143,6 @@ class Learning:
                     raise ValueError("invalid_scope")
             if item["scope"] not in ("", proposal["project"]):
                 raise ValueError("invalid_scope")
-            if not all(safe_text(t) for t in (item["applies_when"], item["instruction"], *item["keywords"])):
-                raise ValueError("invalid_request")
             if automatic:
                 if item["action"] != "create" or not item["auto"] or not item["scope"]:
                     return None

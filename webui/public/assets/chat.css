@@ -1735,7 +1735,6 @@ a.chat-file-card {
 }
 
 .chat-compose-row {
-    container: chat-actions / inline-size;
     display: grid;
     flex-shrink: 0;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1757,15 +1756,26 @@ a.chat-file-card {
     min-height: 2.35rem;
 }
 
-@container chat-actions (max-width: 21rem) {
-    [data-chat-live] .chat-compose-row:has([data-chat-stop]:not([hidden])) .chat-compose-tools {
-        gap: .18rem;
-    }
+/* Os atalhos opcionais mudam a largura de cada grupo. Só quebre a linha
+   quando os dois grupos visíveis já não couberem no compositor. */
+[data-chat-live] .chat-compose-row {
+    container-type: inline-size;
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: .125rem;
+}
 
-    [data-chat-live] .chat-compose-row:has([data-chat-stop]:not([hidden])) .chat-icon-button {
-        min-width: clamp(1.65rem, calc((100cqi - 7rem) / 5), 2.35rem);
-        padding-inline: .1rem;
-    }
+[data-chat-live] .chat-compose-tools {
+    flex-wrap: wrap;
+    gap: clamp(.125rem, 4cqi - .7rem, .4rem);
+}
+
+[data-chat-live] .chat-compose-tools-end {
+    margin-inline-start: auto;
+}
+
+[data-chat-live] .chat-compose-tools .chat-icon-button {
+    min-width: clamp(1.875rem, 10cqi, 2.35rem);
 }
 
 .chat-composer-popup {
@@ -2470,15 +2480,6 @@ a.chat-file-card {
     }
 }
 
-@media (max-width: 360px) {
-    [data-chat-live] .chat-compose-tools {
-        gap: 0.3rem;
-    }
-
-    [data-chat-live] .chat-compose-tools .chat-icon-button {
-        min-width: 2rem;
-    }
-}
 .chat-model-change {
     justify-self: center;
     width: fit-content;
@@ -2791,9 +2792,3 @@ button.chat-changed-file:is(:hover, :focus-visible) {
 }
 [data-chat-learning-open][data-mode="manual"]::after { background: #9962d2; }
 [data-chat-learning-open]:is([data-mode="isolated"],[data-mode="off"])::after { background: #858d99; }
-@media (max-width: 400px) {
-    [data-chat-live] .chat-compose-row:has([data-chat-learning-open]:not([hidden])) .chat-compose-tools { gap: .12rem; }
-    [data-chat-live] .chat-compose-row:has([data-chat-learning-open]:not([hidden])) .chat-icon-button {
-        width: clamp(1.82rem, 9.5vw, 2.25rem); min-width: 0; padding: .15rem;
-    }
-}

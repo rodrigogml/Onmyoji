@@ -267,7 +267,7 @@ Na conversa de origem, abra **Aprendizado → Aprender com esta conversa** ou di
 - **Continuar análise anterior** reabre o diálogo com o mesmo contexto. Para incluir mensagens que chegaram depois, inicie uma nova análise.
 
 > [!NOTE]
-> O agente lê textos do usuário e respostas finais de turnos concluídos e autorizados para aprendizado. Anexos, saídas de ferramentas e mensagens de períodos em modo Desligado ou Isolado ficam de fora. Em conversas longas, o agente lê por partes e usa uma síntese para discutir as propostas. Valores que parecem credenciais são ocultados quando identificados.
+> O agente lê textos do usuário e respostas finais de turnos concluídos e autorizados para aprendizado. Anexos, saídas de ferramentas e mensagens de períodos em modo Desligado ou Isolado ficam de fora. Em conversas longas, o agente lê por partes e usa uma síntese para discutir as propostas. O texto vai ao modelo auxiliar sem ocultação automática de dados. Confira o endereço de e-mail e os demais valores na proposta antes de aprovar.
 
 O diálogo tem campo próprio e pode ficar ao lado da tarefa principal no computador. Fechar o painel preserva a conversa em **Conversas recentes** por até 30 dias desde a última interação. Para ensinar algo diretamente, use **Ensinar uma nova orientação** ou `/memoria ensinar Agrupe os relatórios por projeto`. Também estão disponíveis `/memoria consultar`, `/memoria corrigir`, `/memoria esquecer`, `/memoria revisar` e `/memoria testar`. O alias `/memory` também funciona.
 
@@ -291,7 +291,7 @@ Pressione **Esc** para fechar a conversa e voltar ao compositor. **Nova conversa
 
 A ferramenta **Meta** também está disponível no compositor vazio. Edite o objetivo no painel e selecione **Criar conversa e iniciar meta** para começar. O texto e os anexos que estiverem no prompt seguem disponíveis para enviar nessa conversa.
 
-O campo de mensagem ocupa toda a largura interna do compositor. A linha abaixo reúne as ferramentas à esquerda e o botão **Enviar** à direita, dentro do mesmo componente.
+O campo de mensagem ocupa toda a largura interna do compositor. Logo abaixo, os atalhos à esquerda e as ações de envio à direita dividem a mesma linha enquanto houver espaço. Quando os dois grupos deixam de caber juntos, as ações de envio passam para a linha seguinte, à direita.
 
 Ative **Planejamento** para a próxima mensagem. Assim que o Gateway aceita o envio, mesmo na fila, o botão volta a ficar desligado. As perguntas do planejamento em andamento continuam disponíveis. Para usar o modo em outro envio, inclusive ao editar uma mensagem da fila, ative-o novamente. Se o envio for recusado, o rascunho mantém a seleção.
 

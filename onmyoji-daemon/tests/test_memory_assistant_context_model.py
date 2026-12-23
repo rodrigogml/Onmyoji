@@ -22,7 +22,7 @@ def gateway(tmp_path):
 def dialogue(messages):
     return {"principal": "web:operator", "mode": "teach", "project": "reports", "project_name": "Relatórios",
             "messages": [{"role": "user", "text": "Quais foram as decisões?"}], "context": messages,
-            "analysis": {"kind": "full", "total": len(messages), "redacted": 0, "through": 915},
+            "analysis": {"kind": "full", "total": len(messages), "through": 915},
             "changes": []}
 
 
@@ -33,7 +33,7 @@ def test_direct_analysis_preserves_roles_and_all_messages_at_the_limit(gateway, 
 
     def respond(_gateway, payload, _model):
         assert payload["context"] == messages
-        assert payload["analysis"] == {"kind": "full", "total": 256, "redacted": 0, "summarized": False}
+        assert payload["analysis"] == {"kind": "full", "total": 256, "summarized": False}
         assert payload["project"] == "Relatórios"
         return {"reply": "Foram analisadas as mensagens.", "changes": []}
 
@@ -65,6 +65,8 @@ def test_long_context_folds_all_batches_before_proposing_and_reuses_the_summary(
                            ["orçamento", "mensal", "controle"])["instruction"]
     messages = [{"role": "user" if i % 2 == 0 else "assistant", "text": f"{i}. " + "conteúdo " * 3000}
                 for i in range(5)]
+    destination = "orcamento+trimestral@example.org"
+    messages[0]["text"] += destination
     d, reads, reductions, dialogues, progress = dialogue(messages), [], [], [], []
 
     def adapt(_root, payload, selected, effort, **options):
@@ -75,11 +77,12 @@ def test_long_context_folds_all_batches_before_proposing_and_reuses_the_summary(
             assert sum(len(m["text"]) for m in payload["context"]) <= 32000
             if payload["context"][0]["role"] != "context":
                 reads.extend(payload["context"])
-                return {"reply": f"Etapa {len(reads)}. " + "continuidade " * 650}
+                return {"reply": f"Etapa {len(reads)}. " + "continuidade " * 650 + destination}
             reductions.extend(payload["context"])
-            return {"reply": "Orçamento por trimestre. Senha=nao-repetir"}
+            assert all(destination in m["text"] for m in payload["context"])
+            return {"reply": "Orçamento por trimestre. Encaminhe para " + destination}
         assert options["schema_document"] is model.SCHEMA
-        assert "nao-repetir" not in str(payload)
+        assert destination in payload["context"][0]["text"]
         assert "conteúdo" not in str(payload)
         assert payload["analysis"]["summarized"]
         assert [r["id"] for r in payload["rules"]] == [original["id"]]
@@ -101,8 +104,7 @@ def test_long_context_folds_all_batches_before_proposing_and_reuses_the_summary(
     assert len(reductions) == len(messages)
     assert reply == "Confira a proposta." and proposed[0]["target"] == original["id"]
     assert progress[0] == {"done": 0, "total": 5} and progress[-1] == {"done": 5, "total": 5}
-    assert "[oculto]" in d["context_summary"][0]["text"]
-    assert "nao-repetir" not in str(d)
+    assert destination in d["context_summary"][0]["text"]
     d["changes"], d["context"] = proposed, []
     d["messages"] += [{"role": "assistant", "text": reply}, {"role": "user", "text": "Explique a proposta."}]
     reply, revised = model.discuss(gateway, d, "fixture", still_running)
@@ -161,17 +163,19 @@ def test_unusable_summary_cannot_skip_the_batch(gateway, monkeypatch, bad_reply)
     assert "context_summary" not in d
 
 
-def test_web_replies_can_discuss_permissions_without_displaying_credentials(gateway, monkeypatch):
+@pytest.mark.parametrize("principal", ["web:operator", "telegram:123:123:0"])
+def test_replies_and_lookups_preserve_literal_values_across_channels(gateway, monkeypatch, principal):
     d = dialogue([{"role": "user", "text": "Como falar de permissões e senhas?"}])
-    message = "Revise a política de senhas e o token do serviço. Senha=valorprivado"
+    d["principal"] = principal
+    message = "Revise a política de senhas e o token do serviço. Senha=valorprivado. Envie para ti@example.org."
+    lookups = []
+
     def respond(_gateway, payload, _model):
-        if payload["lookup_available"] and d["principal"].startswith("web:"):
-            return {"lookup": "política de senhas"}
+        if payload["lookup_available"]:
+            return {"lookup": "política de senhas ti@example.org"}
         return {"reply": message, "changes": []}
 
     monkeypatch.setattr(model, "respond", respond)
-    assert model.discuss(gateway, d, "", lambda: True) == (
-        "Revise a política de senhas e o token do serviço. [oculto]", [])
-    d["principal"] = "telegram:123:123:0"
-    with pytest.raises(ValueError, match="Conteúdo sensível"):
-        model.discuss(gateway, d, "", lambda: True)
+    monkeypatch.setattr(model, "_find", lambda root, project, query, known, **kw: lookups.append(query))
+    assert model.discuss(gateway, d, "", lambda: True) == (message, [])
+    assert lookups[-1] == "política de senhas ti@example.org"

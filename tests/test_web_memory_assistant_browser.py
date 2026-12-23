@@ -208,6 +208,9 @@ ANALYSIS = CONVERSATION + r"""
     const card = el(box + ' .ma-proposal');
     await wait(`${card}?.textContent.includes('Agrupe os relatórios por projeto.')`, 'A análise completa não iniciou sozinha.');
     await wait(`${el(box + ' [data-analysis-context]')}?.textContent.includes('52')`, 'O diálogo não informou o tamanho do contexto.');
+    if (await evaluate(`${el(box)}.textContent.includes('Dados sensíveis ocultados')`)) {
+        throw Error('A análise marcou dados da conversa como ocultos.');
+    }
     await closeAssistant();
     if (!await evaluate(`${el(source)}.value === 'Rascunho durante a análise'`)) throw Error('A análise apagou o rascunho.');
     await openMenu();
@@ -215,8 +218,14 @@ ANALYSIS = CONVERSATION + r"""
         'Não ofereceu retomar a análise da conversa.');
     await click(menu + ' [data-continue]');
     await wait(`${card}?.textContent.includes('Agrupe os relatórios por projeto.')`, 'A proposta da análise não foi retomada.');
-    await message('Corrija a proposta para agrupar por cliente.');
-    await wait(`${card}?.textContent.includes('Agrupe os relatórios por cliente.')`, 'Não aplicou a correção na análise.');
+    const correction = 'Agrupe por cliente e encaminhe o original para financeiro+cedro@example.org.';
+    await message(correction);
+    await wait(`${card}?.textContent.includes('Agrupe os relatórios por cliente. Encaminhe o original para financeiro+cedro@example.org.')`,
+        'Não preservou o endereço na proposta corrigida.');
+    if (!await evaluate(`${transcript}.includes(${JSON.stringify(correction)}) &&
+        ${transcript}.includes('A proposta indica o destino financeiro+cedro@example.org.')`)) {
+        throw Error('O endereço foi alterado no diálogo.');
+    }
     await click(box + ' [data-approve]');
     await wait(`${transcript}?.includes('Alteração salva')`, 'Não confirmou a gravação.');
     await closeAssistant();
@@ -246,7 +255,8 @@ SELECTION = CONVERSATION + r"""
     await evaluate(`Array.from(document.querySelectorAll('${fromMessage}')).at(-1).click()`);
     const picker = '.memory-picker[open]';
     const checked = picker + ' [data-items] input:checked';
-    await wait(`${el(checked)}?.closest('label').textContent.includes('senhas')`, 'A ação não marcou a mensagem de origem.');
+    await wait(`${el(checked)}?.closest('label').textContent.includes('financeiro+cedro@example.org')`,
+        'A seleção não preservou a mensagem de origem e seu endereço.');
     await click(picker + ' .primary-button:not(.secondary-button)');
     await wait(`${transcript}?.includes('trecho selecionado') && !${el(box + ' [role=alert]')}.textContent`,
         'Referências a senhas e permissões bloquearam o ensino a partir da mensagem.');
@@ -289,7 +299,8 @@ def conversation_analysis(site, tmp_path, monkeypatch):
     for index in range(1, 27):
         question, reply = f"Confira o relatório {index}.", f"Relatório {index} conferido."
         if index == 26:
-            question = "Explique os campos de senhas e permissões nos relatórios. Indique ações proibidas sem autorização."
+            question = ("Explique os campos de senhas e permissões nos relatórios. Indique ações proibidas sem autorização. "
+                        "Envie para financeiro+cedro@example.org.")
             reply = "Conferência concluída."
         gateway.store.web_submit(owner, conversation, uuid4().hex, question)
         complete_turn(gateway, "web:" + conversation, reply)
@@ -316,10 +327,14 @@ def test_full_analysis_resume_refine_approve_and_analyze_only_new_messages(conve
         calls.append(payload)
         if len(calls) == 3:
             return {"reply": "Analisei os totais.", "lookup": "", "changes": []}
-        order = "projeto" if len(calls) == 1 else "cliente"
-        return {"reply": "Confira a proposta.", "lookup": "", "changes": [{
+        if len(calls) == 1:
+            reply, instruction = "Confira a proposta.", "Agrupe os relatórios por projeto."
+        else:
+            reply = "A proposta indica o destino financeiro+cedro@example.org."
+            instruction = "Agrupe os relatórios por cliente. Encaminhe o original para financeiro+cedro@example.org."
+        return {"reply": reply, "lookup": "", "changes": [{
             "action": "create", "scope": "project", "target": "", "applies_when": "Quando listar relatórios.",
-            "instruction": f"Agrupe os relatórios por {order}.", "keywords": ["listar", "relatórios", order]}]}
+            "instruction": instruction, "keywords": ["listar", "relatórios", "encaminhar"]}]}
 
     monkeypatch.setattr(assistant_model, "respond", respond)
     monkeypatch.setattr(gateway, "_wake_worker", lambda chat: complete_turn(gateway, chat, "Totais calculados."))
@@ -327,12 +342,15 @@ def test_full_analysis_resume_refine_approve_and_analyze_only_new_messages(conve
     full, correction, delta = calls
     assert len(full["context"]) == 52
     assert full["context"][0]["text"] == "Confira o relatório 1."
+    assert full["context"][-2]["text"].endswith("Envie para financeiro+cedro@example.org.")
     assert full["context"][-1]["text"] == "Conferência concluída."
+    assert "redacted" not in full["analysis"]
     assert correction["context"] == full["context"]
+    assert correction["dialogue"][-1]["text"] == "Agrupe por cliente e encaminhe o original para financeiro+cedro@example.org."
     assert correction["proposals"][0]["instruction"] == "Agrupe os relatórios por projeto."
     assert [m["text"] for m in delta["context"]] == ["Acrescente os totais do período.", "Totais calculados."]
     rule, = MemoryStore(tmp_path, project=project).list(10, 0)["instructions"]
-    assert rule["instruction"] == "Agrupe os relatórios por cliente."
+    assert rule["instruction"] == "Agrupe os relatórios por cliente. Encaminhe o original para financeiro+cedro@example.org."
     assert MemoryStore(tmp_path).list(10, 0)["total"] == 0
 
 
@@ -350,6 +368,7 @@ def test_mobile_memory_icon_and_selection_across_history_pages(conversation_anal
     selected, pages = calls
     assert len(selected) == 1
     assert "senhas e permissões" in selected[0]["text"]
+    assert "financeiro+cedro@example.org" in selected[0]["text"]
     assert [m["text"] for m in pages] == ["Confira o relatório 1.", "Conferência concluída."]
 
 

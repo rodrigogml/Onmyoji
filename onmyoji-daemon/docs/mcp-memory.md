@@ -31,7 +31,10 @@ A configuração inicial usa o modo Automático com revisão obrigatória. Em Au
 
 ## Processamento e revisão
 
-O Gateway exige aceite e término bem-sucedido. Usa o texto do operador Web ou proprietário no Telegram privado, a resposta final como contexto e uma seleção de regras aplicáveis. A análise automática pode usar duas entradas anteriores da última hora apenas como contexto. Uma evidência precisa ser um trecho literal de entrada nova. Grupos, notificações, eventos, contexto de terceiros, ferramentas e arquivos enviados ficam fora da coleta. Os filtros de padrões sensíveis reduzem o risco, mas não identificam todo dado confidencial. Use Isolado para conversas privadas.
+O Gateway exige aceite e término bem-sucedido. Usa o texto do operador Web ou proprietário no Telegram privado, a resposta final como contexto e uma seleção de regras aplicáveis. A análise automática pode usar duas entradas anteriores da última hora apenas como contexto. Uma evidência precisa ser um trecho literal de entrada nova. Grupos, notificações, eventos, contexto de terceiros, ferramentas e arquivos enviados ficam fora da coleta.
+
+> [!IMPORTANT]
+> Tanto o diálogo quanto a fila de aprendizado enviam ao modelo auxiliar o texto elegível sem mascarar valores nem rejeitar mensagens pelo conteúdo. E-mails, caminhos, identificadores e credenciais podem constar nas propostas, nas evidências e nas versões gravadas. O acesso continua limitado ao operador e aos escopos autorizados. Use o modo **Isolado** para excluir uma conversa do aprendizado e da consulta de regras.
 
 Somente notas de voz com transcrição disponível podem contribuir. Elas exigem revisão. A fila mantém o texto da transcrição até a conclusão, o descarte ou a limpeza de retenção de sete dias. A mesma retenção limita o conteúdo disponível no Telegram. O histórico Web continua sujeito à política do próprio canal. Uma proposta conserva um trecho de evidência até a decisão. A aprovação inclui o trecho no histórico da instrução. O descarte elimina o corpo da proposta.
 
@@ -69,7 +72,7 @@ O MCP e o App Server precisam estar habilitados para o diálogo. Em **Configura�
 
 Na Web, a ação `options` de `/api/conversations/learning` inclui a contagem e a última análise da conversa. A ação `messages` pagina prévias em grupos de 50, usando `before` para consultar as anteriores. A abertura de uma sessão aceita `analysis` com `full`, `since` ou `selection`. A seleção exige `message_ids`. Enviar apenas os IDs permite conversar sobre o trecho antes de pedir uma análise.
 
-O Gateway fixa a seleção por referência e confere novamente a autorização ao ler os textos. Inclui turnos concluídos e elegíveis mesmo se já passaram pela fila. Trata o histórico como material de referência e mascara padrões de credenciais sem rejeitar discussões sobre permissões. Em históricos extensos, o modelo lê lotes em ordem e reutiliza a síntese no diálogo. A máscara é heurística e pode deixar passar valores sensíveis.
+O Gateway fixa a seleção por referência e confere novamente a autorização ao ler os textos. Inclui turnos concluídos e elegíveis mesmo se já passaram pela fila. O histórico fornece contexto para a análise. Em históricos extensos, o modelo lê lotes em ordem e reutiliza uma síntese orientada a manter os valores exatos de cada instrução. Ao retomar um diálogo antigo com referências às mensagens, o Gateway descarta a síntese gerada com filtros e relê a origem na próxima interação. Se o único registro disponível contiver `[oculto]`, o operador precisa informar novamente o valor.
 
 Somente uma leitura completa ou incremental bem-sucedida avança a posição em `gateway_checkpoints`, inclusive quando não há sugestões. A posição pertence ao proprietário, projeto, geração da conversa e período de captura. Seleções, falhas e cancelamentos preservam a posição. O processamento interativo é independente da fila de extração.
 
