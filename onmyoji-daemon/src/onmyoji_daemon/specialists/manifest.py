@@ -44,10 +44,15 @@ class SpecialistInvocation:
     revision: str
     instructions: str
     contract: WorkContract | None
+    specialist_project_id: str | None = None
 
     def metadata(self) -> dict:
-        return {"specialist_id": self.specialist_id, "work_id": self.work_id, "name": self.name,
-                "version": self.version, "revision": self.revision}
+        # A ausência da origem mantém os contratos de sessões e metas globais anteriores.
+        fields = {"specialist_id": self.specialist_id, "work_id": self.work_id, "name": self.name,
+                  "version": self.version, "revision": self.revision}
+        if self.specialist_project_id is not None:
+            fields["specialist_project_id"] = self.specialist_project_id
+        return fields
 
 
 @dataclass(frozen=True)

@@ -200,6 +200,9 @@ function mountComposition({ root, signal, request, showStatus }) {
         else {
             scope[target.name] = target.value;
             if (target.name === 'project') Object.assign(scope, { conversation: '', query: '' });
+            if (['project', 'conversation'].includes(target.name) && scope.participant?.startsWith('project:')) {
+                scope.participant = '';
+            }
         }
         void load();
     }, { signal });

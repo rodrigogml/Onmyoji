@@ -22,7 +22,8 @@ from .telegram_thread_lifecycle import migrate_telegram_thread_lifecycle
 from .telegram_user_schema import migrate_telegram_users
 from .web_conversations.attachments import DEFAULT_ATTACHMENT_BATCH, migrate_web_attachments
 from .web_conversations.projects import (
-    WebProjectRepository, migrate_project_icon_collection, migrate_project_icons, migrate_project_options, migrate_web_projects,
+    WebProjectRepository, migrate_project_icon_collection, migrate_project_icons, migrate_project_options,
+    migrate_project_specialists, migrate_web_projects,
 )
 from .web_conversations.repository import (
     OMITTED, ExecutionOptions, SkillSelection, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
@@ -32,7 +33,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 41
+SCHEMA_VERSION = 42
 
 # Uma ação explícita de meta tem sua própria retomada e não consome a fila pausada.
 _QUEUE_READY = """NOT EXISTS (
@@ -291,6 +292,10 @@ class GatewayStore:
             if version <= 40:
                 migrate_project_icon_collection(self.db, max_icon=206)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (41,?)", (time.time(),))
+
+            if version <= 41:
+                migrate_project_specialists(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (42,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -618,10 +623,12 @@ class GatewayStore:
     def web_catalog(self, owner: str, *, q: str = "", cursor: str | None = None, limit: int = 50,
                     archived: bool = False, project: str | None = None, pinned: bool = False,
                     project_archived: bool = False, event_type: str | None = None,
-                    specialist_id: str | None = None, has_specialist: bool | None = None) -> dict[str, Any]:
+                    specialist_id: str | None = None, specialist_project_id: str | None = None,
+                    has_specialist: bool | None = None) -> dict[str, Any]:
         return self.web.catalog(owner, q=q, cursor=cursor, limit=limit, archived=archived, project=project,
                                 pinned=pinned, project_archived=project_archived, event_type=event_type,
-                                specialist_id=specialist_id, has_specialist=has_specialist)
+                                specialist_id=specialist_id, specialist_project_id=specialist_project_id,
+                                has_specialist=has_specialist)
 
     def web_update_preferences(self, owner: str, conversation: str, *, revision: int,
                                title: str | None = None, pinned: bool | None = None, model: object = OMITTED,
@@ -653,7 +660,7 @@ class GatewayStore:
                    skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
                    suggest_title: bool = False, block_reply: dict | None = None,
                    attachment_count_limit: int | None = None, planning: bool = False,
-                   planning_available: bool = True, specialist_id: str | None = None,
+                   planning_available: bool = True, specialist_id: str | None = None, specialist_project_id: str | None = None,
                    work_id: str | None = None, continue_from_message_id: str | None = None,
                    specialist_prompt: bool = False, resolve_specialist: SpecialistResolver | None = None) -> dict[str, Any]:
         return self.web.submit(owner, conversation, client_message_id, text, limit=limit, global_limit=global_limit,
@@ -662,7 +669,8 @@ class GatewayStore:
                                skill_ids=skill_ids, resolve_skills=resolve_skills, suggest_title=suggest_title,
                                block_reply=block_reply, attachment_count_limit=attachment_count_limit,
                                planning=planning, planning_available=planning_available, specialist_id=specialist_id,
-                               work_id=work_id, continue_from_message_id=continue_from_message_id,
+                               specialist_project_id=specialist_project_id, work_id=work_id,
+                               continue_from_message_id=continue_from_message_id,
                                specialist_prompt=specialist_prompt, resolve_specialist=resolve_specialist)
 
     def web_turn_attachments(self, conversation: str, generation: int, inbox: str,

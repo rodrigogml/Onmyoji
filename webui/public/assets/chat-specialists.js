@@ -4,7 +4,30 @@ const fold = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerC
 const matches = (person, query) => fold(person.name + ' ' + person.specialist_id).includes(fold(query));
 const typeName = type => ({production: 'Produção', audit: 'Auditoria'})[type] || type;
 const category = person => person.category || 'Sem categoria';
-const participantLabel = (person, workId) => workId ? person + ' · ' + workId : person;
+const samePerson = (a, b) => a?.specialist_id === b?.specialist_id && a?.specialist_project_id === b?.specialist_project_id;
+
+export const sameSpecialist = (a, b) => samePerson(a, b) && a?.work_id === b?.work_id;
+
+export function specialistName(person, showGlobal = false) {
+    return person.name + (person.specialist_project_id ? ' · Projeto' : showGlobal ? ' · Global' : '');
+}
+
+export function specialistLabel(person, showGlobal = false) {
+    return [specialistName(person, showGlobal), person.work_id].filter(Boolean).join(' · ');
+}
+
+export function specialistSelection(person) {
+    const fields = {specialist_id: person.specialist_id};
+    if (person.specialist_project_id) fields.specialist_project_id = person.specialist_project_id;
+    if (person.work_id != null) fields.work_id = person.work_id;
+    return fields;
+}
+
+function draftTarget(person, workId) {
+    const target = {specialist_id: person.specialist_id, name: person.name, work_id: workId ?? null};
+    if (person.specialist_project_id) target.specialist_project_id = person.specialist_project_id;
+    return target;
+}
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -25,15 +48,13 @@ export function specialistFields(thread) {
     const target = state?.target;
     if (!target) return state?.retained ? {specialist_prompt: true} : {};
     if (target.continue_from_message_id) return {continue_from_message_id: target.continue_from_message_id};
-    return target.work_id == null ? {specialist_id: target.specialist_id}
-        : {specialist_id: target.specialist_id, work_id: target.work_id};
+    return specialistSelection(target);
 }
 
 export function afterSpecialistSend(thread) {
     const state = thread.specialistDraft;
     if (!state?.target) return null;
-    const {specialist_id, work_id, name} = state.target;
-    return {target: {specialist_id, work_id, name}};
+    return {target: draftTarget(state.target, state.target.work_id)};
 }
 
 export function specialistMention(text, caret) {
@@ -64,7 +85,7 @@ export function updateSpecialistPrompt(thread, text) {
     }
 }
 
-export function bindChatSpecialists(chat, {input, request, activeThread, changeFilter, changed, profilesChanged, preserveSkills, refreshMention}) {
+export function bindChatSpecialists(chat, {input, request, activeThread, projects, changeFilter, changed, profilesChanged, preserveSkills, refreshMention}) {
     const find = key => chat.querySelector('[data-specialist-' + key + ']');
     const button = find('open');
     const dialog = find('dialog');
@@ -82,6 +103,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
     const withoutWork = find('without-work');
     const warning = find('warning');
     const sections = ['current', 'gallery', 'works', 'confirm-remove', 'recover'];
+    let scope;
     let people = [];
     let enabled = false;
     let loaded = false;
@@ -93,7 +115,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
     let profiles = '';
 
     function lookup(target) {
-        return people.find(item => item.specialist_id === target?.specialist_id);
+        return people.find(item => samePerson(item, target));
     }
 
     function portrait(person) {
@@ -109,18 +131,25 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
             image.alt = '';
             image.loading = 'lazy';
             image.onerror = () => { avatar.textContent = initials; };
+            const params = new URLSearchParams();
+            if (person.specialist_project_id) params.set('project_id', person.specialist_project_id);
+            if (revision) params.set('v', revision);
             image.src = '/api/specialists/' + encodeURIComponent(person.specialist_id) + '/profile'
-                + (revision ? '?v=' + encodeURIComponent(revision) : '');
+                + (params.size ? '?' + params : '');
             avatar.append(image);
         }
         return avatar;
     }
 
     function key(person) {
-        return person ? [person.specialist_id, person.name, lookup(person)?.profile_revision, loaded].join('|') : '';
+        return person ? [person.specialist_id, person.specialist_project_id, person.name, lookup(person)?.profile_revision, loaded].join('|') : '';
     }
 
     function sync(thread) {
+        if (scope !== projects.specialistScope(thread.record.project_id)) {
+            void load();
+            refreshMention();
+        }
         if (panel && panel.owner !== thread) dialog.close();
         const state = thread.specialistDraft;
         const target = state?.target;
@@ -130,7 +159,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         button.hidden = !enabled && !target;
         button.disabled = input.disabled || input.readOnly;
         const name = person?.name || target?.name;
-        const label = target ? (unavailable ? 'Indisponível · ' : '') + participantLabel(name, target.work_id) : 'Especialistas';
+        const label = target ? (unavailable ? 'Indisponível · ' : '') + specialistLabel({...target, name}, Boolean(thread.record.project_id)) : 'Especialistas';
         const notification = target ? (target.continue_from_message_id ? 'Continuar com ' : 'Para ') + label : '';
         if (destination.textContent !== notification) destination.textContent = notification;
         button.title = label + (target?.continue_from_message_id ? ' · Continuação' : '');
@@ -153,10 +182,23 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
     }
 
     function load(force = false) {
+        const project = activeThread().record.project_id;
+        const nextScope = projects.specialistScope(project);
+        if (nextScope !== scope) {
+            if (dialog.open) dialog.close();
+            scope = nextScope;
+            pending = null;
+            people = [];
+            profiles = '';
+            loaded = failed = false;
+            expires = 0;
+        }
         if (pending) return pending;
         if (!force && Date.now() < expires) return Promise.resolve();
-        pending = request('/api/specialists', undefined, 'GET', {timeoutMs: 20000, priority: 'low'})
+        const path = '/api/specialists' + (project ? '?project_id=' + encodeURIComponent(project) : '');
+        const loading = request(path, undefined, 'GET', {timeoutMs: 20000, priority: 'low'})
             .then(data => {
+                if (pending !== loading) return;
                 if (typeof data.enabled !== 'boolean' || !Array.isArray(data.specialists)) throw new Error('invalid_catalogue');
                 const changed = enabled !== data.enabled;
                 people = data.specialists;
@@ -165,20 +207,24 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
                 failed = false;
                 expires = Date.now() + 30000;
                 sync(activeThread());
-                if (changed) refreshMention();
-                const revisions = JSON.stringify(people.map(person => [person.specialist_id, person.profile_revision]));
+                const revisions = JSON.stringify(people.map(person => [
+                    person.specialist_id, person.specialist_project_id, person.revision, person.profile_revision,
+                ]));
                 if (profiles !== revisions) profilesChanged();
+                if (changed || profiles !== revisions) refreshMention();
                 profiles = revisions;
             }).catch(() => {
+                if (pending !== loading) return;
                 failed = true;
                 expires = Date.now() + 5000;
-            }).finally(() => { pending = null; });
-        return pending;
+            }).finally(() => { if (pending === loading) pending = null; });
+        pending = loading;
+        return loading;
     }
 
     function bio(person, workCount) {
         const detail = element('span', null, 'specialist-detail');
-        detail.append(element('strong', person.name), element('small',
+        detail.append(element('strong', specialistName(person, Boolean(activeThread().record.project_id))), element('small',
             category(person) + (workCount === undefined ? ' · ' + person.specialist_id
                 : ' · ' + workCount + (workCount === 1 ? ' trabalho' : ' trabalhos'))));
         if (person.description) detail.append(element('span', person.description));
@@ -208,6 +254,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
                 showWorks(person, compatible(person));
             }, 'specialist-card');
             control.dataset.specialistCard = person.specialist_id;
+            if (person.specialist_project_id) control.dataset.specialistProject = person.specialist_project_id;
             control.append(...bio(person, compatible(person).length));
             return control;
         }));
@@ -345,7 +392,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         }
         if (value !== input.value) preserveSkills(owner, value);
         const previous = JSON.stringify(specialistFields(owner));
-        const target = person ? {specialist_id: person.specialist_id, name: person.name, work_id: work?.work_id ?? null} : null;
+        const target = person ? draftTarget(person, work?.work_id) : null;
         owner.specialistDraft = target ? {target, block, start:value.length, retained} : retained ? {retained:true} : null;
         if (dialog.open) dialog.close();
         if (text !== owner.draft || previous !== JSON.stringify(specialistFields(owner))) changed(owner);
@@ -376,16 +423,18 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         setSelection(owner, remove ? null : person, value, {work: useWork ? panel.work : null, erase});
     }
 
-    function confirmRecovery(owner, target) {
+    function confirmRecovery(owner, target, contextChanged) {
         const selected = owner.specialistDraft?.target;
-        if (selected?.specialist_id === target?.specialist_id && selected?.work_id === target?.work_id) return true;
+        if (!contextChanged && sameSpecialist(selected, target)) return true;
         if (owner !== activeThread() || dialog.open) return false;
         const context = {owner, text: input.value, confirmed: false};
         panel = context;
-        stage('recover', 'Trocar destinatário?', 'Trocar e recuperar');
-        const name = target ? participantLabel(target.name, target.work_id) : chat.dataset.chatAgent;
-        find('recover-description').textContent = 'Ao recuperar esta mensagem, você seleciona ' + name
-            + ' para os próximos envios nesta conversa.';
+        stage('recover', contextChanged ? 'O diretório do projeto mudou' : 'Trocar destinatário?',
+            contextChanged ? 'Recuperar para editar' : 'Trocar e recuperar');
+        const name = target ? specialistLabel(target, Boolean(owner.record.project_id)) : chat.dataset.chatAgent;
+        find('recover-description').textContent = (contextChanged
+            ? 'O reenvio usará a pasta atual do projeto e seus especialistas. ' : '')
+            + 'Ao recuperar esta mensagem, você seleciona ' + name + ' para os próximos envios nesta conversa.';
         dialog.showModal();
         find('close').focus();
         return new Promise(resolve => dialog.addEventListener('close', () => resolve(context.confirmed), {once:true}));
@@ -433,17 +482,26 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         close() { if (dialog.open) dialog.close(); },
         get filtering() { return Boolean(filter.value); },
         addFilters(params) {
-            if (filter.value.startsWith('id:')) params.set('specialist_id', filter.value.slice(3));
-            else if (filter.value) params.set('has_specialist', String(filter.value === 'with'));
+            if (filter.value.startsWith('id:')) {
+                const [, id, project] = filter.value.split(':');
+                params.set('specialist_id', id);
+                if (project) params.set('specialist_project_id', project);
+            } else if (filter.value) params.set('has_specialist', String(filter.value === 'with'));
         },
         participants(items = []) {
-            const encoded = JSON.stringify(items.map(item => [item.specialist_id, item.name]));
+            const entries = items.map(person => {
+                const project = person.specialist_project_id;
+                const source = project ? 'Projeto ' + (projects.name(project) || project) : 'Global';
+                return [person.name + ' · ' + source, 'id:' + person.specialist_id + (project ? ':' + project : '')];
+            });
+            const encoded = JSON.stringify(entries);
             if (knownParticipants === encoded) return;
             knownParticipants = encoded;
             const selected = filter.value;
+            const label = filter.selectedOptions[0]?.textContent;
             filter.options.length = 3;
-            for (const person of items) filter.add(new Option(person.name, 'id:' + person.specialist_id));
-            if (selected && ![...filter.options].some(option => option.value === selected)) filter.add(new Option(selected.slice(3), selected));
+            for (const [name, id] of entries) filter.add(new Option(name, id));
+            if (selected && ![...filter.options].some(option => option.value === selected)) filter.add(new Option(label, selected));
             filter.value = selected;
             find('filter-label').hidden = !enabled && !selected && !items.length;
         },
@@ -471,7 +529,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
                 holder.replaceChildren(portrait(person));
             }
             const byline = entry.node.querySelector('.chat-message-meta strong');
-            const text = (assistant ? '' : 'Você → ') + participantLabel(person.name, person.work_id);
+            const text = (assistant ? '' : 'Você → ') + specialistLabel(person, Boolean(activeThread().record.project_id));
             if (byline.textContent !== text) byline.textContent = text;
         },
         activity(node, person) {
@@ -480,7 +538,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
             if (holder.dataset.key === key(person)) return;
             holder.dataset.key = key(person);
             holder.replaceChildren(portrait(person));
-            node.querySelector('summary span').textContent = 'Log do Trabalho · ' + person.name;
+            node.querySelector('summary span').textContent = 'Log do Trabalho · ' + specialistName(person, Boolean(activeThread().record.project_id));
         },
     };
 }

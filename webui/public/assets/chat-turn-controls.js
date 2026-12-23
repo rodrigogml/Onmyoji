@@ -1,3 +1,5 @@
+import { specialistName } from './chat-specialists.js';
+
 /** A interrupção e a pausa pertencem à conversa observada, inclusive ao trocar de aba. */
 export function bindTurnControls(chat, { active, request, conversationEndpoint, sync, refresh, feedback, goals }) {
     const stop = chat.querySelector('[data-chat-stop]');
@@ -62,7 +64,7 @@ export function bindTurnControls(chat, { active, request, conversationEndpoint, 
         const options = picker.options;
         for (const [index, message] of items.entries()) {
             const text = message.text.trim() || (message.attachments?.length === 1 ? '1 anexo' : message.attachments?.length + ' anexos');
-            const recipient = message.specialist ? 'Para ' + message.specialist.name + ' · ' : '';
+            const recipient = message.specialist ? 'Para ' + specialistName(message.specialist, Boolean(thread.record.project_id)) + ' · ' : '';
             const label = (index + 1) + '. ' + recipient + text.slice(0, 120).replace(/\s+/g, ' ') + (text.length > 120 ? '…' : '');
             if (options[index]?.value !== message.id || options[index]?.label !== label) {
                 options[index] = new Option(label, message.id);
@@ -88,7 +90,7 @@ export function bindTurnControls(chat, { active, request, conversationEndpoint, 
         const notice = busy === 'resume-queue' ? 'Retomando fila…'
             : unavailable?.specialist_error === 'specialist_session_failure'
             ? 'Falha ao preparar a sessão. A mensagem continua na fila.' : unavailable
-            ? (unavailable.specialist?.name || 'Especialista') + ' indisponível. Edite ou descarte a mensagem.' : 'Fila pausada';
+            ? (unavailable.specialist ? specialistName(unavailable.specialist, Boolean(thread.record.project_id)) : 'Especialista') + ' indisponível. Edite ou descarte a mensagem.' : 'Fila pausada';
         const resumeText = unavailable ? 'Tentar novamente' : 'Retomar fila';
         if (resume.textContent !== resumeText) resume.textContent = resumeText;
         if (pauseStatus.textContent !== notice) pauseStatus.textContent = notice;

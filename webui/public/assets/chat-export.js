@@ -1,4 +1,5 @@
 import { notifyChat } from './chat-notifications.js';
+import { specialistLabel } from './chat-specialists.js';
 
 const turnFailures = new Map(Object.entries({
     credits_exhausted: ['Créditos do Codex esgotados',
@@ -124,10 +125,10 @@ function formatBlock(block, files) {
     return file ? `- ${label} ${inline(file.name)}${block.caption ? ` · ${inline(block.caption)}` : ''}` : inline(block.caption);
 }
 
-function formatMessage(message, agent) {
+function formatMessage(message, agent, showGlobal) {
     const { role, created_at: created, attachments = [], blocks = [], activity = [], turn_details: details } = message;
     const time = timestamp(created);
-    const author = message.specialist ? [message.specialist.name, message.specialist.work_id].filter(Boolean).join(' · ') : agent;
+    const author = message.specialist ? specialistLabel(message.specialist, showGlobal) : agent;
     const sender = role === 'model_change' ? 'Preferências de execução' : role === 'assistant' ? author
         : message.specialist ? 'Você → ' + author : 'Você';
     const sections = [`## ${inline(sender)}${time ? ` · ${time}` : ''}`];
@@ -193,7 +194,8 @@ export function bindConversationExport(chat, openConversation) {
             const conversation = await openConversation();
             if (!conversation) return;
             const { title, messages } = conversation;
-            const lines = [`# ${inline(title) || 'Conversa'}`, ...messages.map(message => formatMessage(message, chat.dataset.chatAgent || 'Agente'))];
+            const showGlobal = messages.some(message => message.specialist?.specialist_project_id);
+            const lines = [`# ${inline(title) || 'Conversa'}`, ...messages.map(message => formatMessage(message, chat.dataset.chatAgent || 'Agente', showGlobal))];
             const documentUrl = URL.createObjectURL(new Blob([lines.join('\n\n') + '\n'], { type: 'text/markdown;charset=utf-8' }));
             const download = document.createElement('a');
             const name = title.replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').trim().slice(0, 100).replace(/[. ]+$/g, '');

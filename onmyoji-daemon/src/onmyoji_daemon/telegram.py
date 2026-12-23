@@ -1368,12 +1368,21 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             raise CodexProtocolError("O destino do diretório admitido para este trabalho mudou.", kind="not_sent")
         return workspace
 
-    def _resolve_web_specialist(self, selection):
-        from .specialists import SpecialistCatalog
+    def _resolve_web_specialist(self, selection, project=None):
+        """Usa a raiz admitida pela fila, mas relê o pacote a cada chamada."""
+        from .specialists import SpecialistCatalog, SpecialistError
 
         server = getattr(getattr(self, "_web_conversations", None), "server", None)
         catalog = getattr(server, "specialists", None) or SpecialistCatalog(self.settings.root)
-        return catalog.resolve(selection["specialist_id"], selection.get("work_id"))
+        if "specialist_project_id" not in selection:
+            return catalog.resolve(selection["specialist_id"], selection.get("work_id"))
+        if not project or selection["specialist_project_id"] != project["id"]:
+            raise SpecialistError("specialist_unavailable", "O especialista não pertence ao projeto da conversa.")
+        try:
+            self._web_run_workspace(project)
+        except CodexProtocolError as error:
+            raise SpecialistError("specialist_unavailable", "O diretório original do projeto está indisponível.") from error
+        return catalog.resolve(selection["specialist_id"], selection.get("work_id"), project)
 
     def _web_instruction_bundle(self, conversation: str, project: dict | None, instructions: str | None, *, specialist=None):
         tasks = getattr(getattr(getattr(self, "_web_conversations", None), "server", None), "tasks", None)

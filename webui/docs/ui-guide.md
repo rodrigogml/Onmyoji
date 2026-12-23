@@ -175,6 +175,11 @@ Em **Permissões de execução**, selecione o sandbox e a política de aprovaç�
 
 Abra **Projetos** no menu principal para gerenciar os projetos. Cada projeto pode herdar a pasta da instância ou usar uma pasta local acessível ao daemon. **Verificar diretório** mostra o caminho e o modo de acesso do Codex. A conta do daemon precisa ter acesso à pasta e, se o modo permitir escrita, permissão para criar arquivos e subpastas. Alterar a pasta vale para os próximos trabalhos das conversas vinculadas. O histórico continua no mesmo projeto.
 
+Ao criar ou editar um projeto, use **Pasta de especialistas** para informar uma subpasta do diretório de trabalho ou procurá-la pelo ícone de pasta. Por exemplo, use `equipe/especialistas` para incluir o pacote `equipe/especialistas/Arquitetura/revisor/specialist.toml` na categoria **Arquitetura**. Clique em **Verificar pasta** para conferir os pacotes antes de salvar. Deixe o campo vazio para usar apenas os especialistas globais.
+
+> [!IMPORTANT]
+> A pasta acompanha automaticamente o diretório de trabalho, inclusive quando ele é herdado. Mensagens já enfileiradas usam o diretório do envio e leem as instruções atuais daquela origem. Se ela estiver indisponível, a fila pausa. Restaure a pasta para retomar ou recupere a mensagem para reenviar no contexto atual.
+
 O compasso identifica **Projetos** no menu principal. Na lista de conversas, use a seta ao lado do total para recolher ou expandir cada seção.
 
 Abra **Notas** no menu principal para criar páginas e subpáginas, organizar a biblioteca e consultar versões. [Guia de Notas](notes.md)
@@ -277,7 +282,9 @@ Para extrair sugestões em segundo plano, use **Fila de aprendizado → Analisar
 
 ## Chamar um especialista
 
-Em **Configurações › Geral › Especialistas**, abra **Catálogo de Especialistas** e marque **Habilitar especialistas nas conversas Web**. Selecione a pasta, use **Adicionar pasta** e **Salvar configurações**. **Verificar** mostra os pacotes encontrados sem salvar a ativação. A [integração com o BigHeads](../../onmyoji-daemon/docs/especialistas-web.md) explica as permissões, os contratos e a atualização das instruções.
+Em **Configurações › Geral › Especialistas**, abra **Catálogo de Especialistas** e marque **Habilitar especialistas nas conversas Web**. Para oferecer especialistas em todas as conversas, selecione uma pasta global e use **Adicionar pasta**. Clique em **Salvar configurações** mesmo se usar apenas pastas de projeto. Desligar o controle impede chamadas das duas origens. **Verificar** mostra os pacotes encontrados sem salvar a ativação. A [integração com o BigHeads](../../onmyoji-daemon/docs/especialistas-web.md) explica as permissões, os contratos e a atualização das instruções.
+
+O catálogo da conversa reúne os especialistas globais e os do projeto selecionado. Quando o mesmo identificador existe em pacotes distintos, confira a origem **Global** ou **Projeto** antes de escolher. O filtro de participantes também distingue as origens.
 
 Em um chat novo ou existente, digite `@` e parte do nome. Clique em uma sugestão ou pressione Enter para ativar o especialista sem trabalho. O atalho remove só o trecho da busca e mantém o cursor nesse ponto. Para usar um modelo depois, clique no retrato e em **Escolher trabalho**.
 

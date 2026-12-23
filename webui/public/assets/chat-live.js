@@ -7,7 +7,7 @@ import { bindExecutionTimers, executionClock } from './chat-execution-time.js';
 import { bindLearning } from './chat-learning.js';
 import { bindPlanningQuestions } from './chat-planning.js';
 import { bindChatSkills } from './chat-skills.js';
-import { afterSpecialistSend, bindChatSpecialists, specialistFields, updateSpecialistPrompt } from './chat-specialists.js';
+import { afterSpecialistSend, bindChatSpecialists, sameSpecialist, specialistFields, specialistName, updateSpecialistPrompt } from './chat-specialists.js';
 import { bindChatProjects } from './chat-projects.js';
 import { bindChatBrowser } from './browser-viewer.js';
 import { bindThreadSwipe } from './chat-swipe.js';
@@ -294,8 +294,8 @@ export function initializeChat(chat) {
     const extensionsLoading = new Map();
     let extensionsExpiry = 0;
     const specialists = bindChatSpecialists(chat, {
-        input, request, activeThread:composerThread, changeFilter:changeProjectFilter,
-        refreshMention: () => skills.refresh(),
+        input, request, projects, activeThread:composerThread, changeFilter:changeProjectFilter,
+        refreshMention: () => skills.refreshMention(),
         preserveSkills: (thread, text) => skills.preserve(thread, text),
         changed(thread) {
             forgetAttempt(thread);
@@ -642,7 +642,7 @@ export function initializeChat(chat) {
         if (queued) {
             const [firstLine, ...remaining] = queued.text.split(/\r?\n/);
             const count = queued.attachments?.length ?? 0;
-            const recipient = queued.specialist ? 'Para ' + queued.specialist.name + ' · ' : '';
+            const recipient = queued.specialist ? 'Para ' + specialistName(queued.specialist, Boolean(thread.record.project_id)) + ' · ' : '';
             const preview = recipient + (firstLine ? firstLine + (remaining.length ? '…' : '')
                 : count === 1 ? '1 anexo' : `${count} anexos`);
             if (queuePreview.textContent !== preview) queuePreview.textContent = preview;
@@ -653,8 +653,7 @@ export function initializeChat(chat) {
 
         const last = thread?.composerStatus;
         const currentRecipient = thread?.turnControl ? thread.turnControl.specialist : last?.specialist;
-        const sameRecipient = queued?.specialist?.specialist_id === currentRecipient?.specialist_id
-            && queued?.specialist?.work_id === currentRecipient?.work_id;
+        const sameRecipient = sameSpecialist(queued?.specialist, currentRecipient);
         const canRedirect = Boolean(queued) && !thread.queuePaused && !thread.turnRequest
             && sameRecipient && Boolean(queued.planning) === Boolean(last?.planning);
         redirectQueued.disabled = !canRedirect;
@@ -668,7 +667,7 @@ export function initializeChat(chat) {
         composerStatus.hidden = !label;
         composerStatus.dataset.state = label ? (states[state] ? state : voice) : '';
         const executing = label === states.running;
-        const attributedLabel = executing && currentRecipient ? currentRecipient.name + ' · ' + label : label;
+        const attributedLabel = executing && currentRecipient ? specialistName(currentRecipient, Boolean(thread.record.project_id)) + ' · ' + label : label;
         composerStatus.toggleAttribute('data-specialist-running', Boolean(executing && currentRecipient));
         if (composerStatusLabel.textContent !== attributedLabel) composerStatusLabel.textContent = attributedLabel;
         composerStatusLabel.toggleAttribute('data-chat-context-active', executing);
@@ -1157,7 +1156,9 @@ export function initializeChat(chat) {
         if (previous?.sequence === message.sequence && previous?.created_at === message.created_at
             && previous?.state === message.state && previous?.text === message.text
             && previous?.planning === message.planning
+            && sameSpecialist(previous?.specialist, message.specialist)
             && previous?.specialist?.revision === message.specialist?.revision
+            && previous?.specialist_context_changed === message.specialist_context_changed
             && previous?.specialist_error === message.specialist_error
             && previous?.failure_code === message.failure_code && previous?.voice_state === message.voice_state
             && previous?.queue_revision === message.queue_revision && previous?.queue_routing === message.queue_routing
@@ -1583,6 +1584,7 @@ export function initializeChat(chat) {
         const wanted = preserve ? Math.max(cataloguePageSize, catalogueIds.size) : cataloguePageSize;
         let cursor = append ? catalogueCursor : null;
         const choices = [];
+        let participants;
         const projectList = projects.load();
         const filter = projects.filterValue;
         const eventType = projects.eventTypeFilter;
@@ -1605,7 +1607,7 @@ export function initializeChat(chat) {
                 const page = await request(`/api/conversations?${params}`);
                 if (requestNumber !== catalogueRequest) return;
                 if (page.specialists_enabled === true) specialists.activate();
-                specialists.participants(page.participants);
+                participants = page.participants;
                 if (typeof page.planning_available === 'boolean') planningAvailable = page.planning_available;
                 choices.push(...page.conversations);
                 if (page.next_cursor === cursor) break;
@@ -1613,6 +1615,7 @@ export function initializeChat(chat) {
             } while (preserve && !append && cursor && choices.length < wanted);
             await projectList;
             if (requestNumber !== catalogueRequest) return;
+            specialists.participants(participants);
             const defaultProject = projects.defaultProject();
             if (defaultProject) void attachments.restoreDraft(draftFor(defaultProject))?.then(syncControls);
             if (!append) catalogueIds = new Set();
@@ -2315,7 +2318,14 @@ export function initializeChat(chat) {
         }
         syncControls();
         try {
-            if (!await specialists.confirmRecovery(thread, message.specialist)) return;
+            let contextChanged = false;
+            if (queued && message.specialist?.specialist_project_id) {
+                const {message: latest} = await request(endpoint(thread) + '/' + encodeURIComponent(message.id));
+                if (!validMessage(latest) || latest.queue_revision !== message.queue_revision
+                    || !sameSpecialist(latest.specialist, message.specialist)) throw new RequestError(409, 'revision_conflict');
+                contextChanged = latest.specialist_context_changed;
+            }
+            if (!await specialists.confirmRecovery(thread, message.specialist, contextChanged)) return;
             if (thread.deleted || thread.record.archived || thread !== active) return;
             if (queued || message.attachments?.length) {
                 setSendFeedback(thread, queued ? 'Preparando a edição da mensagem…' : 'Recuperando os anexos da mensagem…',

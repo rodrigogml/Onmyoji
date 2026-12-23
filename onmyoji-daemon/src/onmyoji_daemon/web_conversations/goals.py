@@ -54,7 +54,9 @@ def public_goal(value, specialist=None):
         return None
     goal = {"objective": objective[:MAX_OBJECTIVE], "status": status, "revision": goal_revision(value)}
     if specialist:
-        goal["specialist"] = {key: specialist[key] for key in ("specialist_id", "work_id", "name", "version", "revision")}
+        goal["specialist"] = {key: specialist[key] for key in
+                              ("specialist_id", "specialist_project_id", "work_id", "name", "version", "revision")
+                              if key in specialist}
     for source, target in (("tokensUsed", "tokens_used"), ("tokenBudget", "token_budget"),
                            ("timeUsedSeconds", "time_used_seconds"), ("updatedAt", "updated_at")):
         number = value.get(source)
@@ -155,16 +157,20 @@ class WebConversationGoals:
     def submit(self, owner, conversation, fields, *, resolve_options):
         action = fields.get("action")
         if not isinstance(action, str) or action not in GOAL_ACTIONS or fields.keys() - {
-            "action", "objective", "expected_revision", "confirm", "specialist_id", "work_id",
+            "action", "objective", "expected_revision", "confirm", "specialist_id", "specialist_project_id", "work_id",
         }:
             raise WebConversationError("invalid_request", "Comando de meta inválido.")
         selection = None
-        if "specialist_id" in fields or "work_id" in fields:
+        if fields.keys() & {"specialist_id", "specialist_project_id", "work_id"}:
             specialist_id, work_id = fields.get("specialist_id"), fields.get("work_id")
             if (action != "set" or not isinstance(specialist_id, str) or not specialist_id.strip()
                     or work_id is not None and (not isinstance(work_id, str) or not work_id.strip())):
                 raise WebConversationError("invalid_request", "Ao definir a meta, informe o especialista e, se quiser, o trabalho.")
             selection = {"specialist_id": specialist_id, "work_id": work_id}
+            if "specialist_project_id" in fields:
+                if not isinstance(fields["specialist_project_id"], str) or not fields["specialist_project_id"]:
+                    raise WebConversationError("invalid_request", "Origem de especialista inválida.")
+                selection["specialist_project_id"] = fields["specialist_project_id"]
         objective = fields.get("objective")
         if action in ("set", "edit"):
             if not isinstance(objective, str):
@@ -185,13 +191,15 @@ class WebConversationGoals:
             gateway.store.web._owned(owner, conversation)
         if not self.available():
             raise WebConversationError("goal_unavailable", "O executável atual não oferece metas.")
+        project = gateway.store.web.conversation_project(owner, conversation) if "specialist_project_id" in fields else None
         try:
-            specialist = gateway._resolve_web_specialist(selection).metadata() if selection else None
+            specialist = gateway._resolve_web_specialist(selection, project).metadata() if selection else None
         except SpecialistError as error:
             raise WebConversationError("specialist_unavailable", str(error)) from error
         result = gateway.web_goal_admit(
             owner, conversation, "start" if action == "set" else action, objective, expected, confirm,
             resolve_options=resolve_options, **({"specialist": specialist} if specialist else {}),
+            **({"expected_project": project} if project else {}),
         )
         if "goal" in result:
             result["goal"] = public_goal(result["goal"], result.pop("specialist", None))

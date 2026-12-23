@@ -9,10 +9,10 @@ declare(strict_types=1);
                     <span>Habilitar especialistas nas conversas Web</span>
                     <input type="checkbox" role="switch" name="enabled">
                 </label>
-                <p>Escolha uma ou mais pastas locais que contenham especialistas, diretamente ou agrupados por categoria.</p>
+                <p>As pastas globais são opcionais. Para usar especialistas apenas em determinados projetos, configure a pasta em cada projeto e mantenha este controle ativado.</p>
                 <p class="execution-warning">Use somente pastas confiáveis. Os arquivos dos especialistas fornecem instruções de desenvolvedor ao Codex.</p>
                 <ul data-specialist-roots></ul>
-                <label for="specialist-source">Pasta do catálogo no servidor</label>
+                <label for="specialist-source">Pasta do catálogo global no servidor</label>
                 <div class="form-field projects-workspace-controls">
                     <input type="text" id="specialist-source" name="path" maxlength="4096" spellcheck="false" autocomplete="off">
                     <button type="button" data-specialist-browse class="primary-button secondary-button catalog-icon-button"
@@ -25,7 +25,7 @@ declare(strict_types=1);
                 </div>
             </div>
         <?php }); ?>
-        <?php $renderContentPanel('specialist-catalog', 'agent', 'Diagnóstico do catálogo', static function (): void { ?>
+        <?php $renderContentPanel('specialist-catalog', 'agent', 'Diagnóstico do catálogo global', static function (): void { ?>
             <div class="specialist-fields">
                 <strong data-specialist-totals></strong>
                 <p data-specialist-updated></p>

@@ -458,7 +458,7 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
                 from ..specialists import SpecialistError
 
                 try:
-                    invocation = self._resolve_web_specialist(context["specialist"])
+                    invocation = self._resolve_web_specialist(context["specialist"], context.get("web_project"))
                 except SpecialistError:
                     if "web_goal" in context:
                         from ..web_conversations.repository import WebConversationError
@@ -666,13 +666,14 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
                 if "specialist" in context:
                     from ..specialists import SpecialistError
                     try:
-                        context["specialist"].update(self._resolve_web_specialist(context["specialist"]).metadata())
+                        invocation = self._resolve_web_specialist(context["specialist"], context.get("web_project"))
+                        context["specialist"].update(invocation.metadata())
                     except SpecialistError:
                         self.store.requeue_web_steer(item, conversation, generation)
                         return
                 selected = context.get("specialist", {})
                 current = getattr(active, "web_context", {}).get("specialist", {})
-                if (any(selected.get(key) != current.get(key) for key in ("specialist_id", "work_id", "revision"))
+                if (any(selected.get(key) != current.get(key) for key in ("specialist_id", "specialist_project_id", "work_id", "revision"))
                         or selected.get("continue_from_message_id")
                         or preferences != getattr(active, "execution_preferences", None)
                         or (options.get("service_tier") or "default") != getattr(active, "web_service_tier", "default")

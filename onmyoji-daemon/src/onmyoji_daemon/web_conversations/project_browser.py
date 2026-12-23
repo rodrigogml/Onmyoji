@@ -33,8 +33,8 @@ def _sort_key(name: str) -> tuple[str, str]:
     return name.casefold(), name
 
 
-def browse_project_workspaces(settings, workspace: object, *, after: object = None) -> dict:
-    """Lista uma página de subpastas. Ancestrais de dados internos só permitem navegação."""
+def browse_project_workspaces(settings, workspace: object, *, after: object = None, boundary: Path | None = None) -> dict:
+    """Lista diretórios locais ou, com limite de projeto, apenas subpastas relativas de leitura."""
     if after is not None and (workspace is None or not isinstance(after, str) or not 0 < len(after) <= 4096
                               or not after.isprintable()):
         raise WebConversationError("invalid_request", "Paginação de pastas inválida.")
@@ -45,6 +45,9 @@ def browse_project_workspaces(settings, workspace: object, *, after: object = No
     mounts = {} if os.name == "nt" else _mounted_file_systems()
 
     def visible(path: Path) -> bool:
+        if boundary is not None and (not path.is_relative_to(boundary) or any(
+                path.is_relative_to(settings.root / sub) for sub in ("tmp", ".git", "shikigami-skills"))):
+            return False
         return (str(path).isprintable() and not any(path.is_relative_to(item) for item in protected)
                 and not _network_mount(path, mounts) and _file_system_type(path, mounts) not in _VIRTUAL_FILE_SYSTEMS)
 
@@ -59,6 +62,8 @@ def browse_project_workspaces(settings, workspace: object, *, after: object = No
         return None
 
     if workspace is None:
+        if boundary is not None:
+            raise WebConversationError("invalid_request", "Selecione o diretório do projeto.")
         roots = [str(path) for root in _local_roots() if (path := readable(root)) is not None]
         return {"workspace": None, "name": None, "parent": None, "selectable": False, "after": None,
                 "directories": [{"name": path, "workspace": path} for path in dict.fromkeys(roots)]}
@@ -67,6 +72,11 @@ def browse_project_workspaces(settings, workspace: object, *, after: object = No
     if directory is None:
         raise WebConversationError("project_workspace_unavailable", "O Gateway não pode abrir esse diretório.")
     cursor = _sort_key(after) if after is not None else None
+
+    def location(path: Path) -> str | None:
+        if boundary is None:
+            return str(path)
+        return path.relative_to(boundary).as_posix() if path != boundary else None
 
     def candidates(entries):
         for entry in entries:
@@ -80,19 +90,19 @@ def browse_project_workspaces(settings, workspace: object, *, after: object = No
                     continue
                 resolved = readable(child)
                 if resolved is not None:
-                    yield {"name": entry.name, "workspace": str(resolved)}
+                    yield {"name": entry.name, "workspace": location(resolved)}
             except OSError:
                 continue
 
     try:
         with os.scandir(directory) as entries:
             page = nsmallest(_PAGE_SIZE + 1, candidates(entries), key=lambda item: _sort_key(item["name"]))
-        selectable = (not any(item.is_relative_to(directory) for item in protected)
-                      and _directory_access(directory, writable=settings.sandbox != "read-only"))
+        selectable = (directory != boundary and not any(item.is_relative_to(directory) for item in protected)
+                      and (boundary is not None or _directory_access(directory, writable=settings.sandbox != "read-only")))
     except OSError as error:
         raise WebConversationError("project_workspace_unavailable", "O Gateway não pode abrir esse diretório.") from error
     parent = directory.parent
-    return {"workspace": str(directory), "name": directory.name or str(directory),
-            "parent": str(parent) if parent != directory and readable(parent) is not None else None,
+    return {"workspace": location(directory), "name": directory.name or str(directory),
+            "parent": location(parent) if parent != directory and readable(parent) is not None else None,
             "selectable": selectable, "after": page[_PAGE_SIZE - 1]["name"] if len(page) > _PAGE_SIZE else None,
             "directories": page[:_PAGE_SIZE]}

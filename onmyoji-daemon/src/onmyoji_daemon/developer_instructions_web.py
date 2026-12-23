@@ -42,20 +42,28 @@ def _event(scenario: str) -> dict:
             "turn_access": "full" if scenario == "mail-full" else "restricted"}
 
 
-def _specialist_preview(root, params):
+def _specialist_preview(root, params, project=None):
     from .specialists import SpecialistCatalog, SpecialistError
 
     catalog = SpecialistCatalog(root)
     selection = params.get("participant", "")
     try:
         options = []
-        for row in catalog.list()["specialists"]:
-            options.append({"id": row["specialist_id"], "title": row["name"] + " · Sem trabalho"})
-            options.extend({"id": row["specialist_id"] + "/" + work["work_id"],
-                            "title": row["name"] + " · " + work["description"]} for work in row["works"])
-        if not isinstance(selection, str) or selection.count("/") > 1:
+        choices = {}
+        cards = catalog.list(project)["specialists"]
+        for row in cards:
+            local = row.get("specialist_project_id")
+            prefix = f"project:{local}:" if local else ""
+            origin = " · Projeto" if local else " · Global" if project and project.get("specialists_folder") else ""
+            for work in [None, *row["works"]]:
+                work_id = work["work_id"] if work else None
+                key = prefix + row["specialist_id"] + ("/" + work_id if work_id else "")
+                title = work["description"] if work else "Sem trabalho"
+                options.append({"id": key, "title": row["name"] + origin + " · " + title})
+                choices[key] = (row["specialist_id"], work_id, project if local else None)
+        if not isinstance(selection, str) or selection and selection not in choices:
             raise RpcError("Seleção de especialista inválida.", "invalid_context")
-        invocation = catalog.resolve(*selection.split("/")) if selection else None
+        invocation = catalog.resolve(*choices[selection]) if selection else None
         return invocation, options
     except ImportError as error:
         if selection:
@@ -117,7 +125,10 @@ def _gateway_web(gateway, project_id: str, identifier: str, query: str, params: 
     conversations = [{"id": row["id"], "title": row["title"]} for row in catalog["conversations"]]
     if identifier and not any(row["id"] == identifier for row in conversations):
         conversations.insert(0, {"id": identifier, "title": conversation["title"]})
-    invocation, participants = _specialist_preview(gateway.settings.root, params)
+    source = project
+    if source and source.get("workspace") is None:
+        source = {**source, "workspace": str(gateway.settings.project)}
+    invocation, participants = _specialist_preview(gateway.settings.root, params, source)
     bundle = gateway._web_instruction_bundle(f"web:{identifier}" if identifier else "", project, instructions,
                                              **({"specialist": invocation} if invocation else {}))
     return {**bundle.preview(), "projects": projects, "conversations": conversations, "project": project_id,

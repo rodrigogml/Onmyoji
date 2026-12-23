@@ -1,6 +1,7 @@
 """Preferências administrativas e catálogo público dos especialistas do Gateway."""
 from __future__ import annotations
 
+from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -75,8 +76,6 @@ class SpecialistCatalog:
             _, previous, revision = self._read()
             if data.get("revision") != revision:
                 raise SpecialistError("revision_conflict", "As pastas mudaram em outra sessão. Recarregue a configuração.")
-            if enabled and not roots:
-                raise SpecialistError("invalid_specialist_root", "Adicione uma pasta antes de habilitar especialistas.")
             directories = CatalogDirectories(self.root)
             # A desativação deve continuar disponível mesmo quando uma origem salva saiu do ar.
             sources = [Path(item) if not enabled and item in previous else directories.root(item) for item in roots]
@@ -92,32 +91,88 @@ class SpecialistCatalog:
     def browse(self, data: dict) -> dict:
         return CatalogDirectories(self.root).browse(data)
 
-    def list(self) -> dict:
+    def project_root(self, workspace: Path, folder: str) -> Path:
+        """Restringe a leitura à subpasta do diretório efetivo, inclusive no despacho de uma mensagem da fila."""
+        from ..web_conversations.projects import normalize_specialists_folder
+
+        try:
+            relative = normalize_specialists_folder(folder)
+            if not relative:
+                raise ValueError
+            workspace = Path(workspace)
+            directory = CatalogDirectories(self.root).root(str(workspace / relative))
+            if directory == workspace or not directory.is_relative_to(workspace):
+                raise ValueError
+            return directory
+        except (ValueError, RuntimeError, TypeError, OSError) as error:
+            raise SpecialistError("invalid_specialist_root", "Escolha uma subpasta acessível do projeto, "
+                                  "sem links ou junções.") from error
+
+    def inspect_project(self, workspace: Path, folder: str) -> dict:
+        """Verifica apenas os pacotes do formulário, mesmo se o controle geral estiver desligado."""
+        directory = self.project_root(workspace, folder)
+        packages, diagnostics = discover(self.root, [str(directory)])
+        specialists = [{"name": package.card["name"], "specialist_id": identifier,
+                        "category": package.card["category"] or "Sem categoria"}
+                       for identifier, package in packages.items()]
+        specialists.sort(key=lambda item: (item["category"].casefold(), item["name"].casefold(), item["specialist_id"]))
+        return {"specialist_count": len(packages), "specialists": specialists,
+                "work_count": sum(len(p.card["works"]) for p in packages.values()),
+                "categories": sorted({item["category"] for item in specialists}, key=str.casefold),
+                "diagnostics": diagnostics}
+
+    def _project_packages(self, project: dict, target: str | None = None) -> dict[str, Package]:
+        if not project.get("specialists_folder"):
+            return {}
+        directory = self.project_root(project["workspace"], project["specialists_folder"])
+        return discover(self.root, [str(directory)], target)[0]
+
+    def list(self, project: dict | None = None) -> dict:
+        """Combina origens independentes. A mesma pasta física conserva a identidade global."""
         enabled, roots, _ = self._read()
         packages, _ = discover(self.root, roots) if enabled else ({}, [])
-        cards = sorted((p.card for p in packages.values()), key=lambda c: (c["name"].casefold(), c["specialist_id"]))
+        cards = [p.card for p in packages.values()]
+        if enabled and project:
+            try:
+                local = self._project_packages(project)
+            except SpecialistError:
+                # Uma pasta do projeto removida ou inacessível não afeta os pacotes globais.
+                local = {}
+            for identifier, package in local.items():
+                other = packages.get(identifier)
+                if other is None or other.directory != package.directory:
+                    cards.append({**package.card, "specialist_project_id": project["id"]})
+        cards.sort(key=lambda c: (c["name"].casefold(), c["specialist_id"]))
         return {"enabled": enabled, "specialists": cards}
 
     def refresh(self) -> dict:
         return self.list()
 
-    def _package(self, specialist_id: str, *, portrait=False) -> Package:
+    def _package(self, specialist_id: str, project: dict | None, *, portrait=False) -> Package:
         enabled, roots, _ = self._read()
         if enabled and isinstance(specialist_id, str) and SLUG.fullmatch(specialist_id):
-            packages, _ = discover(self.root, roots, specialist_id if portrait else None)
+            target = specialist_id if portrait else None
+            if project is None:
+                packages, _ = discover(self.root, roots, target)
+            else:
+                packages = self._project_packages(project, target)
             if specialist_id in packages:
                 return packages[specialist_id]
         raise SpecialistError("not_found", "Especialista indisponível.")
 
-    def detail(self, specialist_id: str) -> dict:
-        return self._package(specialist_id).card
+    def detail(self, specialist_id: str, project: dict | None = None) -> dict:
+        card = self._package(specialist_id, project).card
+        return card if project is None else {**card, "specialist_project_id": project["id"]}
 
-    def profile(self, specialist_id: str) -> bytes:
-        return self._package(specialist_id, portrait=True).profile
+    def profile(self, specialist_id: str, project: dict | None = None) -> bytes:
+        return self._package(specialist_id, project, portrait=True).profile
 
-    def resolve(self, specialist_id: str, work_id: str | None = None) -> SpecialistInvocation:
+    def resolve(self, specialist_id: str, work_id: str | None = None,
+                project: dict | None = None) -> SpecialistInvocation:
+        """Resolve somente a origem selecionada. Não há substituição por um homônimo de outro catálogo."""
         try:
-            package = self._package(specialist_id)
+            package = self._package(specialist_id, project)
         except SpecialistError as error:
             raise SpecialistError("specialist_unavailable", "Especialista indisponível. Confira o catálogo e tente novamente.") from error
-        return package.invocation(work_id)
+        invocation = package.invocation(work_id)
+        return invocation if project is None else replace(invocation, specialist_project_id=project["id"])

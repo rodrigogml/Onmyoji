@@ -4,16 +4,27 @@ O operador escolhe um especialista no compositor e pode associar um trabalho ao 
 
 ## Habilitar o catálogo
 
-Em **Configurações › Geral › Especialistas**, marque **Habilitar especialistas nas conversas Web**. Informe a pasta do catálogo, como `C:\x\bigheads\catalog`, e clique em **Adicionar pasta**. Use **Verificar** para inspecionar os pacotes e **Salvar configurações** para ativar o recurso. A configuração inicial fica desabilitada e sem origens. **Atualizar catálogo** refaz a consulta. O Gateway valida as fontes novamente no despacho de cada chamada, inclusive quando o pedido aguardou na fila.
+Em **Configurações › Geral › Especialistas**, marque **Habilitar especialistas nas conversas Web**. Para compartilhar especialistas com todas as conversas, informe uma pasta global, como `C:\x\bigheads\catalog`, e clique em **Adicionar pasta**. Use **Verificar** para inspecionar os pacotes e **Salvar configurações** para ativar o recurso. A configuração inicial fica desabilitada e sem origens. A ativação geral pode ser salva sem pastas globais para habilitar só catálogos de projeto. **Atualizar catálogo** refaz a consulta. O Gateway valida as fontes novamente no despacho de cada chamada, inclusive quando o pedido aguardou na fila.
 
 > [!CAUTION]
 > Quem controla uma pasta cadastrada pode fornecer instruções de desenvolvedor. Escolha apenas fontes locais confiáveis. Verifique a leitura das referências pelo ambiente de execução. A configuração mantém as permissões, o sandbox e o diretório de trabalho do projeto.
 
-A descoberta aceita `<id>/specialist.toml` e `<categoria>/<id>/specialist.toml`. O primeiro nível opcional define a categoria de navegação. O tipo de trabalho vem de `works.category`. Raízes sobrepostas compartilham a mesma origem física. Os pacotes com IDs ambíguos ficam indisponíveis até a correção. Links, junções e arquivos de proposta ficam fora da descoberta.
+A descoberta aceita `<id>/specialist.toml` e `<categoria>/<id>/specialist.toml`. O primeiro nível opcional define a categoria de navegação. O tipo de trabalho vem de `works.category`. Dentro de cada catálogo, pacotes diferentes com o mesmo ID ficam indisponíveis até a correção. Entre o catálogo global e o de projeto, o mesmo ID pode identificar dois especialistas. A mesma pasta física aparece uma vez, com a identidade global. Links, junções e arquivos de proposta ficam fora da descoberta.
 
 Cada pacote precisa de manifesto válido, identificação de abertura em `specialist.md`, retrato PNG quadrado de 300 px, `output-schema.json` e `input-schema.<work-id>.json` por trabalho. A validação local confere os esquemas Draft 2020-12. Há limites de 32 raízes, 1.024 arquivos por pacote, 4 MiB por arquivo e 32 MiB por pacote. O catálogo apresenta falhas por origem e conserva os pacotes válidos.
 
 As preferências ficam em [specialists.toml](../../docs/state-layout.md) no diretório de configuração do Gateway. O salvamento compara a revisão recebida com a do arquivo e publica as novas preferências atomicamente. A desativação preserva a autoria e impede novas execuções especializadas.
+
+## Catálogo de um projeto
+
+O esquema 42 do Gateway inclui `web_projects.specialists_folder`, uma subpasta opcional relativa ao diretório de trabalho próprio ou herdado. O valor inicial é nulo para manter os projetos existentes com o catálogo global. O seletor e a leitura ficam limitados à pasta de trabalho da conta. O caminho relativo acompanha mudanças do diretório. A consulta de outro projeto não deve reaproveitar os resultados de uma consulta anterior.
+
+Por exemplo, ao configurar `equipe/especialistas`, o manifesto `equipe/especialistas/Arquitetura/revisor/specialist.toml` fornece o especialista `revisor` na categoria **Arquitetura**. Se o catálogo global já oferecer outro `revisor`, a busca e a galeria exibem as duas origens. A subpasta não muda o diretório em que o Codex executa o pedido.
+
+O Gateway resolve o projeto autorizado da conversa ao receber a mensagem. Para uma seleção local, registra a subpasta e o diretório efetivo daquele envio. No despacho, valida de novo o acesso e lê os arquivos atuais da origem original. Mudar o projeto de pasta afeta os novos envios. Uma falha de leitura do catálogo local preserva o acesso aos especialistas globais.
+
+> [!IMPORTANT]
+> O identificador do projeto acompanha a seleção local no rascunho, na fila, nas metas, nas continuações, nas respostas e nos filtros. A ausência desse identificador representa a origem global, inclusive nos registros anteriores à migração. Uma falha de resolução não transfere pedidos entre origens. Se a fila pausar, restaurar a pasta original permite retomar a mensagem. Editar e reenviar usa o contexto atual.
 
 ## Utilização
 
@@ -61,10 +72,14 @@ Ao entrar ou sair do modo Isolado, o Gateway registra uma fronteira durável. As
 | --- | --- |
 | `GET/POST /api/specialists/settings` | Preferências, revisão, totais e diagnósticos |
 | `POST /api/specialists/browse`, `validate` e `refresh` | Navegação local, simulação e nova consulta |
-| `GET /api/specialists`, `/{id}` e `/{id}/profile` | Galeria, trabalhos e imagem de perfil |
+| `POST /api/projects` e `PATCH /api/projects/{id}` | `specialists_folder` recebe o caminho relativo ou `null` para limpar |
+| `POST /api/projects/workspace/browse` e `/validate` | Com `specialists_folder`, navegam nas subpastas ou verificam o catálogo do diretório de trabalho informado |
+| `GET /api/specialists`, `/{id}` e `/{id}/profile` | Na lista, `project_id` agrega o catálogo autorizado. Em detalhes e retratos, identifica a origem local |
 | `POST /api/conversations/{id}/messages` | `specialist_id` para um pedido livre, com `work_id` opcional, ou `continue_from_message_id` |
 | `POST /api/conversations/{id}/messages?goal=1` | A ação `set` admite `specialist_id` com ou sem `work_id` |
 | `GET /api/conversations` | Filtros alternativos `specialist_id` e `has_specialist`, participantes e ativação do catálogo |
+
+Inclua `specialist_project_id` com `specialist_id` para definir um destinatário local em mensagens e metas ou filtrar a participação desse especialista. Por exemplo, `{"specialist_id":"revisor","specialist_project_id":"<id do projeto>"}` seleciona o revisor daquele projeto sem trabalho. O servidor recusa uma origem que não corresponda à conversa.
 
 Com um especialista, omitir `work_id` ou enviar `null` indica um pedido livre. No histórico, essa escolha fica registrada com `work_id` nulo. Um ID de trabalho isolado, vazio ou inexistente é recusado. O Gateway valida a identidade e o escopo antes da resolução. O registro de entrada conserva o destino escolhido. O esquema 40 do SQLite acrescenta autoria por resposta e estado de continuidade por conversa. A identificação da tentativa considera o destino e a continuação. Reenviar a mesma tentativa depois de editar o catálogo recupera o recibo original. Instruções profissionais, caminhos e permissões são determinados no servidor.
 

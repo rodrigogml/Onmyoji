@@ -103,7 +103,8 @@ class WebGoalExecution:
                 errors[conversation] = {"code": failure.code, "message": str(failure)}
 
     def web_goal_admit(self, owner: str, conversation: str, action: str, objective: str | None,
-                       expected_revision: str | None, confirm: bool, *, resolve_options=None, specialist=None) -> dict:
+                       expected_revision: str | None, confirm: bool, *, resolve_options=None, specialist=None,
+                       expected_project=None) -> dict:
         if action not in ("start", "edit", "pause", "resume", "clear"):
             raise WebConversationError("invalid_request", "Ação de meta inválida.")
         if action in ("start", "edit"):
@@ -134,6 +135,8 @@ class WebGoalExecution:
                     specialist = binding and binding.get("specialist")
                 if specialist:
                     request["specialist"] = specialist
+                if expected_project is not None and repository.conversation_project(owner, conversation) != expected_project:
+                    raise WebConversationError("project_context_changed", "O projeto mudou. Confira o especialista da meta.")
                 repository.enqueue_goal(owner, conversation, request, resolve_options, limit=self.settings.max_pending_items)
                 self._record_goal_error(conversation, None)
                 queued = True

@@ -9,6 +9,7 @@ from onmyoji_daemon.codex_app_server import CodexProtocolError
 from onmyoji_daemon.web_conversations.goals import WebConversationGoals, goal_binding
 from onmyoji_daemon.web_conversations.repository import WebConversationError
 
+from .test_specialist_catalog import _package
 from .test_specialist_gateway import OWNER, participants
 from .test_web_gateway_execution import wait_idle, web_gateway
 
@@ -147,6 +148,28 @@ def test_goal_without_work_keeps_specialist_after_explicit_work_in_same_chat(par
     calls = [params["developerInstructions"] for method, params in app.calls if method in ("thread/start", "thread/resume")]
     assert [general.instructions in instructions for instructions in calls] == [True, False, True]
     assert [review.instructions in instructions for instructions in calls] == [False, True, False]
+
+
+def test_project_goal_keeps_local_origin_and_requires_recreation_on_change(participants):
+    gateway, app, catalog, _, _ = participants
+    package = _package(gateway.settings.project / "team" / "alpha")
+    project = gateway.store.projects.create(OWNER, "Equipe", specialists_folder="team")
+    chat = gateway.store.web_create(OWNER, project_id=project["id"])["id"]
+    goals = NativeGoals(gateway, app, chat)
+    selection = {**ALPHA, "specialist_project_id": project["id"]}
+    with pytest.raises(WebConversationError) as mismatch:
+        goals.submit("set", **{**selection, "specialist_project_id": "x" * 16})
+    assert mismatch.value.code == "specialist_unavailable"
+    previous = goals.submit("set", **selection)["goal"]
+    specialist = previous["specialist"]
+    assert specialist["specialist_project_id"] == project["id"]
+    assert specialist != catalog.resolve("alpha", "review").metadata()
+    assert goals.submit("resume")["goal"]["specialist"] == specialist
+    (package / "ref.md").write_text("Mudou", encoding="utf-8")
+    changed = goals.submit("resume")
+    assert changed["error"]["code"] == "goal_specialist_changed"
+    assert changed["goal"]["specialist"] == specialist
+    assert goals.submit("set", **selection)["goal"]["specialist"]["revision"] != specialist["revision"]
 
 
 def test_queued_request_preceding_goal_reply_is_included_once(participants, goals):

@@ -95,7 +95,7 @@
     inline-size: 100%;
 }
 
-.projects-workspace-actions > [data-projects-validate] {
+.projects-workspace-actions > button {
     grid-column: 2;
     justify-self: end;
 }
@@ -217,7 +217,7 @@
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .projects-workspace-actions > [data-projects-validate] {
+    .projects-workspace-actions > button {
         grid-column: 1;
     }
 }
@@ -231,6 +231,13 @@
     color: var(--muted);
     font-size: 0.875rem;
     overflow-wrap: anywhere;
+}
+
+[data-projects-specialists-feedback] {
+    max-block-size: 10rem;
+    overflow-y: auto;
+    inline-size: 100%;
+    white-space: pre-line;
 }
 
 .projects-catalog-status,

@@ -1,6 +1,9 @@
-export function bindProjectWorkspaceBrowser(dialog, trigger, { request, currentWorkspace, selectWorkspace }) {
+export function bindProjectWorkspaceBrowser(dialog, trigger, defaults) {
     const find = (name) => dialog.querySelector(`[data-projects-browser-${name}]`);
+    const heading = dialog.querySelector('h2');
     const roots = find('roots');
+    const defaultHeading = heading.textContent;
+    const defaultRoots = roots.textContent;
     const parent = find('parent');
     const folderName = find('name');
     const path = find('path');
@@ -12,6 +15,7 @@ export function bindProjectWorkspaceBrowser(dialog, trigger, { request, currentW
     const more = find('more');
     let page;
     let pending;
+    let options;
 
     async function browse(workspace, after = null) {
         pending?.abort();
@@ -22,7 +26,7 @@ export function bindProjectWorkspaceBrowser(dialog, trigger, { request, currentW
         confirm.disabled = more.disabled = true;
         status.textContent = '';
         try {
-            const result = await request('/api/projects/workspace/browse', {
+            const result = await options.request('/api/projects/workspace/browse', {
                 method: 'POST', body: { workspace, after }, signal: controller.signal,
             });
             if (controller.signal.aborted) return;
@@ -42,7 +46,7 @@ export function bindProjectWorkspaceBrowser(dialog, trigger, { request, currentW
             else list.append(...entries);
             more.hidden = result.after === null;
             if (!list.childElementCount) {
-                status.textContent = result.workspace ? 'Esta pasta não tem subpastas acessíveis.' : 'Nenhuma raiz local acessível.';
+                status.textContent = result.name ? 'Esta pasta não tem subpastas acessíveis.' : 'Nenhuma raiz local acessível.';
             } else if (result.workspace && !result.selectable) {
                 status.textContent = 'Navegue até uma pasta que o Gateway possa usar como diretório de trabalho.';
             }
@@ -61,7 +65,10 @@ export function bindProjectWorkspaceBrowser(dialog, trigger, { request, currentW
         }
     }
 
-    trigger.addEventListener('click', () => {
+    function open(config) {
+        options = config;
+        heading.textContent = options.heading || defaultHeading;
+        roots.textContent = options.roots || defaultRoots;
         page = undefined;
         folderName.textContent = '';
         path.textContent = '';
@@ -69,15 +76,17 @@ export function bindProjectWorkspaceBrowser(dialog, trigger, { request, currentW
         list.replaceChildren();
         parent.disabled = more.hidden = true;
         dialog.showModal();
-        void browse(currentWorkspace());
-    });
+        void browse(options.currentWorkspace());
+    }
+    trigger.addEventListener('click', () => open(defaults));
     roots.addEventListener('click', () => void browse(null));
     parent.addEventListener('click', () => { if (page?.workspace) void browse(page.parent); });
     more.addEventListener('click', () => { if (page?.after) void browse(page.workspace, page.after); });
     confirm.addEventListener('click', () => {
         if (!page?.selectable) return;
-        selectWorkspace(page.workspace);
+        options.selectWorkspace(page.workspace);
         dialog.close();
     });
     dialog.addEventListener('close', () => pending?.abort());
+    return open;
 }

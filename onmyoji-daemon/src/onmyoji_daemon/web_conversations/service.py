@@ -34,7 +34,7 @@ from .audio import AUDIO_SUFFIXES
 from .codex_configuration import WebCodexConfiguration
 from .goals import WebConversationGoals
 from .project_browser import browse_project_workspaces
-from .projects import PROJECT_OPTIONS, validate_project_workspace
+from .projects import PROJECT_OPTIONS, normalize_specialists_folder, validate_project_workspace
 from .repository import WebConversationError
 from .skills import web_skill_catalog
 from .titles import WebConversationTitles
@@ -95,7 +95,7 @@ LOGIN_ERROR_STATUS = {
 }
 COMPOSER_ERROR_STATUS = {
     "invalid_skills": 400, "skills_unavailable": 503,
-    "invalid_specialist": 400, "specialist_unavailable": 409, "steer_specialist_conflict": 409,
+    "invalid_specialist_root": 400, "invalid_specialist": 400, "specialist_unavailable": 409, "steer_specialist_conflict": 409,
     "continuation_unavailable": 409, "goal_specialist_changed": 409,
     "invalid_block_reply": 400, "block_already_answered": 409,
     "planning_unavailable": 503, "planning_question_stale": 409, "steer_mode_conflict": 409,
@@ -557,17 +557,34 @@ class _Handler(BaseHTTPRequestHandler):
                 return 200, {"project": store.projects.get(owner, resource[1])}
             return 200, {"projects": store.projects.list(owner), "default_workspace": str(gateway.settings.project)}
         fields = self._json()
-        if path == PROJECT_BROWSER_PATH:
+        if path == PROJECT_BROWSER_PATH and "specialists_folder" not in fields:
             if "workspace" not in fields or fields.keys() - {"workspace", "after"}:
                 raise ValueError
             return 200, browse_project_workspaces(gateway.settings, fields["workspace"], after=fields.get("after"))
-        if path == PROJECT_WORKSPACE_PATH:
-            if fields.keys() != {"workspace"}:
-                raise ValueError
+
+        def project_workspace(configured):
             settings = gateway.settings
-            inherited = fields["workspace"] is None
-            workspace = validate_project_workspace(settings, str(settings.project) if inherited else fields["workspace"], inherited=inherited)
-            return 200, {"workspace": str(workspace), "mode": settings.sandbox}
+            return validate_project_workspace(settings, str(settings.project) if configured is None else configured,
+                                              inherited=configured is None)
+
+        if path in (PROJECT_WORKSPACE_PATH, PROJECT_BROWSER_PATH):
+            allowed = {"workspace", "specialists_folder"}
+            if path == PROJECT_BROWSER_PATH:
+                allowed.add("after")
+            if "workspace" not in fields or fields.keys() - allowed:
+                raise ValueError
+            workspace = project_workspace(fields["workspace"])
+            if "specialists_folder" not in fields:
+                return 200, {"workspace": str(workspace), "mode": gateway.settings.sandbox}
+            folder = normalize_specialists_folder(fields["specialists_folder"])
+            catalog = self.server.specialists
+            if path == PROJECT_BROWSER_PATH:
+                directory = catalog.project_root(workspace, folder) if folder else workspace
+                return 200, browse_project_workspaces(gateway.settings, str(directory), boundary=workspace,
+                                                      after=fields.get("after"))
+            if not folder:
+                raise WebConversationError("invalid_specialist_root", "Informe a subpasta de especialistas.")
+            return 200, catalog.inspect_project(workspace, folder)
         if self.command == "DELETE":
             if fields.keys() != {"revision"}:
                 raise ValueError
@@ -576,13 +593,23 @@ class _Handler(BaseHTTPRequestHandler):
                 browser.revoke(project=resource[1])
             return 200, {"deleted": True}
         revision = fields.pop("revision", None) if resource else None
-        allowed = {"name", "description", "workspace", "instructions", "icon", *PROJECT_OPTIONS}
+        allowed = {"name", "description", "workspace", "specialists_folder", "instructions", "icon", *PROJECT_OPTIONS}
         if resource:
             allowed.add("archived")
         if fields.keys() - allowed or (not resource and "name" not in fields):
             raise ValueError
+        workspace = None
         if fields.get("workspace") is not None:
-            fields["workspace"] = str(validate_project_workspace(gateway.settings, fields["workspace"]))
+            workspace = project_workspace(fields["workspace"])
+            fields["workspace"] = str(workspace)
+        if "specialists_folder" in fields:
+            fields["specialists_folder"] = normalize_specialists_folder(fields["specialists_folder"])
+        if folder := fields.get("specialists_folder"):
+            previous = store.projects.get(owner, resource[1]) if resource else {}
+            # Uma mudança de base preserva a subpasta cadastrada, mesmo que ainda não exista no novo local.
+            if folder != previous.get("specialists_folder"):
+                base = workspace or project_workspace(fields.get("workspace", previous.get("workspace")))
+                self.server.specialists.project_root(base, folder)
 
         def save(resolve):
             with store.lock:
@@ -598,7 +625,7 @@ class _Handler(BaseHTTPRequestHandler):
                     resolve.with_speed(*options, strict_speed=True)
                 if resource:
                     project = store.projects.update(owner, resource[1], revision=revision, changes=fields)
-                    if any(project[key] != saved[key] for key in ("workspace", "instructions", *PROJECT_OPTIONS)):
+                    if any(project[key] != saved[key] for key in ("workspace", "specialists_folder", "instructions", *PROJECT_OPTIONS)):
                         gateway.web_project_changed(resource[1])
                     return 200, {"project": project}
                 return 201, {"project": store.projects.create(owner, **fields)}
@@ -608,20 +635,31 @@ class _Handler(BaseHTTPRequestHandler):
             browser.revoke(project=resource[1])
         return result
 
-    def _resolve_specialist(self, identifier: str, work: str | None):
+    def _resolve_specialist(self, identifier: str, work: str | None, project=None):
         try:
-            target = self.server.specialists.resolve(identifier, work)
+            target = self.server.specialists.resolve(identifier, work, project)
             return target.metadata()
         except SpecialistError as exc:
             raise WebConversationError("specialist_unavailable", str(exc)) from exc
 
-    def _specialists(self, route, query):
+    def _specialists(self, owner, route, query):
         catalog = self.server.specialists
         key, portrait = route.groups()
+        project = None
+        if "project_id" in query:
+            if self.command != "GET" or key == "settings" and not portrait:
+                raise ValueError
+            gateway = self.server.gateway
+            try:
+                project = gateway.store.projects.context(owner, query.pop("project_id"), gateway.settings)
+            except WebConversationError as error:
+                if key is not None or error.code not in {"project_workspace_unavailable", "invalid_project_workspace"}:
+                    raise
+                # A conversa ainda pode exibir o catálogo global se a base local saiu do ar.
         if portrait:
             if query and (query.keys() != {"v"} or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", query["v"])):
                 raise ValueError
-            return 200, catalog.profile(key)
+            return 200, catalog.profile(key, project)
         if query:
             raise ValueError
         if self.command == "POST":
@@ -632,12 +670,12 @@ class _Handler(BaseHTTPRequestHandler):
                 return 200, {"settings": catalog.save, "validate": catalog.validate, "browse": catalog.browse}[key](fields)
             raise ValueError
         if key is None:
-            return 200, catalog.list()
-        return 200, catalog.settings() if key == "settings" else catalog.detail(key)
+            return 200, catalog.list(project)
+        return 200, catalog.settings() if key == "settings" else catalog.detail(key, project)
 
     def _dispatch(self, owner, path, query):
         if route := SPECIALIST_PATH.fullmatch(path):
-            return self._specialists(route, query)
+            return self._specialists(owner, route, query)
         from ..mcp.browser.service import CONVERSATION_PATH as BROWSER_SESSION_PATH, SETTINGS_PATH as BROWSER_SETTINGS_PATH
 
         if path == EXECUTION_SETTINGS_PATH:
@@ -770,7 +808,8 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/conversations":
             if self.command == "GET":
                 archived = query.get("archived", "false")
-                if query.keys() - {"q", "cursor", "limit", "archived", "project", "pinned", "project_archived", "event_type", "specialist_id", "has_specialist"} or any(
+                if query.keys() - {"q", "cursor", "limit", "archived", "project", "pinned", "project_archived", "event_type",
+                                   "specialist_id", "specialist_project_id", "has_specialist"} or any(
                     query.get(flag, "false") not in {"true", "false"} for flag in ("archived", "pinned", "project_archived", "has_specialist")
                 ):
                     raise ValueError
@@ -779,6 +818,7 @@ class _Handler(BaseHTTPRequestHandler):
                                               archived=archived == "true", project=query.get("project"),
                                               pinned=query.get("pinned") == "true", project_archived=query.get("project_archived") == "true",
                                               event_type=query.get("event_type"), specialist_id=query.get("specialist_id"),
+                                              specialist_project_id=query.get("specialist_project_id"),
                                               has_specialist=query["has_specialist"] == "true" if "has_specialist" in query else None)
                 if not catalog.get("participants") and not {"specialist_id", "has_specialist"}.intersection(query):
                     catalog.pop("participants", None)
@@ -971,13 +1011,13 @@ class _Handler(BaseHTTPRequestHandler):
             raise ValueError
         fields = self._json()
         if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids", "voice_note_ids", "reply_mode", "skill_ids", "block_reply", "planning",
-                "specialist_id", "work_id", "continue_from_message_id", "specialist_prompt"}:
+                "specialist_id", "specialist_project_id", "work_id", "continue_from_message_id", "specialist_prompt"}:
             raise ValueError
         if type(fields.get("specialist_prompt", False)) is not bool or any(
                 key in fields and not isinstance(fields[key], str)
-                for key in ("specialist_id", "continue_from_message_id")):
+                for key in ("specialist_id", "specialist_project_id", "continue_from_message_id")):
             raise ValueError
-        if "work_id" in fields and "specialist_id" not in fields:
+        if ("work_id" in fields or "specialist_project_id" in fields) and "specialist_id" not in fields:
             raise WebConversationError("invalid_specialist", "Informe o especialista para selecionar um trabalho.")
         if "block_reply" in fields and not isinstance(fields["block_reply"], dict):
             raise ValueError
@@ -1009,6 +1049,7 @@ class _Handler(BaseHTTPRequestHandler):
                                              suggest_title=self.server.titles is not None, block_reply=fields.get("block_reply"),
                                              planning=planning, planning_available=planning_available,
                                              specialist_id=fields.get("specialist_id"), work_id=fields.get("work_id"),
+                                             specialist_project_id=fields.get("specialist_project_id"),
                                              continue_from_message_id=fields.get("continue_from_message_id"),
                                              specialist_prompt=fields.get("specialist_prompt", False),
                                              resolve_specialist=self._resolve_specialist)

@@ -268,6 +268,12 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
         get eventTypeFilter() { return eventType(selectedFilter); },
         choices, close, chooseFilter, load, render, defaultProject, activeProject,
         revision: (id) => lookup(id)?.revision ?? 0,
+        name: (id) => lookup(id)?.name,
+        specialistScope(id) {
+            if (!id) return '';
+            const project = lookup(id);
+            return JSON.stringify([id, project?.revision, project?.workspace ?? defaultWorkspace]);
+        },
         defaults(thread) {
             const project = lookup(recordId(thread));
             if (!project) return null;

@@ -202,7 +202,7 @@ def test_browse_private_directories_links_and_invalid_requests(tmp_path):
     for data in (None, {"unexpected": True}, {"path": str(root / "configs")}, {"path": str(source), "after": 123}):
         with pytest.raises(SpecialistError):
             catalog.browse(data)
-    for data in (None, {}, {"enabled": True, "roots": []}, {"enabled": 1, "roots": []},
+    for data in (None, {}, {"enabled": 1, "roots": []},
                  {"enabled": True, "roots": [False]}, {"enabled": True, "roots": ["x"], "paths": []}):
         with pytest.raises(SpecialistError):
             catalog.save(data)
@@ -211,6 +211,60 @@ def test_browse_private_directories_links_and_invalid_requests(tmp_path):
     original.rename(external)
     original.hardlink_to(external)
     assert _publish(catalog, source)["specialist_count"] == 0
+
+
+def test_project_only_catalog_and_general_switch(tmp_path):
+    workspace = tmp_path / "work"
+    folder = workspace / "team" / "specialists"
+    directory = _package(folder / "Arquitetura" / "review")
+    _package(folder / "editor")
+    project = {"id": "p" * 16, "workspace": str(workspace), "specialists_folder": "team/specialists"}
+    catalog = SpecialistCatalog(tmp_path / "instance")
+    assert catalog.inspect_project(workspace, "team/specialists") == {
+        "specialist_count": 2, "work_count": 2, "categories": ["Arquitetura", "Sem categoria"], "diagnostics": [],
+        "specialists": [{"name": "Revisão técnica", "specialist_id": "review", "category": "Arquitetura"},
+                        {"name": "Revisão técnica", "specialist_id": "editor", "category": "Sem categoria"}]}
+    assert catalog.list(project) == {"enabled": False, "specialists": []}
+    assert _publish(catalog)["enabled"]
+    assert catalog.list() == {"enabled": True, "specialists": []}
+    assert not catalog.list({**project, "specialists_folder": None})["specialists"]
+    cards = catalog.list(project)["specialists"]
+    assert [card["specialist_id"] for card in cards] == ["editor", "review"]
+    assert cards[1] == catalog.detail("review", project)
+    assert cards[1]["category"] == "Arquitetura"
+    assert cards[1]["specialist_project_id"] == project["id"]
+    assert catalog.profile("review", project) == (directory / "profile.png").read_bytes()
+    invocation = catalog.resolve("review", project=project)
+    assert invocation.metadata()["specialist_project_id"] == project["id"]
+    assert invocation.work_id is None
+    with pytest.raises(SpecialistError):
+        catalog.resolve("review")
+    _publish(catalog, enabled=False)
+    assert not catalog.list(project)["specialists"]
+    with pytest.raises(SpecialistError):
+        catalog.resolve("review", "review", project)
+
+
+def test_distinct_project_origin_never_falls_back_to_global(tmp_path):
+    catalog = SpecialistCatalog(tmp_path / "instance")
+    global_root, local = tmp_path / "global", tmp_path / "local"
+    _package(global_root / "review")
+    _package(local / "review")
+    project = {"id": "p" * 16, "workspace": str(tmp_path), "specialists_folder": "local"}
+    _publish(catalog, global_root)
+    global_card, local_card = catalog.list(project)["specialists"]
+    assert "specialist_project_id" not in global_card and local_card["specialist_project_id"] == project["id"]
+    assert local_card["specialist_id"] == global_card["specialist_id"] == "review"
+    assert catalog.list({**project, "specialists_folder": "global"})["specialists"] == [global_card]
+    local.rename(tmp_path / "moved")
+    assert catalog.list(project)["specialists"] == [global_card]
+    with pytest.raises(SpecialistError) as unavailable:
+        catalog.resolve("review", "review", project)
+    assert unavailable.value.code == "specialist_unavailable"
+    for folder in (None, "", ".", "..", "../global", r"..\global", str(global_root), "C:relative", "//remote/folder"):
+        with pytest.raises(SpecialistError) as invalid:
+            catalog.project_root(tmp_path, folder)
+        assert invalid.value.code == "invalid_specialist_root"
 
 
 def test_corrupt_preferences_fail_closed(tmp_path):

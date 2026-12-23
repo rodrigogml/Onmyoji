@@ -106,6 +106,28 @@ $renderContentPanel(
                             <p class="projects-status" data-projects-workspace-change hidden>A pasta atualizada valerá para os próximos trabalhos das conversas existentes.</p>
                         </fieldset>
                         <fieldset class="projects-fieldset">
+                            <legend>Especialistas do projeto</legend>
+                            <div class="projects-workspace-actions">
+                                <div class="projects-workspace-field">
+                                    <label class="form-field" for="projects-specialists-input">Pasta de especialistas (opcional)</label>
+                                    <div class="form-field projects-workspace-controls">
+                                        <input type="text" id="projects-specialists-input" name="specialists_folder" maxlength="4096"
+                                               spellcheck="false" placeholder="equipe/especialistas" aria-describedby="projects-specialists-help">
+                                        <button type="button" class="primary-button secondary-button catalog-icon-button" data-projects-browse-specialists
+                                                aria-haspopup="dialog" aria-controls="projects-workspace-dialog"
+                                                aria-label="Procurar pasta de especialistas" title="Procurar pasta de especialistas"><?= $icon('folder-search') ?></button>
+                                    </div>
+                                </div>
+                                <button type="button" class="primary-button secondary-button" data-projects-validate-specialists
+                                        data-portal-busy-button="keep-label" disabled>
+                                    <span data-portal-busy-label aria-hidden="true"></span>Verificar pasta
+                                </button>
+                            </div>
+                            <p class="projects-status" id="projects-specialists-help">Escolha uma subpasta de confiança do diretório de trabalho.
+                                Deixe em branco para usar apenas o catálogo global.</p>
+                            <p class="projects-status" data-projects-specialists-feedback role="status"></p>
+                        </fieldset>
+                        <fieldset class="projects-fieldset">
                             <legend>Padrões do Codex</legend>
                             <div class="projects-options">
                                 <label class="form-field"><span>Modelo</span><select name="model"><option value="">Herdar</option></select></label>

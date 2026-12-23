@@ -962,8 +962,11 @@ def test_fork_copies_web_projection_through_completed_assistant_turn(store, with
         assert archived.value.code == "project_archived"
 
 
-def specialist_metadata(identifier="writer", work="review"):
-    return {"specialist_id": identifier, "work_id": work, "name": "Revisor", "version": 1, "revision": "rev-1"}
+def specialist_metadata(identifier="writer", work="review", project=None):
+    metadata = {"specialist_id": identifier, "work_id": work, "name": "Revisor", "version": 1, "revision": "rev-1"}
+    if project:
+        metadata["specialist_project_id"] = project["id"]
+    return metadata
 
 
 def finish_specialist_turn(store, conversation, turn, thread="thread"):
@@ -996,6 +999,132 @@ def test_specialist_receipt_is_stable_and_selectors_are_part_of_the_identity(sto
             store.web_submit(*request, **other)
         assert error.value.code == "idempotency_conflict"
     assert store.web_history(OWNER, chat)["queued_count"] == 1
+
+
+def test_local_specialist_requires_the_conversation_project_and_matching_metadata(store):
+    project = store.projects.create(OWNER, "Projeto", specialists_folder="equipe")
+    chat = store.web_create(OWNER, project_id=project["id"])["id"]
+    foreign = store.projects.create(OTHER, "Outra conta", specialists_folder="equipe")
+    request = OWNER, chat, CLIENT_ID, "Revisão local"
+    choice = {"specialist_id": "writer", "specialist_project_id": project["id"]}
+    for invalid in ({"specialist_project_id": project["id"]}, {**choice, "specialist_project_id": False},
+                    {**choice, "specialist_project_id": ".."}, {**choice, "specialist_project_id": foreign["id"]}):
+        with pytest.raises(WebConversationError) as error:
+            store.web_submit(*request, **invalid, resolve_specialist=lambda *_: pytest.fail("Origem inválida chegou ao catálogo"))
+        assert error.value.code == "invalid_specialist"
+    with pytest.raises(WebConversationError) as error:
+        store.web_submit(OWNER, store.web_create(OWNER)["id"], CLIENT_ID, "Sem projeto", **choice)
+    assert error.value.code == "invalid_specialist"
+    with pytest.raises(WebConversationError) as error:
+        store.web_submit(*request, **choice, resolve_specialist=lambda *_: specialist_metadata(work=None))
+    assert error.value.code == "specialist_unavailable"
+    message = store.web_submit(*request, **choice, resolve_specialist=specialist_metadata)
+    assert message["specialist"] == specialist_metadata(work=None, project=project)
+    assert store.web_submit(*request, **choice) == message
+    with pytest.raises(WebConversationError) as error:
+        store.web_submit(*request, specialist_id="writer", resolve_specialist=specialist_metadata)
+    assert error.value.code == "idempotency_conflict"
+    store.projects.update(OWNER, project["id"], revision=1, changes={"specialists_folder": None})
+    assert store.web_submit(*request, **choice)["id"] == message["id"]
+    with pytest.raises(WebConversationError) as error:
+        store.web_submit(OWNER, chat, "e" * 24, "Pedido novo", **choice, resolve_specialist=specialist_metadata)
+    assert error.value.code == "specialist_unavailable"
+
+
+def test_local_specialist_detects_a_project_change_during_catalog_lookup(store):
+    project = store.projects.create(OWNER, "Projeto", specialists_folder="equipe")
+    chat = store.web_create(OWNER, project_id=project["id"])["id"]
+
+    def resolve(identifier, work, captured):
+        assert captured["specialists_folder"] == "equipe"
+        store.projects.update(OWNER, project["id"], revision=1, changes={"specialists_folder": "outra"})
+        return specialist_metadata(identifier, work, captured)
+
+    with pytest.raises(WebConversationError) as error:
+        store.web_submit(OWNER, chat, CLIENT_ID, "Revisão", specialist_id="writer",
+                         specialist_project_id=project["id"], resolve_specialist=resolve)
+    assert error.value.code == "project_context_changed"
+    assert store.web_history(OWNER, chat)["queued_count"] == 0
+
+
+@pytest.mark.parametrize("change", ["inherited", "workspace", "folder"])
+def test_queue_keeps_the_local_specialist_origin_and_warns_before_edit(store, tmp_path, change):
+    original = tmp_path / "original"
+    original.mkdir()
+    replacement = tmp_path / "novo"
+    replacement.mkdir()
+    settings = SimpleNamespace(root=tmp_path / "instance", project=original, sandbox="read-only")
+    store.project_settings = lambda: settings
+    project = store.projects.create(OWNER, "Projeto", workspace=None if change == "inherited" else str(original),
+                                    specialists_folder="equipe")
+    chat = store.web_create(OWNER, project_id=project["id"])["id"]
+    message = store.web_submit(OWNER, chat, CLIENT_ID, "Revisar", specialist_id="writer", work_id="review",
+                               specialist_project_id=project["id"], resolve_specialist=specialist_metadata)
+    assert "specialist_context_changed" not in message
+    if change == "inherited":
+        settings.project = replacement
+    else:
+        changes = {"workspace": str(replacement)} if change == "workspace" else {"specialists_folder": "outros"}
+        store.projects.update(OWNER, project["id"], revision=1, changes=changes)
+    pending = store.web_history(OWNER, chat)["queued_message"]
+    assert pending["specialist_context_changed"] is True
+    assert store.web_message(OWNER, chat, message["id"])["specialist_context_changed"] is True
+    assert "workspace" not in pending and "specialists_folder" not in pending["specialist"]
+    context = json.loads(store.next_input("web:" + chat, 0)["turn_context"])
+    assert context["web_project"]["workspace"] == str(original.resolve())
+    assert context["web_project"]["specialists_folder"] == "equipe"
+    assert context["specialist"] == specialist_metadata(project=project)
+    _, execution = reserve_message(store, chat)
+    with pytest.raises(WebConversationError):
+        store.web.update_specialist(execution, specialist_metadata())
+    store.web.update_specialist(execution, {**specialist_metadata(project=project), "revision": "rev-2"})
+    assert store.web_message(OWNER, chat, message["id"])["specialist"]["revision"] == "rev-2"
+
+
+def test_specialist_filter_and_cursor_separate_global_and_project_origins(store):
+    first = store.projects.create(OWNER, "Primeiro", specialists_folder="equipe")
+    second = store.projects.create(OWNER, "Segundo", specialists_folder="equipe")
+    chats = []
+    for index, project in enumerate((None, first, first, second)):
+        chat = store.web_create(OWNER, project_id=project["id"] if project else None)["id"]
+        store.web_submit(OWNER, chat, CLIENT_ID, "Revisar", specialist_id="writer",
+                         specialist_project_id=project["id"] if project else None, resolve_specialist=specialist_metadata)
+        finish_specialist_turn(store, chat, f"turn-{index}")
+        chats.append(chat)
+    global_catalog = store.web_catalog(OWNER, specialist_id="writer")
+    assert [row["id"] for row in global_catalog["conversations"]] == chats[:1]
+    assert {row.get("specialist_project_id") for row in global_catalog["participants"]} == {None, first["id"], second["id"]}
+    filters = {"specialist_id": "writer", "specialist_project_id": first["id"]}
+    page = store.web_catalog(OWNER, limit=1, **filters)
+    following = store.web_catalog(OWNER, cursor=page["next_cursor"], **filters)
+    assert {row["id"] for row in page["conversations"] + following["conversations"]} == set(chats[1:3])
+    for invalid in ({"specialist_project_id": first["id"]}, {"specialist_id": "writer", "cursor": page["next_cursor"]},
+                    {**filters, "specialist_project_id": second["id"], "cursor": page["next_cursor"]}):
+        with pytest.raises(WebConversationError):
+            store.web_catalog(OWNER, **invalid)
+    with pytest.raises(WebConversationError) as error:
+        store.web_catalog(OTHER, **filters)
+    assert error.value.code == "not_found"
+
+
+def test_local_specialist_steer_never_changes_origin_or_workspace(store, tmp_path):
+    project = store.projects.create(OWNER, "Projeto", workspace=str(tmp_path), specialists_folder="equipe")
+    chat = store.web_create(OWNER, project_id=project["id"])["id"]
+    global_choice = {"specialist_id": "writer", "resolve_specialist": specialist_metadata}
+    local = {**global_choice, "specialist_project_id": project["id"]}
+    store.web_submit(OWNER, chat, CLIENT_ID, "Primeira", **local)
+    inbox, execution = reserve_message(store, chat)
+    store.bind(execution, "epoch", "thread", "turn")
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    same = store.web_submit(OWNER, chat, "e" * 24, "Mesmo destino", **local)
+    store.projects.update(OWNER, project["id"], revision=1, changes={"workspace": str(tmp_path / "novo")})
+    for index, different in enumerate((global_choice, local)):
+        queued = store.web_submit(OWNER, chat, str(index) * 24, "Não direcionar", **different)
+        with pytest.raises(WebConversationError) as error:
+            store.web.queue_action(OWNER, chat, queued["id"], "steer", revision=queued["queue_revision"])
+        assert error.value.code == "steer_specialist_conflict"
+    store.web.queue_action(OWNER, chat, same["id"], "steer", revision=same["queue_revision"])
+    assert store.next_web_steer_input("web:" + chat, 0)
 
 
 def test_specialist_without_work_preserves_identity_on_replay_and_history_transfer(store):
@@ -1135,11 +1264,19 @@ def test_specialist_response_records_actual_revision_and_filters_even_after_an_o
 
 
 @pytest.mark.parametrize("work", ["review", None])
-def test_specialist_continuation_and_block_reply_inherit_author_only_within_visible_context(store, work):
-    chat = store.web_create(OWNER)["id"]
+@pytest.mark.parametrize("local", [True, False])
+def test_specialist_continuation_and_block_reply_inherit_author_only_within_visible_context(store, work, local):
+    project = store.projects.create(OWNER, "Projeto", specialists_folder="equipe") if local else None
+    project_id = project["id"] if project else None
+    chat = store.web_create(OWNER, project_id=project_id)["id"]
     store.web_submit(OWNER, chat, CLIENT_ID, "Primeira", specialist_id="writer", work_id=work,
-                     resolve_specialist=specialist_metadata)
+                     specialist_project_id=project_id, resolve_specialist=specialist_metadata)
     reply = finish_specialist_turn(store, chat, "turn")
+    sent, received = [json.loads(entry["content"][0]["text"]) for entry in participant_history.transfer(store.web, "web:" + chat)]
+    author = {"specialist_id": "writer", "name": "Revisor", "work_id": work}
+    if local:
+        author["specialist_project_id"] = project_id
+    assert sent["to"] == received["author"] == author
     continuation = {"continue_from_message_id": reply["id"], "resolve_specialist": specialist_metadata}
     with pytest.raises(WebConversationError) as error:
         store.web_submit(OWNER, store.web_create(OWNER)["id"], CLIENT_ID, "Outra conversa", **continuation)
@@ -1147,8 +1284,12 @@ def test_specialist_continuation_and_block_reply_inherit_author_only_within_visi
     with pytest.raises(WebConversationError) as error:
         store.web_submit(OWNER, chat, "e" * 24, "Outra tarefa", specialist_id="writer", work_id="write", **continuation)
     assert error.value.code == "invalid_specialist"
+    if local:
+        with pytest.raises(WebConversationError) as error:
+            store.web_submit(OWNER, chat, "e" * 24, "Outra origem", specialist_id="writer", work_id=work, **continuation)
+        assert error.value.code == "invalid_specialist"
     resumed = store.web_submit(OWNER, chat, "e" * 24, "Continuar", **continuation)
-    assert resumed["specialist"] == {**specialist_metadata(work=work), "continue_from_message_id": reply["id"]}
+    assert resumed["specialist"] == {**specialist_metadata(work=work, project=project), "continue_from_message_id": reply["id"]}
     final = finish_specialist_turn(store, chat, "next-turn")
     with store.db:
         store.db.execute("UPDATE web_messages SET blocks=? WHERE id=?", (json.dumps([{

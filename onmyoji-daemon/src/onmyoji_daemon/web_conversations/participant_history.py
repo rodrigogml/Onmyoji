@@ -43,7 +43,8 @@ def _messages(db, chat, floor, before, limit, *, origin=None, offset=0, sequence
         item = {"sequence": seq, "id": identifier, "role": role}
         if participant:
             item["author" if role == "assistant" else "to"] = {
-                key: participant.get(key) for key in ("specialist_id", "work_id", "name")}
+                key: participant[key] for key in ("specialist_id", "work_id", "name", "specialist_project_id")
+                if key in participant}
         elif role == "assistant":
             item["author"] = "Shikigami"
         if files:

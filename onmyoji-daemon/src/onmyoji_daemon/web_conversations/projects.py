@@ -20,7 +20,8 @@ if TYPE_CHECKING:
 PROJECT_OPTIONS = ("model", "reasoning_effort", "service_tier")
 DEFAULT_PROJECT_ICON = 1
 PROJECT_ICON_COUNT = 206
-_FIELDS = ("id", "name", "description", "workspace", "archived", "revision", *PROJECT_OPTIONS, "instructions", "icon")
+_FIELDS = ("id", "name", "description", "workspace", "archived", "revision", *PROJECT_OPTIONS,
+           "instructions", "icon", "specialists_folder")
 _CHANGES = frozenset(_FIELDS) - {"id", "revision"}
 _SELECT = ",".join(f"p.{key}" for key in _FIELDS)
 
@@ -75,6 +76,25 @@ def migrate_project_icon_collection(database: sqlite3.Connection, *, max_icon: i
     database.execute("UPDATE web_projects SET icon_expanded=icon")
     database.execute("ALTER TABLE web_projects DROP COLUMN icon")
     database.execute("ALTER TABLE web_projects RENAME COLUMN icon_expanded TO icon")
+
+
+def migrate_project_specialists(database: sqlite3.Connection) -> None:
+    """Projetos anteriores mantêm apenas o catálogo global até receberem uma subpasta."""
+    if "specialists_folder" not in {row[1] for row in database.execute("PRAGMA table_info(web_projects)")}:
+        database.execute("ALTER TABLE web_projects ADD COLUMN specialists_folder TEXT")
+
+
+def normalize_specialists_folder(value: object) -> str | None:
+    """Normaliza a subpasta portátil. A validação física ocorre no diretório de trabalho efetivo."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or len(value) > 4096 or not value.isprintable():
+        raise WebConversationError("invalid_specialist_root", "Informe uma subpasta de especialistas válida.")
+    path = value.strip().replace("\\", "/").rstrip("/")
+    parts = path.split("/")
+    if ":" in path or any(not part or part.endswith((".", " ")) for part in parts):
+        raise WebConversationError("invalid_specialist_root", "Use apenas uma subpasta relativa ao diretório de trabalho.")
+    return path
 
 
 def _mounted_file_systems() -> dict[Path, str]:
@@ -239,7 +259,8 @@ class WebProjectRepository:
 
     def create(self, owner: str, name: str, *, description: str = "", workspace: str | None = None,
                model: str | None = None, reasoning_effort: str | None = None, service_tier: str | None = None,
-               instructions: str | None = None, icon: int = DEFAULT_PROJECT_ICON) -> dict[str, Any]:
+               instructions: str | None = None, icon: int = DEFAULT_PROJECT_ICON,
+               specialists_folder: str | None = None) -> dict[str, Any]:
         """Cria um projeto ativo. A ausência de caminho herda a pasta da instância."""
         _validate_owner(owner)
         values = _values(name, description, workspace, False)
@@ -249,8 +270,9 @@ class WebProjectRepository:
         identifier, now = secrets.token_urlsafe(18), time.time()
         with self._write():
             self.db.execute("""INSERT INTO web_projects(id,owner,name,description,workspace,archived,created_at,updated_at,
-                model,reasoning_effort,service_tier,instructions,icon) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (identifier, owner, *values, now, now, *options, project_instructions(instructions), _project_icon(icon)))
+                model,reasoning_effort,service_tier,instructions,icon,specialists_folder) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (identifier, owner, *values, now, now, *options, project_instructions(instructions), _project_icon(icon),
+                 normalize_specialists_folder(specialists_folder)))
             return self.get(owner, identifier)
 
     def _current(self, owner: str, identifier: str, revision: int) -> dict[str, Any]:
@@ -272,9 +294,10 @@ class WebProjectRepository:
             for key in PROJECT_OPTIONS:
                 _validate_option(updated[key], key)
             self.db.execute("""UPDATE web_projects SET name=?,description=?,workspace=?,archived=?,
-                revision=revision+1,updated_at=?,model=?,reasoning_effort=?,service_tier=?,instructions=?,icon=? WHERE owner=? AND id=?""",
+                revision=revision+1,updated_at=?,model=?,reasoning_effort=?,service_tier=?,instructions=?,icon=?,
+                specialists_folder=? WHERE owner=? AND id=?""",
                 (*values, time.time(), *(updated[key] for key in PROJECT_OPTIONS), project_instructions(updated["instructions"]),
-                 _project_icon(updated["icon"]), owner, identifier))
+                 _project_icon(updated["icon"]), normalize_specialists_folder(updated["specialists_folder"]), owner, identifier))
             return self.get(owner, identifier)
 
     def delete(self, owner: str, identifier: str, *, revision: int) -> None:

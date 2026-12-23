@@ -185,8 +185,9 @@ def test_preview_and_learning_exclusions(participants):
         gateway._web_instruction_bundle("web:" + chat, None, "u" * 98304, specialist=catalog.resolve("alpha", "review"))
 
 
-def test_catalog_and_messages_http(participants, monkeypatch):
-    gateway, app, catalog, chat, post = participants
+@pytest.fixture
+def specialist_api(participants, monkeypatch):
+    gateway = participants[0]
     monkeypatch.setattr(gateway, "web_planning_available", lambda: False)
     with _LocalServer(gateway, conversations_enabled=True) as server:
         worker = Thread(target=server.serve_forever, daemon=True)
@@ -203,43 +204,142 @@ def test_catalog_and_messages_http(participants, monkeypatch):
                     return response.status, data if response.getheader("Content-Type") == "image/png" else json.loads(data)
 
         try:
-            assert api("specialists/settings", token="invalid")[0] == 401
-            assert api("specialists/settings")[1]["enabled"]
-            assert len(api("specialists")[1]["specialists"]) == 2
-            assert api("specialists/alpha")[1]["works"][0]["work_id"] == "review"
-            assert api("specialists/alpha/profile?v=123")[1].startswith(b"\x89PNG")
-            assert api("specialists/alpha/profile?path=x")[0] == 400
-            assert api("specialists/refresh", {})[0] == 200
-            assert api("specialists/validate", {"roots": []})[0] == 200
-            endpoint = f"conversations/{chat}/messages"
-            request = {"client_message_id": "1" * 16, "text": "Olá", "specialist_id": "alpha", "work_id": "review"}
-            assert api(endpoint, {**request, "instructions": "bad"})[0] == 400
-            assert api(endpoint, {**request, "work_id": "missing"})[0] == 409
-            assert api(endpoint, request)[0] == 202
-            wait_idle(gateway)
-            assert api(endpoint)[1]["messages"][-1]["specialist"]["specialist_id"] == "alpha"
-            prompt = {"client_message_id": "2" * 16, "text": "Como funciona a revisão?"}
-            for orphan in (None, "review"):
-                assert api(endpoint, {**prompt, "work_id": orphan})[0] == 400
-            free = {**prompt, "specialist_id": "alpha"}
-            assert api(endpoint, {**free, "work_id": ""})[0] == 400
-            assert api(endpoint, free)[0] == 202
-            wait_idle(gateway)
-            assert api(endpoint, {**free, "client_message_id": "3" * 16, "text": "Dê um exemplo.", "work_id": None})[0] == 202
-            wait_idle(gateway)
-            assert api(endpoint, {**request, "client_message_id": "4" * 16})[0] == 202
-            wait_idle(gateway)
-            messages = api(endpoint)[1]["messages"]
-            assert [m["specialist"]["work_id"] for m in messages if m["role"] == "assistant"] == [
-                "review", None, None, "review"]
-            starts = [args["developerInstructions"] for method, args in app.calls if method == "thread/start"]
-            assert len(starts) == 3
-            assert starts[0] == starts[2] and "ID exato): review" in starts[0]
-            assert "Nenhum trabalho do catálogo" in starts[1] and "(alpha)." in starts[1]
-            assert "ID exato" not in starts[1] and "PERSONALIDADE_PRIVADA" not in starts[1]
-            assert "Texto NULL" not in json.dumps(app.calls, ensure_ascii=False)
-            assert api("conversations?specialist_id=alpha")[1]["conversations"][0]["id"] == chat
-            assert not api("conversations?has_specialist=false")[1]["conversations"]
+            yield api
         finally:
             server.shutdown()
             worker.join(5)
+
+
+def test_catalog_and_messages_http(participants, specialist_api):
+    gateway, app, catalog, chat, post = participants
+    api = specialist_api
+    assert api("specialists/settings", token="invalid")[0] == 401
+    assert api("specialists/settings")[1]["enabled"]
+    assert len(api("specialists")[1]["specialists"]) == 2
+    assert api("specialists/alpha")[1]["works"][0]["work_id"] == "review"
+    assert api("specialists/alpha/profile?v=123")[1].startswith(b"\x89PNG")
+    assert api("specialists/alpha/profile?path=x")[0] == 400
+    assert api("specialists/refresh", {})[0] == 200
+    assert api("specialists/validate", {"roots": []})[0] == 200
+    endpoint = f"conversations/{chat}/messages"
+    request = {"client_message_id": "1" * 16, "text": "Olá", "specialist_id": "alpha", "work_id": "review"}
+    assert api(endpoint, {**request, "instructions": "bad"})[0] == 400
+    assert api(endpoint, {**request, "work_id": "missing"})[0] == 409
+    assert api(endpoint, request)[0] == 202
+    wait_idle(gateway)
+    assert api(endpoint)[1]["messages"][-1]["specialist"]["specialist_id"] == "alpha"
+    prompt = {"client_message_id": "2" * 16, "text": "Como funciona a revisão?"}
+    for orphan in (None, "review"):
+        assert api(endpoint, {**prompt, "work_id": orphan})[0] == 400
+    free = {**prompt, "specialist_id": "alpha"}
+    assert api(endpoint, {**free, "work_id": ""})[0] == 400
+    assert api(endpoint, free)[0] == 202
+    wait_idle(gateway)
+    assert api(endpoint, {**free, "client_message_id": "3" * 16, "text": "Dê um exemplo.", "work_id": None})[0] == 202
+    wait_idle(gateway)
+    assert api(endpoint, {**request, "client_message_id": "4" * 16})[0] == 202
+    wait_idle(gateway)
+    messages = api(endpoint)[1]["messages"]
+    assert [m["specialist"]["work_id"] for m in messages if m["role"] == "assistant"] == [
+        "review", None, None, "review"]
+    starts = [args["developerInstructions"] for method, args in app.calls if method == "thread/start"]
+    assert len(starts) == 3
+    assert starts[0] == starts[2] and "ID exato): review" in starts[0]
+    assert "Nenhum trabalho do catálogo" in starts[1] and "(alpha)." in starts[1]
+    assert "ID exato" not in starts[1] and "PERSONALIDADE_PRIVADA" not in starts[1]
+    assert "Texto NULL" not in json.dumps(app.calls, ensure_ascii=False)
+    assert api("conversations?specialist_id=alpha")[1]["conversations"][0]["id"] == chat
+    assert not api("conversations?has_specialist=false")[1]["conversations"]
+
+
+def test_project_origin_http_and_preview_are_owner_scoped(participants, specialist_api, monkeypatch):
+    gateway, app, catalog, no_project, _ = participants
+    api, store = specialist_api, gateway.store
+    package = _package(gateway.settings.project / "experts" / "Revisão" / "alpha")
+    with (package / "specialist.md").open("a", encoding="utf-8") as stream:
+        stream.write("INSTRUCAO_APENAS_LOCAL")
+    project_id = store.projects.create(OWNER, "Projeto", specialists_folder="experts",
+                                       instructions="ORIENTACAO_DO_PROJETO")["id"]
+    foreign = store.projects.create("b" * 64, "Privado", specialists_folder="experts")["id"]
+    chat = store.web_create(OWNER, project_id=project_id)["id"]
+    endpoint = f"conversations/{chat}/messages"
+    for suffix in ("", "/alpha", "/alpha/profile"):
+        assert api(f"specialists{suffix}?project_id={foreign}")[0] == 404
+    assert api(f"specialists/settings?project_id={project_id}")[0] == 400
+    assert api("specialists?workspace=outside")[0] == 400
+    status, data = api(f"specialists?project_id={project_id}")
+    assert status == 200
+    assert [(row["specialist_id"], row.get("specialist_project_id")) for row in data["specialists"]] == [
+        ("alpha", None), ("alpha", project_id), ("beta", None)]
+    assert api(f"specialists/alpha?project_id={project_id}")[1] == data["specialists"][1]
+    assert api(f"specialists/alpha/profile?project_id={project_id}&v=1") == (200, (package / "profile.png").read_bytes())
+    assert api(f"specialists/beta?project_id={project_id}")[0] == 404
+    fields = {"text": "Olá", "client_message_id": "l" * 16, "specialist_id": "alpha",
+              "specialist_project_id": project_id}
+    assert api(f"conversations/{no_project}/messages", fields)[0] == 400
+    assert api(endpoint, {**fields, "specialist_project_id": foreign})[0] == 400
+    assert api(endpoint, fields)[0] == 202
+    wait_idle(gateway)
+    assert api(endpoint)[1]["messages"][-1]["specialist"]["specialist_project_id"] == project_id
+    assert not api("conversations?specialist_id=alpha")[1]["conversations"]
+    filtered = api(f"conversations?specialist_id=alpha&specialist_project_id={project_id}")[1]
+    assert [c["id"] for c in filtered["conversations"]] == [chat]
+    monkeypatch.setattr("onmyoji_daemon.agent_notification.monitor.web_recipient", lambda _root: {"id": OWNER})
+    params = {"channel": "web", "project": project_id}
+    preview = gateway.handle("telegram.instructions.preview", params)
+    key = f"project:{project_id}:alpha"
+    assert key in {row["id"] for row in preview["participants"]}
+    local = gateway.handle("telegram.instructions.preview", {"channel": "web", "conversation": chat, "participant": key})
+    shared = gateway.handle("telegram.instructions.preview", {**params, "participant": "alpha"})
+    assert "INSTRUCAO_APENAS_LOCAL" in local["text"] and "INSTRUCAO_APENAS_LOCAL" not in shared["text"]
+    assert "ORIENTACAO_DO_PROJETO" in local["text"] and "ORIENTACAO_DO_PROJETO" in shared["text"]
+    assert api(endpoint, {"client_message_id": "g" * 16, "text": "Outro pedido", "specialist_id": "alpha"})[0] == 202
+    wait_idle(gateway)
+    starts = [p["developerInstructions"] for m, p in app.calls if m == "thread/start"]
+    assert starts == [local["text"], shared["text"]]
+    assert "specialist_project_id" not in api(endpoint)[1]["messages"][-1]["specialist"]
+
+
+@pytest.mark.parametrize("failure", [None, "workspace", "folder", "disabled"])
+def test_project_queue_uses_original_root_and_live_instructions(participants, tmp_path, failure):
+    gateway, app, catalog, _, _ = participants
+    first, second = tmp_path / "first", tmp_path / "second"
+    package = _package(first / "team" / "alpha")
+    _package(second / "team" / "alpha")
+    store = gateway.store
+    project = store.projects.create(OWNER, "Revisão", workspace=str(first), specialists_folder="team")
+    chat = store.web_create(OWNER, project_id=project["id"])["id"]
+
+    def enqueue(key):
+        return store.web_submit(OWNER, chat, key * 16, "Revisar " + key, specialist_id="alpha", work_id="review",
+                                specialist_project_id=project["id"],
+                                resolve_specialist=lambda sid, work, source: catalog.resolve(sid, work, source).metadata())
+
+    enqueue("a")
+    store.projects.update(OWNER, project["id"], revision=project["revision"], changes={"workspace": str(second)})
+    enqueue("b")
+    with (package / "specialist.md").open("a", encoding="utf-8") as stream:
+        stream.write("REVISADO_DEPOIS_DO_ENVIO")
+    if failure == "disabled":
+        _publish(catalog, tmp_path / "catalog", enabled=False)
+    elif failure:
+        missing = first if failure == "workspace" else first / "team"
+        missing.rename(tmp_path / "moved")
+    gateway._wake_worker("web:" + chat)
+    wait_idle(gateway)
+    if failure:
+        history = store.web_history(OWNER, chat)
+        assert history["queue_paused"] and not app.turns
+        assert history["queued_message"]["specialist_error"] == "specialist_unavailable"
+        assert history["queued_message"]["specialist_context_changed"] is True
+        if failure == "disabled":
+            _publish(catalog, tmp_path / "catalog")
+        else:
+            (tmp_path / "moved").rename(missing)
+        resume_queue(gateway, OWNER, chat, history["queue_revision"])
+        wait_idle(gateway)
+    starts = [p for m, p in app.calls if m == "thread/start"]
+    assert [p["cwd"] for p in starts] == [str(first), str(second)]
+    assert "REVISADO_DEPOIS_DO_ENVIO" in starts[0]["developerInstructions"]
+    assert "REVISADO_DEPOIS_DO_ENVIO" not in starts[1]["developerInstructions"]
+    assert app.turns == 2

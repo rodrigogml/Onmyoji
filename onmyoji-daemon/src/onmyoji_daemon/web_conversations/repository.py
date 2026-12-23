@@ -59,8 +59,7 @@ PUBLIC_FAILURES = frozenset({
 OMITTED = object()
 ExecutionOptions = Callable[[str | None, str | None], tuple[str, str]]
 SkillSelection = Callable[[], list[dict[str, str]]]
-SpecialistPair = tuple[str, str | None]
-SpecialistResolver = Callable[[str, str | None], dict[str, Any]]
+SpecialistResolver = Callable[[str, str | None], dict[str, Any]] | Callable[[str, str | None, dict], dict[str, Any]]
 _SPECIALIST_ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 
 
@@ -383,19 +382,36 @@ def _validate_owner(owner: str) -> None:
         raise WebConversationError("invalid_request", "Identidade Web inválida.")
 
 
-def _specialist_pair(specialist: dict | None) -> SpecialistPair | None:
+class _SpecialistSelection(NamedTuple):
+    """O projeto distingue pacotes homônimos. A revisão do conteúdo não altera o destinatário."""
+
+    identifier: str
+    work: str | None
+    project_id: str | None
+
+
+def _specialist_selection(specialist: dict | None) -> _SpecialistSelection | None:
     if specialist is None:
         return None
-    return specialist["specialist_id"], specialist["work_id"]
+    return _SpecialistSelection(specialist["specialist_id"], specialist["work_id"], specialist.get("specialist_project_id"))
 
 
-def _specialist_metadata(pair: SpecialistPair, metadata: dict, source: str | None) -> dict:
+def _check_specialist_project(project: dict | None, expected: str) -> None:
+    if not project or project["id"] != expected:
+        raise WebConversationError("invalid_specialist", "O especialista não pertence ao projeto da conversa.")
+    if not project.get("specialists_folder"):
+        raise WebConversationError("specialist_unavailable", "O projeto não possui pasta de especialistas configurada.")
+
+
+def _specialist_metadata(selection: _SpecialistSelection, metadata: dict, source: str | None) -> dict:
     """Filtra a projeção persistida para não expor arquivos nem instruções do pacote."""
     fields = ("specialist_id", "work_id", "name", "version", "revision")
     if (not isinstance(metadata, dict) or any(key not in metadata for key in fields)
-            or _specialist_pair(metadata) != pair):
+            or _specialist_selection(metadata) != selection):
         raise WebConversationError("specialist_unavailable", "O catálogo não confirmou a seleção do especialista.")
     public = {field: metadata[field] for field in fields}
+    if selection.project_id is not None:
+        public["specialist_project_id"] = selection.project_id
     if source:
         public["continue_from_message_id"] = source
     return public
@@ -648,6 +664,8 @@ class WebConversationRepository:
         context = {}
         if project is not None:
             context["web_project"] = {key: project[key] for key in ("id", "revision", "workspace", "inherited_workspace", "instructions")}
+            if project.get("specialists_folder"):
+                context["web_project"]["specialists_folder"] = project["specialists_folder"]
         if conversation["instructions"] is not None:
             context["web_instructions"] = conversation["instructions"]
         return context
@@ -1062,7 +1080,7 @@ class WebConversationRepository:
     def catalog(self, owner: str, *, q: str, cursor: str | None, limit: int, archived: bool,
                 project: str | None = None, pinned: bool = False, project_archived: bool = False,
                 event_type: str | None = None, specialist_id: str | None = None,
-                has_specialist: bool | None = None) -> dict[str, Any]:
+                specialist_project_id: str | None = None, has_specialist: bool | None = None) -> dict[str, Any]:
         _validate_owner(owner)
         _validate_page(0, limit)
         if not isinstance(q, str) or len(q) > MAX_SEARCH or type(archived) is not bool:
@@ -1073,6 +1091,10 @@ class WebConversationRepository:
                 specialist_id is not None and (has_specialist is not None or not isinstance(specialist_id, str)
                                                 or not _SPECIALIST_ID.fullmatch(specialist_id))):
             raise WebConversationError("invalid_request", "Filtro de especialista inválido.")
+        if specialist_project_id is not None:
+            if specialist_id is None:
+                raise WebConversationError("invalid_request", "Informe o especialista para filtrar por origem.")
+            self.store.projects.get(owner, specialist_project_id)
         trimmed = q.strip()
         if trimmed:
             _validate_text(q, MAX_SEARCH, "Busca")
@@ -1084,6 +1106,8 @@ class WebConversationRepository:
             cursor_scope += f"\0event_type\0{event_type}"
         if specialist_id is not None or has_specialist is not None:
             cursor_scope += f"\0specialist\0{specialist_id or ''}\0{has_specialist}"
+            if specialist_project_id is not None:
+                cursor_scope += f"\0{specialist_project_id}"
         query_key = hashlib.sha256(cursor_scope.encode("utf-8")).hexdigest()[:16]
         clauses, values = ["w.owner=?", "w.archived=?"], [owner, archived]
         if project == "none":
@@ -1104,8 +1128,8 @@ class WebConversationRepository:
         if specialist_id is not None or has_specialist is not None:
             author_filter = ""
             if specialist_id is not None:
-                author_filter = " AND a.specialist_id=?"
-                values.append(specialist_id)
+                author_filter = " AND a.specialist_id=? AND json_extract(a.author,'$.specialist_project_id') IS ?"
+                values.extend((specialist_id, specialist_project_id))
             clauses.append(("NOT " if has_specialist is False else "") + f"""EXISTS (
                 SELECT 1 FROM web_specialist_replies a JOIN web_messages m ON m.id=a.message_id
                 WHERE a.conversation_id=w.id AND m.log_only=0{author_filter})""")
@@ -1120,10 +1144,12 @@ class WebConversationRepository:
             rows = self.db.execute(f"""SELECT {_CATALOG_COLUMNS} FROM web_conversations w WHERE {' AND '.join(clauses)}
                 ORDER BY w.pinned DESC,w.updated_at DESC,w.id DESC LIMIT ?""", (*values, limit + 1)).fetchall()
             participants = self.db.execute("""SELECT author FROM (
-                SELECT a.author,ROW_NUMBER() OVER (PARTITION BY a.specialist_id ORDER BY m.created_at DESC,m.id DESC) position
+                SELECT a.author,ROW_NUMBER() OVER (PARTITION BY a.specialist_id,json_extract(a.author,'$.specialist_project_id')
+                    ORDER BY m.created_at DESC,m.id DESC) position
                 FROM web_specialist_replies a JOIN web_conversations w ON w.id=a.conversation_id
                 JOIN web_messages m ON m.id=a.message_id WHERE w.owner=? AND m.log_only=0)
-                WHERE position=1 ORDER BY json_extract(author,'$.name') COLLATE NOCASE""", (owner,)).fetchall()
+                WHERE position=1 ORDER BY json_extract(author,'$.name') COLLATE NOCASE,
+                    json_extract(author,'$.specialist_project_id'),json_extract(author,'$.specialist_id')""", (owner,)).fetchall()
         return {"conversations": [self._conversation(row) for row in rows[:limit]],
                 "participants": [json.loads(row[0]) for row in participants],
                 "next_cursor": _catalog_cursor(rows[limit - 1], query_key) if len(rows) > limit else None}
@@ -1278,6 +1304,16 @@ class WebConversationRepository:
                 return "uncertain", reply, failure
             return {"completed": "finished", "failed": "failed", "pending": "pending"}.get(state, "running"), reply, failure
 
+    def _specialist_context_changed(self, recorded: dict) -> bool:
+        """A fila mantém a origem admitida. A edição usará a pasta vigente, sem divulgar caminhos no histórico."""
+        row = self.db.execute("SELECT workspace,specialists_folder FROM web_projects WHERE id=?", (recorded["id"],)).fetchone()
+        if not row or row[1] != recorded.get("specialists_folder"):
+            return True
+        workspace = row[0]
+        if workspace is None and self.store.project_settings is not None:
+            workspace = str(self.store.project_settings().project)
+        return workspace != recorded["workspace"]
+
     def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None, *,
                          export_activity: bool = False) -> dict[str, Any]:
         message = _public_message(row[:-11])
@@ -1306,6 +1342,9 @@ class WebConversationRepository:
             context = {}
         if context.get("specialist"):
             message["specialist"] = context["specialist"]
+            if (queue == "queue" and context["specialist"].get("specialist_project_id")
+                    and self._specialist_context_changed(context["web_project"])):
+                message["specialist_context_changed"] = True
         if context.get("specialist_prompt") is True:
             message["specialist_prompt"] = True
         if queue and context.get("specialist_error"):
@@ -1452,8 +1491,8 @@ class WebConversationRepository:
             selected = context.get("specialist")
             if not selected:
                 raise WebConversationError("specialist_unavailable", "A solicitação não possui um especialista.")
-            context["specialist"] = _specialist_metadata(_specialist_pair(selected), specialist,
-                                                        selected.get("continue_from_message_id"))
+            context["specialist"] = _specialist_metadata(
+                _specialist_selection(selected), specialist, selected.get("continue_from_message_id"))
             context.pop("specialist_error", None)
             self.db.execute("UPDATE inbox_items SET turn_context=? WHERE id=?",
                             (json.dumps(context, ensure_ascii=False), row[0]))
@@ -1733,7 +1772,11 @@ class WebConversationRepository:
                     raise WebConversationError("steer_unavailable", "A conversa não tem um turno ativo para orientar.")
                 context = json.loads(raw_context)
                 target_context = json.loads(target[1])
-                if _specialist_pair(context.get("specialist")) != _specialist_pair(target_context.get("specialist")):
+                selection = _specialist_selection(context.get("specialist"))
+                if selection != _specialist_selection(target_context.get("specialist")) or (
+                        selection and selection.project_id and any(
+                            context["web_project"].get(key) != target_context["web_project"].get(key)
+                            for key in ("workspace", "specialists_folder"))):
                     raise WebConversationError("steer_specialist_conflict", "O turno atual tem outro destinatário ou trabalho.")
                 if (context.get("web_planning") is True) != (target_context.get("web_planning") is True):
                     raise WebConversationError("steer_mode_conflict", "A mensagem está em outro modo e será mantida na fila.")
@@ -1750,7 +1793,7 @@ class WebConversationRepository:
             self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
             return self._message(conversation, message)
 
-    def _specialist_origin(self, conversation: str, message: str, *, required: bool) -> SpecialistPair | None:
+    def _specialist_origin(self, conversation: str, message: str, *, required: bool) -> _SpecialistSelection | None:
         """Uma continuação pertence à resposta pública do mesmo chat e à sua janela de contexto."""
         row = self.db.execute("""SELECT a.author, m.sequence, COALESCE(s.context_floor,0), b.clean
             FROM web_messages m JOIN web_conversations w ON w.id=m.conversation_id
@@ -1761,7 +1804,7 @@ class WebConversationRepository:
             WHERE m.conversation_id=? AND m.id=? AND m.role='assistant' AND m.state='completed'
             AND m.intermediate=0 AND m.log_only=0""", (conversation, message)).fetchone()
         if row and row[0] and row[1] > row[2] and not row[3]:
-            return _specialist_pair(json.loads(row[0]))
+            return _specialist_selection(json.loads(row[0]))
         if required or (row and row[0]):
             raise WebConversationError("continuation_unavailable", "A resposta não permite continuar com o especialista.")
         return None
@@ -1773,7 +1816,7 @@ class WebConversationRepository:
                suggest_title: bool = False, block_reply: dict | None = None,
                attachment_count_limit: int | None = None, planning: bool = False,
                planning_available: bool = True, specialist_id: str | None = None,
-               work_id: str | None = None, continue_from_message_id: str | None = None,
+               work_id: str | None = None, specialist_project_id: str | None = None, continue_from_message_id: str | None = None,
                specialist_prompt: bool = False, resolve_specialist: SpecialistResolver | None = None) -> dict[str, Any]:
         from ..telegram_persistence import GatewayPersistenceError
         from .attachments import MAX_MESSAGE_ATTACHMENTS
@@ -1819,42 +1862,53 @@ class WebConversationRepository:
             payload = b"\0block\0" + encoded_reply + b"\0" + payload
         if planning:
             payload = b"\0planning\0" + payload
-        pair = None
-        if specialist_id is not None or work_id is not None:
+        selection = None
+        if specialist_id is not None or work_id is not None or specialist_project_id is not None:
             if not isinstance(specialist_id, str) or not _SPECIALIST_ID.fullmatch(specialist_id):
                 raise WebConversationError("invalid_specialist", "Informe um especialista válido.")
             if work_id is not None and (not isinstance(work_id, str) or not _SPECIALIST_ID.fullmatch(work_id)):
                 raise WebConversationError("invalid_specialist", "Identificador de trabalho inválido.")
-            pair = specialist_id, work_id
+            if specialist_project_id is not None and (not isinstance(specialist_project_id, str)
+                                                       or not PUBLIC_ID.fullmatch(specialist_project_id)):
+                raise WebConversationError("invalid_specialist", "Identificador do projeto do especialista inválido.")
+            selection = _SpecialistSelection(specialist_id, work_id, specialist_project_id)
         if type(specialist_prompt) is not bool:
             raise WebConversationError("invalid_specialist", "Origem de prompt inválida.")
         if continue_from_message_id is not None:
             _validate_id(continue_from_message_id)
             if block_reply is not None and block_reply["message_id"] != continue_from_message_id:
                 raise WebConversationError("invalid_specialist", "A continuação deve apontar para a mensagem do bloco.")
-        if pair or continue_from_message_id or specialist_prompt:
-            identity = json.dumps([pair, continue_from_message_id, specialist_prompt], separators=(",", ":")).encode("ascii")
+        if selection or continue_from_message_id or specialist_prompt:
+            # Mantém os recibos globais anteriores ao catálogo por projeto.
+            target = selection[:2] if selection and selection.project_id is None else selection
+            identity = json.dumps([target, continue_from_message_id, specialist_prompt], separators=(",", ":")).encode("ascii")
             payload = b"\0specialist\0" + identity + b"\0" + payload
         fingerprint = hashlib.sha256(payload).hexdigest()
         selected_skills = []
         specialist = None
         source = continue_from_message_id or (block_reply["message_id"] if block_reply else None)
         selection_error = None
-        if resolve_skills is not None or pair or source:
+        specialist_project = None
+        if resolve_skills is not None or selection or source:
             with self.store.lock:
-                self._owned(owner, conversation)
+                owned = self._owned(owner, conversation)
                 if prior := self._existing_receipt(conversation, client_message_id, fingerprint):
                     return prior
                 if source:
                     inherited = self._specialist_origin(conversation, source, required=continue_from_message_id is not None)
-                    if pair and pair != inherited:
+                    if selection and selection != inherited:
                         raise WebConversationError("invalid_specialist", "O destinatário diverge da resposta de origem.")
-                    pair = inherited
+                    selection = inherited
+                if selection and selection.project_id is not None:
+                    specialist_project = self._project_snapshot(owner, dict(zip(_CATALOG_FIELDS, owned)))
+                    _check_specialist_project(specialist_project, selection.project_id)
             try:
-                if pair:
+                if selection:
                     if resolve_specialist is None:
                         raise WebConversationError("specialist_unavailable", "Catálogo de especialistas indisponível.")
-                    specialist = _specialist_metadata(pair, resolve_specialist(*pair), source)
+                    metadata = (resolve_specialist(selection.identifier, selection.work, specialist_project)
+                                if specialist_project is not None else resolve_specialist(selection.identifier, selection.work))
+                    specialist = _specialist_metadata(selection, metadata, source)
                 if resolve_skills is not None:
                     selected_skills = resolve_skills()
             except WebConversationError as error:
@@ -1878,6 +1932,8 @@ class WebConversationRepository:
             if specialist and source:
                 self._specialist_origin(conversation, source, required=True)
             project = self._project_snapshot(owner, preferences)
+            if specialist_project is not None and specialist_project != project:
+                raise WebConversationError("project_context_changed", "O projeto foi alterado. Confira o especialista e reenvie.")
             if resolve_skills is not None and getattr(resolve_skills, "project", project) != project:
                 raise WebConversationError("project_context_changed", "O projeto foi alterado. Confira a seleção de skills e reenvie.")
             resolve_options = self._resolve_with_defaults(resolve_options, preferences, project)
@@ -2034,6 +2090,8 @@ class WebConversationRepository:
                        **self._execution_context(project, preferences)}
             specialist = context["web_goal"].pop("specialist", None)
             if specialist:
+                if "specialist_project_id" in specialist:
+                    _check_specialist_project(project, specialist["specialist_project_id"])
                 context["specialist"] = specialist
             resolve = self._resolve_with_defaults(resolve_options, preferences, project)
             if resolve is not None:

@@ -227,7 +227,8 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $query = $queryOverride ?? ($_SERVER['QUERY_STRING'] ?? '');
     $goal = str_ends_with($path, '/messages') && $query === 'goal=1';
     $itemQuery = $method === 'GET' && (
-        ($portrait && preg_match('/\Av=[a-zA-Z0-9_-]{1,128}\z/D', $query) === 1)
+        ($specialists && $path !== '/api/specialists/settings' && preg_match('/\Aproject_id=[A-Za-z0-9_-]{16,64}\z/D', $query) === 1)
+        || ($portrait && preg_match('/\A(?:project_id=[A-Za-z0-9_-]{16,64}&)?v=[a-zA-Z0-9_-]{1,128}\z/D', $query) === 1)
         || ($file && in_array($query, ['view=image', 'view=thumbnail', 'view=audio', 'view=sticker'], true))
         || ($message && preg_match('/\A(?:(?:export=1&)?activity_before=[1-9][0-9]{0,15}|change=[A-Za-z0-9_-]{16,64})\z/D', $query) === 1)
         || ($path === '/api/conversations/options' && (in_array($query, ['refresh=1', 'attachments=1'], true)

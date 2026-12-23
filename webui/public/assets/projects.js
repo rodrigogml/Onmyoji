@@ -64,6 +64,10 @@ export function initializeProjectsPage(root) {
     const retry = lookup('retry');
     const feedback = lookup('form-feedback');
     const validate = lookup('validate');
+    const validateSpecialists = lookup('validate-specialists');
+    const specialistsFolder = field('specialists_folder');
+    const specialistsFeedback = lookup('specialists-feedback');
+    const workspaceValue = () => field('workspace_mode').value === 'custom' ? field('workspace').value.trim() : null;
     const submit = form.querySelector('[type="submit"]');
     const request = (url, options) => call(root.dataset.csrf, url, options);
     const iconChoices = lookup('icon-options');
@@ -83,12 +87,28 @@ export function initializeProjectsPage(root) {
         option.append(input, glyph);
         iconChoices.append(option);
     }
-    bindProjectWorkspaceBrowser(lookup('workspace-dialog'), lookup('browse-workspace'), {
+    const openBrowser = bindProjectWorkspaceBrowser(lookup('workspace-dialog'), lookup('browse-workspace'), {
         request, currentWorkspace: () => field('workspace').value.trim() || null,
         selectWorkspace(value) {
             field('workspace').value = value;
             workspaceChanged();
         },
+    });
+    const browseSpecialists = lookup('browse-specialists');
+    browseSpecialists.addEventListener('click', () => {
+        const workspace = workspaceValue();
+        openBrowser({
+            heading: 'Escolher pasta de especialistas',
+            roots: 'Diretório de trabalho',
+            currentWorkspace: () => specialistsFolder.value.trim() || null,
+            selectWorkspace(value) {
+                specialistsFolder.value = value;
+                specialistsChanged();
+            },
+            request(url, { body, ...options }) {
+                return request(url, { ...options, body: { workspace, specialists_folder: body.workspace, after: body.after } });
+            },
+        });
     });
     let projects = [];
     let current;
@@ -96,6 +116,7 @@ export function initializeProjectsPage(root) {
     let catalogue;
     let formEpoch = 0;
     let workspaceEpoch = 0;
+    let specialistsEpoch = 0;
     let saving = false;
 
     function render() {
@@ -201,10 +222,11 @@ export function initializeProjectsPage(root) {
         feedback.textContent = '';
         lookup('workspace-feedback').textContent = '';
         lookup('dialog-title').textContent = project ? 'Editar projeto' : 'Novo projeto';
-        for (const key of ['name', 'description', 'workspace', 'instructions']) field(key).value = project?.[key] ?? '';
+        for (const key of ['name', 'description', 'workspace', 'specialists_folder', 'instructions']) field(key).value = project?.[key] ?? '';
         field('icon').value = String(project?.icon ?? DEFAULT_PROJECT_ICON);
         field('workspace_mode').value = project?.workspace ? 'custom' : 'inherit';
         showWorkspace();
+        specialistsChanged();
         options(project || {});
         dialog.showModal();
         const selected = iconChoices.querySelector('input:checked')?.getBoundingClientRect();
@@ -235,6 +257,15 @@ export function initializeProjectsPage(root) {
         setBusy(validate, false);
         lookup('workspace-feedback').textContent = '';
         showWorkspace();
+        specialistsChanged();
+    }
+
+    function specialistsChanged() {
+        specialistsEpoch += 1;
+        specialistsFeedback.textContent = '';
+        setBusy(validateSpecialists, false);
+        browseSpecialists.disabled = workspaceValue() === '';
+        validateSpecialists.disabled = browseSpecialists.disabled || !specialistsFolder.value.trim();
     }
 
     create.addEventListener('click', () => void open());
@@ -249,19 +280,44 @@ export function initializeProjectsPage(root) {
     });
     field('workspace_mode').addEventListener('change', workspaceChanged);
     field('workspace').addEventListener('input', workspaceChanged);
+    specialistsFolder.addEventListener('input', specialistsChanged);
     field('model').addEventListener('change', () => options({ model: field('model').value }));
     validate.addEventListener('click', async () => {
         const epoch = ++workspaceEpoch;
         setBusy(validate, true);
         const notice = lookup('workspace-feedback');
         try {
-            const workspace = field('workspace_mode').value === 'custom' ? field('workspace').value.trim() : null;
+            const workspace = workspaceValue();
             const response = await request('/api/projects/workspace/validate', { method: 'POST', body: { workspace } });
             if (epoch === workspaceEpoch) notice.textContent = `${response.workspace} · ${response.mode === 'read-only' ? 'Somente leitura' : 'Leitura e escrita'}`;
         } catch (error) {
             if (epoch === workspaceEpoch) notice.textContent = error.message;
         } finally {
             if (epoch === workspaceEpoch) setBusy(validate, false);
+        }
+    });
+    validateSpecialists.addEventListener('click', async () => {
+        const epoch = ++specialistsEpoch;
+        setBusy(validateSpecialists, true);
+        specialistsFeedback.textContent = '';
+        try {
+            const report = await request('/api/projects/workspace/validate', {
+                method: 'POST', body: { workspace: workspaceValue(), specialists_folder: specialistsFolder.value.trim() },
+            });
+            if (epoch !== specialistsEpoch) return;
+            const total = report.specialist_count;
+            const works = report.work_count;
+            const summary = [`${total} especialista${total === 1 ? '' : 's'} · ${works} trabalho${works === 1 ? '' : 's'}`];
+            for (const category of report.categories) {
+                const names = report.specialists.filter(person => person.category === category).map(person => person.name);
+                summary.push([category, names.join(', ')].join(' · '));
+            }
+            for (const item of report.diagnostics) summary.push([item.path, item.message].filter(Boolean).join(' — '));
+            specialistsFeedback.textContent = summary.join('\n');
+        } catch (error) {
+            if (epoch === specialistsEpoch) specialistsFeedback.textContent = error.message;
+        } finally {
+            if (epoch === specialistsEpoch) setBusy(validateSpecialists, false);
         }
     });
     form.addEventListener('submit', async (event) => {
@@ -272,7 +328,8 @@ export function initializeProjectsPage(root) {
         feedback.textContent = '';
         const body = {
             name: field('name').value.trim(), description: field('description').value.trim(), instructions: field('instructions').value.trim() || null,
-            workspace: field('workspace_mode').value === 'custom' ? field('workspace').value.trim() : null,
+            workspace: workspaceValue(),
+            specialists_folder: specialistsFolder.value.trim() || null,
             icon: Number(field('icon').value),
         };
         if (current) body.revision = current.revision;

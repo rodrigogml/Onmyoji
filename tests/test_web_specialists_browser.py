@@ -366,6 +366,143 @@ def test_specialist_without_work_by_button_and_mention(tmp_path, monkeypatch):
         ]
 
 
+def test_project_switch_ignores_late_specialists_and_keeps_distinct_origins(tmp_path, monkeypatch):
+    source = _catalog(tmp_path)
+    other = _catalog(tmp_path / "outra", "late", "Não exibir")
+    root = tmp_path / "instancia"
+    with execution_panel(root, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
+        owner = json.loads((root / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+        catalog = SpecialistCatalog(root)
+        catalog.save({"roots": [str(source)], "enabled": True, "revision": catalog.settings()["revision"]})
+        _catalog(gateway.settings.project)
+        store = gateway.store
+        first = store.projects.create(owner, "Projeto anterior", workspace=str(other.parent), specialists_folder=other.name)
+        second = store.projects.create(owner, "Projeto atual", specialists_folder="catálogo")
+        previous = store.web_create(owner, "Primeira", project_id=first["id"])["id"]
+        current = store.web_create(owner, "Segunda", project_id=second["id"])["id"]
+        run_browser_check(tmp_path, url, cookies, r"""
+    const field = name => "document.querySelector('[data-" + name + "]')";
+    const click = name => evaluate(field(name) + '.click()');
+    const input = field('chat-input');
+    const open = field('specialist-open');
+    const menu = field('chat-skill-panel');
+    const profile = open + '.querySelector("img")';
+    const ready = open + '?.matches(":enabled:not([hidden])") && !' + field('chat-send') + '.disabled';
+    const type = async text => {
+        await evaluate(input + '.focus(); ' + input + '.select()');
+        await command('Input.insertText', {text});
+    };
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: '(' + (() => {
+        const original = window.fetch;
+        window.fetch = async (path, options) => {
+            const response = await original(path, options);
+            if (path === '/api/specialists?project_id=__FIRST__') {
+                await new Promise(resolve => { window.releasePrevious = resolve; });
+                window.released = true;
+            }
+            return response;
+        };
+    }).toString() + ')()'});
+    await command('Page.navigate', {url:base + '/?section=conversas&conversation=__PREVIOUS__'});
+    await waitFor(ready + ' && window.releasePrevious && ' + field('chat-title') + '.textContent === "Primeira"',
+        'O catálogo do projeto anterior não foi solicitado.');
+    await type('@');
+    await waitFor(field('chat-skill-feedback') + '.textContent.includes("Consultando especialistas")', 'O @ não está em consulta.');
+    await evaluate('[...document.querySelectorAll("[data-chat-thread]")].find(button => '
+        + 'button.querySelector("[data-chat-thread-title]").textContent === "Segunda").click()');
+    await waitFor(ready + ' && ' + field('chat-title') + '.textContent === "Segunda"', 'O segundo projeto não abriu.');
+    await type('Pedido\n@rev');
+    await waitFor(menu + '.textContent.includes("Revisão técnica · Projeto") && '
+        + menu + '.textContent.includes("Revisão técnica · Global")', 'O @ não distinguiu os homônimos.');
+    await evaluate('window.releasePrevious()');
+    await waitFor('window.released', 'O primeiro catálogo não foi liberado.');
+    await type('@');
+    await waitFor(menu + '.textContent.includes("Revisão técnica · Projeto")', 'A resposta atrasada substituiu o catálogo ativo.');
+    if (await evaluate(menu + '.textContent.includes("Não exibir")')) throw Error('O @ misturou dois projetos.');
+    await evaluate('[...document.querySelectorAll("[data-chat-specialist-option]")]'
+        + '.find(option => option.textContent.includes("· Projeto")).click()');
+    await waitFor(open + '.title === "Revisão técnica · Projeto" && ' + profile + '?.naturalWidth === 300 && !'
+        + input + '.value && !' + field('specialist-dialog') + '.open', 'Seleção local ou retrato incorreto.');
+    if (!await evaluate(profile + '.src.includes("project_id=__SECOND__")')) throw Error('O retrato usou o catálogo global.');
+    await type('Primeiro');
+    await click('chat-send');
+    await waitFor(ready + ' && ' + field('chat-queued-preview') + '.textContent.includes("Projeto · Primeiro")', 'Falha no primeiro envio.');
+    await type('Segundo');
+    await click('chat-send');
+    await waitFor(ready + ' && ' + field('chat-queued-items') + '.options.length === 2', 'Falha no segundo envio.');
+    await click('specialist-open');
+    await waitFor(field('specialist-switch') + '.getClientRects().length', 'A seleção local não se manteve.');
+    await click('specialist-switch');
+    await waitFor('document.querySelectorAll("[data-specialist-card=review]").length === 2', 'A galeria perdeu uma origem.');
+    await evaluate('document.querySelector("[data-specialist-card=review]:not([data-specialist-project])").click()');
+    await click('specialist-apply');
+    await waitFor(open + '.title === "Revisão técnica · Global · audit" && ' + profile + '?.naturalWidth === 300',
+        'A escolha global manteve o especialista do projeto.');
+    if (await evaluate(profile + '.src.includes("project_id")')) throw Error('O retrato global usou o catálogo local.');
+    await click('chat-send');
+    await waitFor(ready + ' && ' + field('chat-queued-items') + '.options.length === 3', 'Falha no envio global.');
+    await click('chat-new');
+    await waitFor(ready + ' && ' + open + '.title === "Especialistas"', 'O chat novo herdou a seleção local.');
+    await type('@');
+    await waitFor(menu + '.textContent.includes("Revisão técnica")', 'Catálogo global indisponível.');
+    if (await evaluate('document.querySelectorAll("[data-chat-specialist-option]").length') !== 2)
+        throw Error('A conversa sem projeto recebeu um especialista local.');
+""".replace("__FIRST__", first["id"]).replace("__SECOND__", second["id"]).replace("__PREVIOUS__", previous))
+        queued = store.web_history(owner, current)["queued_messages"]
+        assert [(item["specialist"].get("specialist_project_id"), item["specialist"]["work_id"]) for item in queued] == [
+            (second["id"], None), (second["id"], None), (None, "audit")]
+
+
+def test_project_queue_recovery_confirms_new_origin_even_for_same_specialist(tmp_path, monkeypatch):
+    old = _catalog(tmp_path / "anterior")
+    new = _catalog(tmp_path / "novo")
+    root = tmp_path / "instancia"
+    with execution_panel(root, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
+        owner = json.loads((root / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+        catalog = SpecialistCatalog(root)
+        catalog.save({"roots": [], "enabled": True, "revision": catalog.settings()["revision"]})
+        store = gateway.store
+        project = store.projects.create(owner, "Pesquisa", workspace=str(old.parent), specialists_folder=old.name)
+        conversation = store.web_create(owner, "Revisão", project_id=project["id"])["id"]
+        message = store.web_submit(owner, conversation, uuid4().hex, "Revisar", specialist_id="review",
+                                   specialist_project_id=project["id"],
+                                   resolve_specialist=lambda person, work, context: catalog.resolve(person, work, context).metadata())
+        store.projects.update(owner, project["id"], revision=project["revision"], changes={"workspace": str(new.parent)})
+        run_browser_check(tmp_path, url, cookies, r"""
+    const field = name => "document.querySelector('[data-" + name + "]')";
+    const click = name => evaluate(field(name) + '.click()');
+    const input = field('chat-input');
+    const ready = field('chat-queued-menu') + '?.matches(":enabled") && !' + field('chat-queued') + '.hidden';
+    const edit = async () => {
+        await click('chat-queued-menu');
+        await click('chat-queue-action="edit"');
+        await waitFor(field('specialist-recover') + '.getClientRects().length && '
+            + field('specialist-recover-description') + '.textContent.includes("pasta atual")',
+            'Mudança de diretório não foi informada antes da retirada da fila.');
+    };
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+    await waitFor(ready + ' && ' + field('specialist-open') + '.matches(":enabled:not([hidden])")', 'A fila não abriu.');
+    await evaluate(input + '.focus()');
+    await command('Input.insertText', {text:'@rev'});
+    await waitFor(field('chat-specialist-option') + '?.textContent.includes("Projeto")', 'A menção perdeu o projeto.');
+    await click('chat-specialist-option');
+    await edit();
+    await click('specialist-close');
+    await waitFor(ready + ' && !' + input + '.value', 'Cancelar alterou a fila ou o rascunho.');
+    await edit();
+    await click('specialist-apply');
+    await waitFor(field('chat-queued') + '.hidden && ' + input + '.value === "Revisar" && !' + input + '.readOnly',
+        'A confirmação não devolveu o pedido ao compositor.');
+    await click('chat-send');
+    await waitFor(ready + ' && !' + input + '.value', 'Não foi possível reenviar a mensagem com o contexto atual.');
+""")
+        revised, = store.web_history(owner, conversation)["queued_messages"]
+        assert revised["id"] != message["id"]
+        assert revised["specialist"]["specialist_project_id"] == project["id"]
+        assert not revised.get("specialist_context_changed")
+
+
 def test_catalogue_unavailable_then_recovers_in_existing_and_new_conversations(tmp_path, monkeypatch):
     source = _catalog(tmp_path)
     root = tmp_path / "instancia"
@@ -424,8 +561,8 @@ def test_catalogue_unavailable_then_recovers_in_existing_and_new_conversations(t
 """)
 
 
-@pytest.mark.parametrize("work_id", ["audit", None])
-def test_participant_filter_and_message_avatar_without_thread_badges(tmp_path, monkeypatch, work_id):
+@pytest.mark.parametrize("work_id, local", [("audit", False), (None, False), (None, True)])
+def test_participant_filter_and_message_avatar_without_thread_badges(tmp_path, monkeypatch, work_id, local):
     source = _catalog(tmp_path)
     root = tmp_path / "instancia"
     with execution_panel(root, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
@@ -434,10 +571,12 @@ def test_participant_filter_and_message_avatar_without_thread_badges(tmp_path, m
         catalog.save({"roots": [str(source)], "enabled": True, "revision": catalog.settings()["revision"]})
         store = gateway.store
         store.web_create(owner, "Outra conversa")
-        project = store.projects.create(owner, "Pesquisa", icon=6)
+        _catalog(gateway.settings.project)
+        project = store.projects.create(owner, "Pesquisa", icon=6, specialists_folder="catálogo")
         conversation = store.web_create(owner, "Revisão", project_id=project["id"])["id"]
         store.web_submit(owner, conversation, uuid4().hex, "Revisar", specialist_id="review", work_id=work_id,
-                         resolve_specialist=lambda person, work: catalog.resolve(person, work).metadata())
+                         specialist_project_id=project["id"] if local else None,
+                         resolve_specialist=lambda person, work, context=None: catalog.resolve(person, work, context).metadata())
         inbox = store.next_input("web:" + conversation, 0)["id"]
         execution = store.reserve("web:" + conversation, 0, inbox, 30)
         store.bind(execution, "epoch", "thread", "turn")
@@ -448,9 +587,12 @@ def test_participant_filter_and_message_avatar_without_thread_badges(tmp_path, m
     await waitFor('document.querySelector("[data-specialist-filter]")?.options.length === 4'
         + ' && document.querySelector(".chat-message-assistant .specialist-portrait img")?.naturalWidth === 300',
         'A autoria e o retrato da resposta devem continuar disponíveis.');
+    const project = __SOURCE__;
+    const image = await evaluate('document.querySelector(".chat-message-assistant .specialist-portrait img").src');
+    if (new URL(image).searchParams.get('project_id') !== project) throw Error('O retrato usou outra origem.');
     for (const selector of ['.chat-message-user', '.chat-message-assistant']) {
         const byline = await evaluate('document.querySelector("' + selector + ' .chat-message-meta strong").textContent');
-        if (!byline.includes('Revisão técnica') || /\b(null|undefined)\b/.test(byline))
+        if (!byline.includes('Revisão técnica · ' + (project ? 'Projeto' : 'Global')) || /\b(null|undefined)\b/.test(byline))
             throw Error('A identificação do participante apresentou um trabalho inválido.');
     }
     if (await evaluate('document.querySelector(".specialist-continue, [data-specialist-overlay], [data-specialist-header], '
@@ -458,29 +600,36 @@ def test_participant_filter_and_message_avatar_without_thread_badges(tmp_path, m
         throw Error('A conversa recebeu sobreícone ou ação de continuação.');
     if (!await evaluate('document.querySelector("[data-chat-thread-project-icon] [data-project-icon]")?.dataset.projectIcon === "6"'))
         throw Error('O ícone do projeto desapareceu.');
-    await evaluate('(() => {const e=document.querySelector("[data-specialist-filter]"); e.value="id:review"; e.dispatchEvent(new Event("change"));})()');
+    const option = await evaluate('document.querySelector("[data-specialist-filter]").options[3].textContent');
+    if (!option.includes(project ? 'Projeto Pesquisa' : 'Global')) throw Error('O filtro não identifica a origem.');
+    await evaluate('(() => {const e=document.querySelector("[data-specialist-filter]"); e.selectedIndex=3; e.dispatchEvent(new Event("change"));})()');
     await waitFor('document.querySelectorAll("[data-chat-thread]").length === 1', 'O filtro não restringiu a lista.');
     if (await evaluate('document.querySelector("[data-specialist-open]").hasAttribute("data-specialist-selected")'))
         throw Error('A autoria antiga não deve selecionar um destinatário automaticamente.');
-""")
+""".replace("__SOURCE__", json.dumps(project["id"] if local else None)))
 
 
-@pytest.mark.parametrize("work_id", ["audit", None])
-def test_specialist_goal_uses_explicit_target_without_sending_the_draft(tmp_path, monkeypatch, work_id):
+@pytest.mark.parametrize("work_id, local", [("audit", False), (None, False), ("audit", True)])
+def test_specialist_goal_uses_explicit_target_without_sending_the_draft(tmp_path, monkeypatch, work_id, local):
     source = _catalog(tmp_path)
     root = tmp_path / "instancia"
     admissions = []
     monkeypatch.setattr(WebConversationGoals, "available", lambda _: True)
 
-    def admit(owner, conversation, action, objective, expected, confirm, *, resolve_options, specialist):
-        admissions.append((action, objective, confirm, specialist))
+    def admit(owner, conversation, action, objective, expected, confirm, *, resolve_options, specialist, expected_project=None):
+        admissions.append((action, objective, confirm, specialist, expected_project))
         return {"pending": False, "specialist": specialist, "goal": {"objective": objective, "status": "active"}}
 
     with execution_panel(root, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
         owner = json.loads((root / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
         catalog = SpecialistCatalog(root)
-        catalog.save({"roots": [str(source)], "enabled": True, "revision": catalog.settings()["revision"]})
-        conversation = gateway.store.web_create(owner, "Verificação")["id"]
+        project = None
+        if local:
+            _catalog(gateway.settings.project)
+            created = gateway.store.projects.create(owner, "Projeto da meta", specialists_folder="catálogo")
+            project = gateway.store.projects.context(owner, created["id"], gateway.settings)
+        catalog.save({"roots": [] if local else [str(source)], "enabled": True, "revision": catalog.settings()["revision"]})
+        conversation = gateway.store.web_create(owner, "Verificação", project_id=project["id"] if project else None)["id"]
         monkeypatch.setattr(gateway, "web_goal_admit", admit)
         run_browser_check(tmp_path, url, cookies, r"""
     const item = name => "document.querySelector('[data-" + name + "]')";
@@ -518,5 +667,5 @@ def test_specialist_goal_uses_explicit_target_without_sending_the_draft(tmp_path
         + '.hasAttribute("data-specialist-selected") && ' + item('chat-input') + '.value === ' + JSON.stringify(expectedDraft),
         'A meta perdeu o rascunho ou a seleção do especialista.');
 """.replace("__WORK_ID__", json.dumps(work_id)))
-        assert admissions == [("start", "Rever os pedidos", True, catalog.resolve("review", work_id).metadata())]
+        assert admissions == [("start", "Rever os pedidos", True, catalog.resolve("review", work_id, project).metadata(), project)]
         assert gateway.store.web_history(owner, conversation)["messages"] == []

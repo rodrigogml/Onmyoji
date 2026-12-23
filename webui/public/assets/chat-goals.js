@@ -1,4 +1,5 @@
 import { positionChatPopover } from './chat-menu.js';
+import { specialistLabel, specialistSelection } from './chat-specialists.js';
 
 const statuses = Object.freeze({
     active: 'Ativa', paused: 'Pausada', blocked: 'Bloqueada', complete: 'Concluída',
@@ -115,7 +116,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
         const participant = panel.proposal?.action === 'set' ? panel.proposal.target
             : goal ? goal.specialist ?? snapshot.specialist : panel.thread.specialistDraft?.target;
         specialist.hidden = !participant;
-        specialist.textContent = participant ? ['Responsável', participant.name, participant.work_id].filter(Boolean).join(' · ') : '';
+        specialist.textContent = participant ? 'Responsável · ' + specialistLabel(participant, Boolean(panel.thread.record.project_id)) : '';
         recreate.hidden = !goal || !state.recreate || panel.mode === 'confirm';
         recreate.disabled = !editable;
         summary.hidden = panel.mode === 'confirm' || !goal;
@@ -306,8 +307,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
         const { action, objective: text, expectedRevision } = proposal;
         const payload = { action, confirm: true };
         if (action === 'set' && proposal.target) {
-            payload.specialist_id = proposal.target.specialist_id;
-            if (proposal.target.work_id != null) payload.work_id = proposal.target.work_id;
+            Object.assign(payload, specialistSelection(proposal.target));
         }
         if (typeof text === 'string') payload.objective = text;
         if (typeof expectedRevision === 'string' && /^[0-9a-f]{64}$/.test(expectedRevision)) {
