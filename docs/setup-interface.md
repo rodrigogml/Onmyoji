@@ -15,7 +15,7 @@ Esta convenção define a apresentação e a interação dos scripts de setup do
 
 ## Menus navegáveis
 
-Use `screen()` somente ao abrir uma tela que possui navegação própria e permanece ativa até o operador escolher `X. Voltar`. Menus podem usar atalhos alfabéticos quando eles representam destinos estáveis, como `T. Gateway Telegram`. Use `flow_heading()` para identificar o início de um assistente ou uma visualização de resultado; ele não desenha uma moldura de menu.
+Use `screen()` somente ao abrir uma tela que possui navegação própria e permanece ativa até o operador escolher `X. Voltar`. Menus podem usar atalhos alfabéticos quando eles representam destinos estáveis, como `T. Telegram`. Use `flow_heading()` para identificar o início de um assistente ou uma visualização de resultado; ele não desenha uma moldura de menu.
 
 Não abra um cabeçalho para escolher uma opção no meio de uma criação, teste, assistente ou alteração de perfil. Diagnósticos, listagens e resultados sem opções próprias também são visualizações de ação, não menus. Ao concluir ou cancelar uma ação, retorne ao menu que ainda é válido.
 

@@ -1,14 +1,14 @@
 # Telegram no MCP interno
 
-O módulo `telegram` permite ao agente consultar destinos registrados e enviar texto, arquivos e pontos fixos nativos pelo Gateway Telegram. Ele reutiliza o RPC local autenticado do daemon e as regras de segurança do gateway.
+O módulo `telegram` permite ao agente consultar destinos registrados e enviar texto, arquivos e pontos fixos nativos pelo canal Telegram do Gateway de Conversas. Ele reutiliza o RPC local autenticado do daemon e as regras de segurança do gateway.
 
 ## Configuração
 
-Configure o módulo em **Daemon > Gateway Telegram**, incluindo credencial do bot no vault MCP, owners e destinos autorizados. A configuração fica em `configs/daemon/services/telegram/`. Pareamentos e dados de execução ficam em `state/daemon/services/telegram/`.
+Configure o módulo em **Daemon → Telegram**, incluindo credencial do bot no vault MCP, owners e destinos autorizados. A configuração fica em `configs/daemon/services/telegram/`. Pareamentos e dados de execução ficam em `state/daemon/services/telegram/`.
 
-Ao habilitar o serviço **Gateway Telegram** no setup, o MCP interno publica automaticamente `telegram.list_channels`, `telegram.send`, `telegram.send_location` e `telegram.remove_channel`. Desabilitar o serviço oculta essas ferramentas e bloqueia novas chamadas pelo módulo. Não há perfil ou configuração adicional de publicação em `telegram.*`.
+Ao habilitar o serviço **Gateway de Conversas** no setup, o MCP interno publica automaticamente `telegram.list_channels`, `telegram.send`, `telegram.send_location` e `telegram.remove_channel`. Desabilitar o serviço oculta essas ferramentas e bloqueia novas chamadas pelo módulo. Não há perfil ou configuração adicional de publicação em `telegram.*`.
 
-A publicação acompanha o estado do ciclo de vida do serviço em `configs/daemon/services.json`. O campo legado `enabled` de `services/telegram/config.toml` não controla essa disponibilidade e não exige ajuste nas instalações existentes. Se o estado do serviço estiver ausente, ilegível ou em formato inválido, as ferramentas ficam ocultas. Para executar as chamadas, o daemon e o Gateway Telegram precisam estar disponíveis.
+A publicação acompanha o estado do ciclo de vida do serviço em `configs/daemon/services.json`. O campo legado `enabled` de `services/telegram/config.toml` não controla essa disponibilidade e não exige ajuste nas instalações existentes. Se o estado do serviço estiver ausente, ilegível ou em formato inválido, as ferramentas ficam ocultas. Para executar as chamadas, o daemon e o Gateway de Conversas precisam estar disponíveis.
 
 ## Ferramentas e dados
 
@@ -71,4 +71,4 @@ Arquivos enviados devem existir, ser regulares e usar caminho absoluto dentro do
 
 No gateway da conversa ativa, `telegram_gateway.send_file` aceita `file_name` para o outbox do turno ou `file_path` para um arquivo existente em raiz autorizada. O segundo modo exige pedido de owner ou usuário autorizado; o diagnóstico registra a origem, a validação e o resultado do envio. Anexos recebidos permanecem em `<workspace>/.onmyoji/telegram/attachments/`, com staging em `<workspace>/.onmyoji/telegram/staging/`, para que o agente possa ler e editar o material.
 
-As ferramentas `telegram.*` são a superfície MCP de destinos e envios. O Gateway também fornece recursos específicos da conversa ativa, como menus e respostas, conforme o contexto e a autorização do turno. Consulte a [documentação do Gateway Telegram](Telegram.md) para procedência das mensagens, formatação, anexos e voz.
+As ferramentas `telegram.*` são a superfície MCP de destinos e envios. O Gateway também fornece recursos específicos da conversa ativa, como menus e respostas, conforme o contexto e a autorização do turno. Consulte a [documentação do canal Telegram](Telegram.md) para procedência das mensagens, formatação, anexos e voz.

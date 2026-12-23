@@ -483,6 +483,59 @@ def dialog(unit, action, **fields):
     return unit.assistant.control(OWNER, {"client_id": uuid4().hex, "action": action, **fields})
 
 
+@pytest.mark.parametrize(("version", "has_dialogs"), [(37, False), (38, False), (38, True)])
+def test_gateway_upgrade_starts_memory_assistant_and_preserves_web_history(unit, tmp_path, monkeypatch, version, has_dialogs):
+    mode(unit, "manual")
+    turn(unit)
+    previous = dialog(unit, "open", conversation=unit.conversation, text=TEXT) if has_dialogs else None
+    with unit.db:
+        unit.db.execute("DELETE FROM gateway_schema_migrations WHERE version>?", (version,))
+        if not has_dialogs:
+            for table in ("memory_dialogs", "memory_dialog_requests", "memory_dialog_events",
+                          "memory_dialog_settings", "memory_dialog_grants"):
+                unit.db.execute(f"DROP TABLE {table}")
+
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    for _ in range(2):
+        store = GatewayStore(unit.db, unit.lock)
+        unit.gateway.store = store
+        resumed = learning.Learning(unit.gateway)
+        resumed.assistant.start()
+        assert [m["text"] for m in store.web_history(OWNER, unit.conversation)["messages"]] == [TEXT, "Entendido."]
+        assert resumed.queue.options(unit.chat)["mode"] == "manual"
+        sessions = dialog(resumed, "list", conversation=unit.conversation)["sessions"]
+        if previous is None:
+            assert not sessions
+            previous = dialog(resumed, "open", conversation=unit.conversation, text=TEXT)
+        else:
+            assert [s["id"] for s in sessions] == [previous["id"]]
+    assert unit.db.execute("SELECT COUNT(*) FROM gateway_schema_migrations WHERE version=39").fetchone() == (1,)
+    backup = tmp_path / f"gateway-before-delegation-v{version}.sqlite3"
+    with closing(sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True)) as original:
+        assert original.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (version,)
+        assert bool(original.execute("PRAGMA table_info(memory_dialogs)").fetchall()) is has_dialogs
+
+
+def test_failed_dialog_migration_rolls_back_and_can_be_retried(unit):
+    with unit.db:
+        unit.db.execute("DELETE FROM gateway_schema_migrations WHERE version>=39")
+        unit.db.execute("DROP TABLE memory_dialogs")
+        unit.db.execute("DROP TABLE memory_dialog_requests")
+        # Um objeto incompatível provoca falha depois de criar a primeira tabela.
+        unit.db.execute("CREATE INDEX memory_dialog_requests ON conversations(updated_at)")
+
+    with pytest.raises(sqlite3.OperationalError, match="memory_dialog_requests"):
+        GatewayStore(unit.db, unit.lock)
+    assert unit.db.execute("SELECT MAX(version) FROM gateway_schema_migrations").fetchone() == (38,)
+    assert not unit.db.execute("PRAGMA table_info(memory_dialogs)").fetchall()
+
+    with unit.db:
+        unit.db.execute("DROP INDEX memory_dialog_requests")
+    GatewayStore(unit.db, unit.lock)
+    assert unit.db.execute("PRAGMA table_info(memory_dialogs)").fetchall()
+    assert unit.db.execute("PRAGMA table_info(memory_dialog_requests)").fetchall()
+
+
 @pytest.mark.parametrize("suspended", ["isolated", "off"])
 def test_dialog_never_reuses_messages_from_suspended_learning(unit, suspended):
     mode(unit, suspended)

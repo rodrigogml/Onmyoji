@@ -31,7 +31,7 @@ def daemon_rpc(tmp_path):
         calls.append(method)
         assert params == {}
         if method == "list-services":
-            return [{"name": "gateway", "state": "running"}]
+            return [{"name": "gateway", "state": "running"}, {"name": "telegram", "state": "running"}]
         assert method == "ping"
         return {"service": "onmyoji-daemon", "state": "running", **identity}
 
@@ -131,7 +131,8 @@ def test_overview_renders_live_daemon_and_leaves_service_details_in_daemon_secti
         with operator.open(url + "/?section=daemon", timeout=5) as response:
             daemon = response.read().decode("utf-8")
         assert "Estado atual" in daemon
-        assert "Gateway HTTP" in daemon
+        assert '<th scope="row">Gateway HTTP</th>' in daemon
+        assert '<th scope="row">Gateway de Conversas</th>' in daemon
         assert "Em execução" in daemon
 
         management.process_path(tmp_path).unlink()

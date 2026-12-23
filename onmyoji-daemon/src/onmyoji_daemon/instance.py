@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def telegram_configuration_path(root: Path) -> Path:
-    """Retorna a configuração local do gateway Telegram desta instância."""
+    """Retorna a configuração local do canal Telegram desta instância."""
     return root.resolve() / "configs" / "daemon" / "services" / "telegram" / "config.toml"
 
 

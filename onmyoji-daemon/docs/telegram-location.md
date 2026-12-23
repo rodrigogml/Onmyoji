@@ -16,12 +16,12 @@ ferramentas da conversa também não tinham coordenadas ou rota `sendLocation`.
 
 A entrega acrescenta localização como conteúdo estruturado, sem transformá-la
 em arquivo e sem alterar os contratos de texto/anexos. A documentação vigente
-é [Gateway Telegram](Telegram.md) e [Telegram MCP](mcp-telegram.md). O antigo
+é [Canal Telegram](Telegram.md) e [Telegram MCP](mcp-telegram.md). O antigo
 [SDD outbound](../../docs/sdd/telegram-outbound/requirements.md) permanece histórico.
 
 ## Ativação
 
-O serviço **Gateway Telegram** precisa estar habilitado e disponível. Receber
+O serviço **Gateway de Conversas** precisa estar habilitado e disponível. Receber
 pontos fixos segue o atendimento já existente: owner em DM; em grupos, conteúdo
 entregue ao bot pode compor o contexto, mas só a invocação autorizada por owner
 com menção ou reply dispara turno. Não é preciso cadastrar a conversa ativa
@@ -33,7 +33,7 @@ catálogo e confirmação atuais; não recebem um novo gate de mídia da convers
 
 > [!NOTE]
 > Reinicie o daemon/supervisor após instalar o código atualizado: ele recria o
-> Gateway Telegram habilitado, carrega os módulos e aplica as migrações. Reiniciar
+> Gateway de Conversas habilitado, carrega os módulos e aplica as migrações. Reiniciar
 > somente o Gateway não recarrega o ajuste de timeout no supervisor. Clientes MCP
 > externos já abertos precisam reconectar ou reiniciar seu servidor MCP. Nenhuma
 > configuração operacional foi alterada nesta entrega. Threads Telegram

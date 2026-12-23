@@ -22,7 +22,7 @@ def compose_telegram(composer, *, identity, identity_source, settings, capabilit
 
 
 def web_conversation_block() -> InstructionBlock:
-    return InstructionBlock("web-contract", "Contrato da conversa Web", "Gateway Web", "Canal Web.", (
+    return InstructionBlock("web-contract", "Contrato da conversa Web", "Gateway de Conversas", "Canal Web.", (
         "[WEB — CONVERSA]\nQuando o turno fornecer outputSchema, produza a resposta final "
         "nesse contrato. Coloque o texto, os arquivos e os demais componentes na ordem em que devem aparecer. "
         "Use get_outbox para preparar arquivos e list_stickers para consultar as figurinhas cadastradas. "

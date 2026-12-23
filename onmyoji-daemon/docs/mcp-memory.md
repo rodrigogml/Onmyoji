@@ -69,7 +69,10 @@ O portal autentica o principal e protege as alterações com CSRF em `/api/conve
 
 O Gateway mantém o texto e os rascunhos no próprio banco operacional, separados da inbox, sem alimentar o aprendizado automático. A sessão expira após 30 dias sem interação. As regras gravadas, versões e evidências seguem a retenção do catálogo. O modelo auxiliar recebe um histórico limitado, contexto selecionado e candidatas autorizadas. É uma execução efêmera sem ferramentas. Só o Gateway processa a confirmação e valida novamente escopo e versões. A decisão registra um recibo junto com todas as alterações, inclusive em divisões e unificações. Se a confirmação se perder, repetir o mesmo pedido recupera o resultado. A inicialização retoma interpretações interrompidas sem conceder permissão de gravação.
 
-Na atualização, reinicie o Gateway e o servidor Web para registrar a rota e iniciar o processamento. A criação das tabelas de diálogo é aditiva e mantém as regras e decisões existentes. Os indicadores do assistente cobrem as sessões do operador e as execuções dos últimos 30 dias. O acompanhamento da fila de extração permanece em **Aprendizado → Atividade e falhas**.
+Na atualização, reinicie o Gateway de Conversas e o servidor Web para registrar a rota e iniciar o processamento. Os indicadores do assistente cobrem as sessões do operador e as execuções dos últimos 30 dias. O acompanhamento da fila de extração permanece em **Aprendizado → Atividade e falhas**.
+
+> [!NOTE]
+> A migração 39 do banco do Gateway cria as tabelas de diálogo antes de iniciar o assistente. Ela preserva o histórico, a fila e os diálogos que já existirem. Se uma atualização anterior registrou `no such table: memory_dialogs`, instale a versão corrigida e confira **Daemon → Serviços internos → Gateway de Conversas**. A recuperação é automática e dispensa alterações manuais no SQLite.
 
 ## Busca híbrida local
 

@@ -2,9 +2,6 @@ import { showPortalNotification as notify } from './portal-notifications.js';
 
 const states = { running: 'Em execução', degraded: 'Com falhas', stopped: 'Parado', unresponsive: 'Sem resposta confirmada', not_installed: 'Não instalado' };
 const serviceStates = { running: 'Em execução', starting: 'Iniciando', stopping: 'Parando', stopped: 'Parado', failed: 'Falha' };
-const services = { telegram: 'Gateway Telegram', 'mini-apps': 'Mini Apps', callbacks: 'Callbacks',
-    'btg-payments-monitor': 'Monitor de pagamentos BTG', gateway: 'Gateway HTTP',
-    'cloudflare-management': 'Gestão Cloudflare', 'task-scheduler': 'Agendador' };
 const actions = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar' };
 const jobs = { queued: 'Solicitada', running: 'Em execução', success: 'Concluída', error: 'Falhou' };
 let dispose;
@@ -13,6 +10,7 @@ export function initializeDaemon(view) {
     dispose?.();
     const root = view?.querySelector('[data-daemon-controls]');
     if (!root) return;
+    const services = JSON.parse(root.dataset.daemonServiceLabels || '{}');
     let timer, reading = false, sending = false, selected, opener, lastReply, observedJob;
     let initialJob = true;
     const controller = new AbortController();

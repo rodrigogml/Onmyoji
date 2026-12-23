@@ -311,6 +311,8 @@ def test_telegram_validation_marks_a_gateway_error_as_superseded_by_a_later_toke
 @pytest.mark.parametrize("changes,expected", [
     ({}, "ok"),
     ({"expected": ["new", "config", "channel", "usage"]}, "pending"),
+    ({"other_private_verified": False}, "pending"),
+    ({"expected_other_private": []}, "pending"),
     ({"catalog_revision": "previous-version"}, "pending"),
     ({"totp_enabled": True}, "pending"),
     ({"verified": 0, "failed": 1}, "pending"),
@@ -319,12 +321,14 @@ def test_telegram_validation_marks_a_gateway_error_as_superseded_by_a_later_toke
     ({"pending": True}, "pending"),
 ])
 def test_telegram_validation_requires_the_current_catalog_in_the_current_state_path(tmp_path, changes, expected):
-    from onmyoji_daemon.telegram_commands import command_catalog_revision, owner_commands
+    from onmyoji_daemon.telegram_commands import command_catalog_revision, other_private_commands, owner_commands
 
     module = setup_module(); module.bootstrap(tmp_path)
     summary = {
         "owners": 1, "verified": 1, "failed": 0,
         "expected": [item["command"] for item in owner_commands(False)],
+        "other_private_verified": True,
+        "expected_other_private": [item["command"] for item in other_private_commands()],
         "catalog_revision": command_catalog_revision(False), "totp_enabled": False,
     }
     summary.update(changes)

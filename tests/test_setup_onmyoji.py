@@ -105,6 +105,26 @@ class SystemSetupTests(unittest.TestCase):
         self.assertIn(("2.", "Porta HTTPS do Gateway"), [call.args for call in item.call_args_list])
         self.assertTrue(all("Tunnel" not in str(call.args) for call in item.call_args_list))
 
+    def test_telegram_menu_distinguishes_shared_gateway_from_bot_connection(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            daemon = root / "configs" / "daemon"
+            daemon.mkdir(parents=True)
+            (daemon / "daemon.toml").write_text("", encoding="utf-8")
+            (root / "onmyoji-daemon").mkdir()
+            (root / "onmyoji-daemon" / "setupDaemon.py").touch()
+            for enabled, action in ((True, "Desabilitar"), (False, "Habilitar")):
+                with self.subTest(enabled=enabled):
+                    (daemon / "services.json").write_text(json.dumps({"telegram": {"enabled": enabled}}), encoding="utf-8")
+                    with (patch.object(MODULE, "prompt", side_effect=["t", "1", "x", "x", "x"]),
+                          patch.object(MODULE, "screen") as screen, patch.object(MODULE, "item") as item,
+                          patch.object(MODULE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", ""))):
+                        MODULE.daemon_menu(root)
+                    self.assertIn("Canal Telegram", [call.args[0] for call in screen.call_args_list])
+                    labels = [call.args for call in item.call_args_list]
+                    self.assertIn(("1.", f"{action} Gateway de Conversas", "Afeta a Web e o Telegram"), labels)
+                    self.assertIn(("2.", "Testar conexão com Telegram"), labels)
+
     def test_initial_configuration_starts_uninstalled_without_instance_file(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

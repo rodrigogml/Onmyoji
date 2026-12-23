@@ -7,7 +7,7 @@ O módulo `eccovox` oferece transcrição de áudio e síntese de fala pelo runt
 > desabilitado produz `profile_unavailable`. Falhas de conexão e timeout
 > preservam `runtime_unavailable` e `timeout`. Na transcrição, HTTP 404, 405 e
 > 501 produzem `transcription_unsupported`; outros erros HTTP continuam como
-> `runtime_error`. O Gateway Telegram usa esses códigos para distinguir
+> `runtime_error`. O canal Telegram usa esses códigos para distinguir
 > suporte não configurado, endpoint sem suporte e falhas de processamento.
 
 ## Configuração

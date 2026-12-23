@@ -15,9 +15,6 @@ SUSPENDED = ("off", "isolated")
 
 
 def migrate(db: sqlite3.Connection):
-    from .assistant_sessions import migrate as migrate_sessions
-
-    migrate_sessions(db)
     db.execute("""CREATE TABLE IF NOT EXISTS learning_policy (
         id TEXT PRIMARY KEY, settings TEXT NOT NULL, revision INTEGER NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS learning_inputs (

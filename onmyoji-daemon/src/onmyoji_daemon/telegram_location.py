@@ -1,4 +1,4 @@
-"""Contrato de pontos geográficos fixos compartilhado pelo gateway Telegram.
+"""Contrato de pontos geográficos fixos compartilhado pelo canal Telegram.
 
 Coordenadas e metadados de venue são conteúdo definido pelo remetente. A
 normalização não comprova presença, consulta mapas nem acompanha deslocamentos.

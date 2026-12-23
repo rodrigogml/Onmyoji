@@ -1,19 +1,20 @@
-# Gateway Telegram
+# Canal Telegram
 
-O Gateway Telegram recebe mensagens e anexos, inicia o Codex App Server quando
-necessário e encaminha a conversa ao agente com o mesmo contexto de execução
-configurado para a instância.
+O canal Telegram recebe mensagens e anexos e encaminha cada turno ao
+[Gateway de Conversas](../../docs/daemon.md), compartilhado com a WebUI.
+O serviço inicia o Codex App Server quando necessário e aplica o contexto
+de execução da instância.
 
 ## Inicialização e pareamento
 
-O pareamento depende do gateway Telegram, além do processo principal do daemon.
-Os estados abaixo confirmam etapas diferentes:
+O pareamento depende do daemon, do Gateway de Conversas e do recebimento
+de mensagens pelo bot.
 
 | Verificação | O que confirma |
 | --- | --- |
 | Serviço ativo no sistema operacional | O processo principal foi iniciado pelo gerenciador de serviços. |
 | Controle local do supervisor respondendo | O daemon desta instância aceita consultas e comandos. |
-| Gateway Telegram em execução e respondendo | O módulo está disponível para solicitar um PIN de pareamento. |
+| Gateway de Conversas em execução e bot conectado | O canal Telegram pode receber o PIN de pareamento. |
 | Teste controlado do Codex App Server aprovado | O agente executou um turno no contexto configurado. |
 
 O supervisor atende o controle local enquanto inicia os serviços habilitados.
@@ -27,7 +28,7 @@ não impede o Telegram de responder ao pareamento. Consulte **Daemon > Eventos
 do agente > Diagnóstico** para identificar o endereço e corrigir a porta; veja
 a [disponibilidade do ingresso HTTP](../../docs/eventos-agendamentos.md#eventos-do-agente).
 
-Use **Daemon > Telegram > Gateway Telegram** para preparar a ativação e
+Use **Daemon → Telegram → Gateway de Conversas** para preparar a ativação e
 **Owners e comandos > Parear owner** para solicitar o código. As consultas
 precisam usar a mesma instância (`CODEX_HOME`) e conta operacional que executa
 o Shikigami. Um teste do App Server aprovado, isoladamente, não confirma o
@@ -93,7 +94,7 @@ confirmação antes de orientar uma ação relevante.
 
 ## Pensamentos
 
-O menu `Gateway Telegram` permite definir o padrão de pensamentos aplicado a
+O menu `Canal Telegram` permite definir o padrão de pensamentos aplicado a
 novas conversas e a conversas reiniciadas com `/new`: compartilhar ou não os
 pensamentos do agente durante o turno e, quando compartilhados, excluí-los ou
 mantê-los após a resposta. A configuração individual em `/config` continua

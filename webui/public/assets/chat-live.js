@@ -174,11 +174,16 @@ export function initializeChat(chat) {
         }
     }
 
+    function gatewayUnavailable(error) {
+        return error.status === 503 && (!error.code || error.code === 'service_unavailable');
+    }
+
     function connectionMessage(error) {
         if (error.detail && /^(?:invalid_project|project_)/.test(error.code)) return error.detail;
         if (error.status === 401) return 'Sessão expirada. Entre novamente no painel.';
         if (error.status === 403) return 'Acesso recusado. Reabra a página para renovar a sessão.';
-        return 'Gateway Web indisponível.';
+        if (gatewayUnavailable(error)) return 'Gateway de Conversas indisponível. Confira o estado em Daemon → Serviços internos.';
+        return 'Não foi possível concluir a operação. Tente novamente.';
     }
 
     function setSendFeedback(thread, text = '', source = 'send', kind = 'info') {
@@ -2067,7 +2072,7 @@ export function initializeChat(chat) {
         else if (error.code === 'queue_limit') failure = 'A mensagem na fila atingiu o limite de texto ou anexos. Edite a fila ou aguarde o envio.';
         else if (error.status === 400 || error.status === 413) failure = 'A mensagem foi recusada. Revise o conteúdo e tente novamente.';
         else if (error.status === 429) failure = 'A fila está cheia. Aguarde antes de tentar novamente.';
-        else if (error.status === 503) failure = 'Gateway Web indisponível. Tente enviar novamente sem editar o rascunho.';
+        else if (gatewayUnavailable(error)) failure = 'Gateway de Conversas indisponível. Tente enviar novamente sem editar o rascunho.';
         else if (error.status === 401 || error.status === 403) failure = connectionMessage(error);
         setSendFeedback(thread, failure, 'send', 'error');
     }

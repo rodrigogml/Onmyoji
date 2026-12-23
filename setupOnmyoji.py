@@ -2427,37 +2427,37 @@ def request_telegram_pairing(root: Path, execute, *, timeout: float = 30.0, prog
                     return None, "O daemon respondeu, mas a lista de serviços recebida é inválida. Consulte o diagnóstico do daemon."
                 telegram = next((service for service in services if isinstance(service, dict) and service.get("name") == "telegram"), None)
                 if telegram is None:
-                    return None, "O daemon respondeu, mas não registrou o gateway Telegram nesta instância. Consulte o diagnóstico do daemon."
+                    return None, "O daemon respondeu, mas não registrou o Gateway de Conversas necessário ao pareamento do Telegram. Consulte o diagnóstico do daemon."
                 state = telegram.get("state")
                 if state == "failed":
                     reason = safe_detail(str(telegram.get("last_error") or "o serviço terminou sem informar a causa"))
-                    return None, "O daemon está respondendo, mas o gateway Telegram falhou. " + reason + " Consulte o diagnóstico do Telegram."
+                    return None, "O daemon está respondendo, mas o Gateway de Conversas falhou. " + reason + " Consulte o diagnóstico do Telegram."
                 if state != "running" and telegram.get("enabled") is not True:
-                    return None, "O daemon está respondendo, mas o gateway Telegram está desabilitado. Ative-o em Gateway Telegram > 1. Gateway Telegram antes de parear um owner."
+                    return None, "O Gateway de Conversas está desabilitado. Ative-o em Daemon > Telegram > 1. Gateway de Conversas antes de parear um owner."
                 if state == "running":
                     status = execute([*prefix, "telegram", "status"])
                     information = decoded(status)
                     if status.returncode == 0 and isinstance(information, dict) and information.get("listener") == "running":
                         break
-                    last_detail = detail(status) if status.returncode else "O gateway ainda não confirmou o listener em execução."
+                    last_detail = detail(status) if status.returncode else "O canal Telegram ainda não confirmou o recebimento de mensagens."
                 else:
-                    last_detail = f"O gateway Telegram ainda está no estado {safe_detail(str(state or 'desconhecido'))}."
+                    last_detail = f"O Gateway de Conversas ainda está no estado {safe_detail(str(state or 'desconhecido'))}."
             else:
                 last_detail = detail(supervisor)
             now = time.monotonic()
             if now >= deadline:
-                subject = "O daemon respondeu, mas não foi possível confirmar o gateway Telegram pronto" if supervisor_seen else "Não foi possível confirmar a comunicação com o daemon desta instância"
+                subject = "O daemon respondeu, mas não foi possível confirmar a disponibilidade do canal Telegram" if supervisor_seen else "Não foi possível confirmar a comunicação com o daemon desta instância"
                 return None, f"{subject} em até {timeout:g} segundos. {last_detail} Consulte o diagnóstico do daemon e do Telegram."
             if progress and now >= next_notice:
-                progress("Aguardando o controle local e a inicialização do gateway Telegram.")
+                progress("Aguardando o controle local e a inicialização do canal Telegram.")
                 next_notice = now + 5
             time.sleep(min(0.3, deadline - now))
         requested = execute([*prefix, "telegram", "pair-request"])
         if requested.returncode:
-            return None, "O daemon e o gateway Telegram responderam, mas não foi possível solicitar o pareamento. " + detail(requested)
+            return None, "O canal Telegram respondeu, mas não foi possível solicitar o pareamento. " + detail(requested)
         payload = decoded(requested)
         if not isinstance(payload, dict) or not isinstance(payload.get("pin"), str) or not re.fullmatch(r"[0-9]{6}", payload["pin"]):
-            return None, "O daemon e o gateway Telegram responderam, mas o código de pareamento recebido é inválido."
+            return None, "O código de pareamento recebido para o canal Telegram é inválido."
         return payload, ""
     except (OSError, subprocess.SubprocessError) as error:
         return None, "Não foi possível executar o controle local do pareamento. " + safe_detail(str(error))
@@ -2815,7 +2815,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False, install_only: bool = Fa
         except (OSError, ValueError, AttributeError):
             enabled = False
         if enabled and not wait_for_telegram_ready():
-            result(False, "O daemon voltou a responder, mas o gateway Telegram ainda não está pronto. Consulte o diagnóstico do Telegram antes de parear um owner.")
+            result(False, "O daemon voltou a responder, mas o canal Telegram ainda não está pronto. Consulte o diagnóstico do Telegram antes de parear um owner.")
 
     def service_running() -> bool:
         status = daemon_status()
@@ -3211,7 +3211,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False, install_only: bool = Fa
         changed = command([sys.executable, str(script), "--onmyoji-root", str(root), "--action", "set-max-parallel-conversations", "--max-parallel-conversations", str(maximum)], quiet=True)
         result(changed.returncode == 0, (changed.stdout or changed.stderr).strip())
         if changed.returncode == 0:
-            note("O novo limite será usado pelo Gateway de execução após reiniciar o daemon.")
+            note("O novo limite será usado pelo Gateway de Conversas após reiniciar o daemon.")
             offer_restart()
 
     def configure_context_compaction() -> None:
@@ -3260,7 +3260,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False, install_only: bool = Fa
             changed = command([sys.executable, str(script), "--onmyoji-root", str(root), "--action", "set-context-limits", "--context-max-messages", str(messages), "--context-max-age-seconds", str(age), "--context-max-bytes", str(maximum_bytes), "--context-compaction-message-interval", str(interval)], quiet=True)
             result(changed.returncode == 0, (changed.stdout or changed.stderr).strip())
             if changed.returncode == 0:
-                note("A nova configuração será usada após reiniciar o gateway Telegram.")
+                note("A nova configuração será usada após reiniciar o Gateway de Conversas.")
                 offer_restart()
 
     def convert_stickers_menu() -> None:
@@ -3429,26 +3429,26 @@ def daemon_menu(root: Path, *, cloudflare: bool = False, install_only: bool = Fa
             except (OSError, tomllib.TOMLDecodeError, AttributeError, TypeError, ValueError):
                 app_server_enabled, app_server_idle, instruction_file = False, 1800, "instructions.md"
             title, subtitle = {
-                "gateway": ("Gateway Telegram", "Ativação e teste da conexão com o bot"),
+                "gateway": ("Gateway de Conversas", "Serviço compartilhado pela Web e pelo Telegram"),
                 "credential": ("Credencial do bot", "KeePass Vault e autenticação protegida"),
                 "app-server": ("Codex App Server", "Conversa persistente e teste controlado do agente"),
                 "owners": ("Owners e comandos", "Pareamento e comandos privados"),
                 "security": ("Segurança e instruções", "TOTP e instruções particulares do Shikigami"),
-                "media": ("Arquivos e fotos do agente", "Permissão do gateway Telegram para mídia de saída"),
+                "media": ("Arquivos e fotos do agente", "Permissão de envio de mídia pelo canal Telegram"),
             }[section]
             screen(title, subtitle)
             if section == "gateway":
-                item("1.", "Desabilitar Telegram" if enabled else "Habilitar Telegram")
+                item("1.", "Desabilitar Gateway de Conversas" if enabled else "Habilitar Gateway de Conversas", "Afeta a Web e o Telegram")
                 item("2.", "Testar conexão com Telegram")
             elif section == "credential":
                 item("1.", "Configurar credencial do bot", "Perfil de vault MCP e referência da entrada")
                 item("2.", "Testar conexão com Telegram")
             elif section == "app-server":
                 item("1.", "Testar agente Codex", "Execução controlada, sem mensagem ao bot")
-                item("2.", "Desabilitar App Server" if app_server_enabled else "Habilitar App Server", "Conversa persistente por Shikigami" if app_server_enabled else "Obrigatório para o Gateway Telegram")
+                item("2.", "Desabilitar App Server" if app_server_enabled else "Habilitar App Server", "Conversa persistente por Shikigami" if app_server_enabled else "Necessário para conversas na Web e no Telegram")
                 item("3.", "Tempo de inatividade do App Server", f"{app_server_idle // 60} min · encerra somente sem turnos ativos")
             elif section == "owners":
-                item("1.", "Parear owner", "Exige gateway em execução")
+                item("1.", "Parear owner", "Exige recebimento ativo no canal Telegram")
                 item("2.", "Atualizar comandos privados", "Regrava e confirma comandos de cada owner")
             elif section == "security":
                 item("1.", "Desabilitar TOTP" if totp_enabled else "Configurar e habilitar TOTP")
@@ -3472,11 +3472,11 @@ def daemon_menu(root: Path, *, cloudflare: bool = False, install_only: bool = Fa
             if choice == "1":
                 if enabled:
                     if lifecycle("disable", ["telegram"]):
-                        result(True, "Telegram desabilitado; a configuração foi preservada."); offer_restart()
+                        result(True, "Gateway de Conversas desabilitado. A configuração foi preservada."); offer_restart()
                 else:
-                    if not show_telegram_diagnosis(): result(False, "Corrija os itens marcados antes de habilitar o gateway."); continue
+                    if not show_telegram_diagnosis(): result(False, "Corrija os itens marcados antes de habilitar o Gateway de Conversas."); continue
                     if lifecycle("enable", ["telegram"]):
-                        result(True, "Telegram habilitado; ele iniciará junto com o daemon."); offer_restart()
+                        result(True, "Gateway de Conversas habilitado. O serviço iniciará junto com o daemon."); offer_restart()
             elif choice == "2":
                 listed = command([sys.executable, str(script), "--onmyoji-root", str(root), "--action", "profiles"], quiet=True)
                 try: values = json.loads(listed.stdout)
@@ -3518,7 +3518,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False, install_only: bool = Fa
                         if action is None or action.startswith("Reinformar"):
                             continue
                         if action.startswith("Configurar"):
-                            result(True, "Referência salva; inclua o token no KeePass antes de habilitar o gateway.")
+                            result(True, "Referência salva. Inclua o token no KeePass para conectar o canal Telegram.")
                             break
                     token = getpass.getpass(Ui.text("› Token do bot (não será exibido): ", Ui.violet, Ui.bold)).strip()
                     written = command([sys.executable, str(script), "--onmyoji-root", str(root), "--action", "write-token", "--profile", profile, "--entry", entry], quiet=True, input_value=token)
@@ -3659,7 +3659,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False, install_only: bool = Fa
         """Conduz a configuração mínima do gateway, preservando cada etapa válida."""
         nonlocal telegram_token_changed
         telegram_token_changed = False
-        flow_heading("Wizard do Telegram", "Configuração guiada do gateway e do primeiro owner")
+        flow_heading("Wizard do Telegram", "Configuração guiada do canal e do primeiro owner")
         note("Cada etapa válida é mantida. O pareamento exige uma ação externa no Telegram e pode ser retomado depois.")
         print("\n  1. Pré-requisitos do Shikigami e daemon")
         main_checks = execution_diagnostics(root, lambda message: print("    → " + message)); print_checks(main_checks)
@@ -3702,21 +3702,21 @@ def daemon_menu(root: Path, *, cloudflare: bool = False, install_only: bool = Fa
         if agent.returncode != 0: result(False, (agent.stdout or agent.stderr).strip()); return
         result(True, (agent.stdout or "Agente Codex validado.").strip())
 
-        print("\n  7. Habilitar o gateway")
+        print("\n  7. Habilitar o Gateway de Conversas")
         if not show_telegram_diagnosis(): result(False, "O diagnóstico ainda possui pendências obrigatórias."); return
         if lifecycle("enable", ["telegram"]):
-            result(True, "Gateway Telegram habilitado.")
+            result(True, "Gateway de Conversas habilitado.")
         else: return
         if daemon_active():
             answer = prompt("O daemon está em execução; reiniciar agora para efetivar a alteração? [S/n]: ").strip().casefold()
-            if answer not in {"", "s", "sim"}: result(False, "Gateway habilitado, mas pendente de reinício. Execute o wizard novamente após reiniciá-lo."); return
+            if answer not in {"", "s", "sim"}: result(False, "Gateway de Conversas habilitado. Reinicie o daemon e execute o wizard novamente."); return
             restarted = daemon_control("restart")
             if not restarted: return
         elif not daemon_control("start"):
             return
         if not wait_for_daemon_ready() or not wait_for_telegram_ready():
-            result(False, "O daemon iniciou, mas o gateway Telegram não respondeu em até 15 segundos. Consulte o diagnóstico do Telegram."); return
-        result(True, "Gateway Telegram em execução e respondendo.")
+            result(False, "Não foi possível confirmar o canal Telegram em até 15 segundos. Consulte o diagnóstico do Telegram."); return
+        result(True, "Gateway de Conversas em execução e canal Telegram respondendo.")
 
         print("\n  8. Parear o primeiro owner")
         request = pairing_request()
@@ -3739,19 +3739,19 @@ def daemon_menu(root: Path, *, cloudflare: bool = False, install_only: bool = Fa
     def telegram_menu() -> None:
         """Central do gateway sem criar arquivos até o usuário iniciar uma configuração."""
         while True:
-            screen("Gateway Telegram", "Integração, autenticação e owners do Shikigami")
+            screen("Canal Telegram", "Integração, autenticação e owners do Shikigami")
             item("!.", "Diagnóstico do Telegram", "Plataforma, KeePass Vault e gateway")
             print()
-            item("W.", "Wizard de configuração do Telegram", "Configura o gateway e o primeiro owner")
+            item("W.", "Wizard de configuração do Telegram", "Configura o canal e o primeiro owner")
             print()
-            item("1.", "Gateway Telegram", "Ativação e teste da conexão")
+            item("1.", "Gateway de Conversas", "Ativação do serviço compartilhado e teste do bot")
             item("2.", "Credencial do bot", "Perfil de vault MCP e referência do token")
             item("3.", "Codex App Server", "Conversa persistente e teste do agente")
             item("4.", "Owners e comandos", "Pareamento e preferências de execução")
             print()
             item("5.", "Segurança e instruções", "TOTP e instruções particulares")
             item("6.", "Respostas em áudio", "Perfil EccoVox e duração da resposta por voz")
-            item("7.", "Arquivos e fotos do agente", "Permissão de mídia enviada pelo gateway Telegram")
+            item("7.", "Arquivos e fotos do agente", "Permissão de envio de mídia pelo canal Telegram")
             item("8.", "Padrão de pensamentos", "Comportamento inicial de novas conversas e /new")
             item("9.", "Figurinhas do agente", "Catálogo e explicações de uso")
             item("10.", "Paralelismo de respostas", "Máximo de conversas processadas simultaneamente")
@@ -4015,7 +4015,7 @@ def daemon_menu(root: Path, *, cloudflare: bool = False, install_only: bool = Fa
         item("2.", "Processo/Serviço do Daemon", "Processo local e serviço do sistema operacional")
         item("3.", "Desinstalar daemon da instância", "Remove configurações e estado locais")
         print()
-        item("T.", "Telegram", "Configuração, teste e pareamento")
+        item("T.", "Telegram", "Gateway de Conversas, teste e pareamento")
         item("M.", "MiniApps", "Aplicações e HTTPS local")
         item("C.", "Callbacks", "Rotas OAuth das integrações")
         item("P.", "Gateway HTTP", "Listeners e porta HTTPS")

@@ -165,19 +165,24 @@ CHAT_CHECK = r"""
         window.fetch = (path, options) => {
             if (!String(path).startsWith('/api/conversations?')) return window.fixtureFetch(path, options);
             window.catalogueFailures++;
-            return Promise.resolve(new Response('{}', {status: 503}));
+            const code = window.catalogueFailureCode || 'service_unavailable';
+            return Promise.resolve(new Response(JSON.stringify({error:{code}}), {status: 503}));
         }`);
     await click('[data-chat-search-open]');
     await type('[data-chat-search]', 'projecao');
     const listFeedback = "document.querySelector('[data-chat-list-feedback][role=status]')";
     const listRetry = "document.querySelector('[data-chat-live-retry=list]')";
     const noToast = "!document.querySelector('#portal-notifications [data-portal-notification=error]')";
-    await waitFor(`${listFeedback}?.textContent.includes('Gateway Web indisponível') && !${listRetry}.hidden
+    await waitFor(`${listFeedback}?.textContent.includes('Gateway de Conversas indisponível') && !${listRetry}.hidden
         && !document.querySelector('[data-chat-new]').disabled && ${noToast}`, 'A falha temporária do catálogo deve aparecer junto à lista sem desabilitar Nova conversa.');
     await evaluate("window.previousFailures = window.catalogueFailures; window.dispatchEvent(new Event('online'))");
     await waitFor("window.catalogueFailures > window.previousFailures && !document.querySelector('[data-chat-live-catalogue]').hasAttribute('aria-busy')", 'A sondagem não consultou o Gateway novamente.');
     if (!await evaluate(`${noToast} && !${listRetry}.hidden`)) throw Error('A sondagem abriu um aviso global ou ocultou a nova tentativa.');
-    await evaluate("window.previousFailures = window.catalogueFailures");
+    await evaluate("window.catalogueFailureCode = 'execution_options_unavailable'");
+    await click('[data-chat-live-retry=list]');
+    await waitFor(`!${listFeedback}.textContent.includes('Gateway de Conversas') && ${listFeedback}.textContent.includes('Tente novamente')`,
+        'Um erro específico da operação não deve indicar queda do Gateway de Conversas.');
+    await evaluate("window.catalogueFailureCode = ''; window.previousFailures = window.catalogueFailures");
     await click('[data-chat-live-retry=list]');
     await waitFor(`window.catalogueFailures > window.previousFailures && ${listFeedback}.textContent.includes('indisponível')
         && ${noToast}`, 'A falha da nova tentativa explícita deve aparecer junto à lista.');
@@ -452,7 +457,7 @@ SEND_CHECK = r"""
         window.fetch = (resource, options) => {
             if (new URL(resource, location.href).pathname.endsWith('/messages')) {
                 if (options?.method === 'GET' && failHistory) {
-                    return Promise.resolve(new Response('{"error":{"code":"conversation_busy"}}', {status:503}));
+                    return Promise.resolve(new Response('{"error":{"code":"service_unavailable"}}', {status:503}));
                 }
                 if (options?.method === 'POST') {
                     sendRequests.push(JSON.parse(options.body));
@@ -480,13 +485,13 @@ SEND_CHECK = r"""
     const notice = (kind, text) => `${select(`#portal-notifications [data-portal-notification=${kind}]`)}?.textContent.includes(${JSON.stringify(text)})`;
     const historyFeedback = select('[data-chat-history-feedback][role=status]');
     const composerFeedback = select('[data-chat-composer-feedback][role=status]');
-    const historyError = `${historyFeedback}?.textContent.includes('Gateway Web indisponível')`;
+    const historyError = `${historyFeedback}?.textContent.includes('Gateway de Conversas indisponível')`;
     const pendingToast = `${select('#portal-notifications')}.textContent.includes('Enviando mensagem')`;
     await command('Page.enable');
     await command('Page.addScriptToEvaluateOnNewDocument', {source:`(${intercept})(${JSON.stringify(initialThread)})`});
     await command('Page.navigate', {url:base + '/?section=conversas'});
     await waitFor(`${select('[data-chat-title]')}?.textContent === 'Teste de envio' && ${historyError}
-        && !${select('[data-chat-live-retry=history]')}.hidden && !(${notice('error', 'Gateway Web indisponível')}) && ${enabled}`,
+        && !${select('[data-chat-live-retry=history]')}.hidden && !(${notice('error', 'Gateway de Conversas indisponível')}) && ${enabled}`,
         'A falha inicial deve aparecer junto ao histórico e manter a nova tentativa.');
     await type(draft);
     await click(send);
@@ -580,7 +585,8 @@ HISTORY_WINDOW_CHECK = r"""
         sessionStorage.removeItem('fixture.delayedHistoryPage');
         window.fetch = (resource, options) => {
             const url = new URL(resource, location.href);
-            if (!url.pathname.match(/^\\/api\\/conversations\\/[^/]+\\/messages$/) || options?.method === 'POST') {
+            if (!url.pathname.match(/^\\/api\\/conversations\\/[^/]+\\/messages$/)
+                || options?.method === 'POST' || url.searchParams.has('goal')) {
                 return originalFetch(resource, options);
             }
             const before = url.searchParams.get('before');
@@ -987,7 +993,11 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await waitFor(`[...document.querySelectorAll('[data-projects-list] tbody tr')].some(row => row.textContent.includes('Administração') && row.textContent.includes(${JSON.stringify(selectedWorkspace)}) && row.querySelector('[data-project-icon="31"]'))`, 'Projeto novo não exibiu a pasta e o ícone escolhidos.');
                 await click('[data-projects-delete]:not([hidden])');
                 await waitFor("document.querySelector('[data-projects-delete-dialog]').open && document.activeElement.value === 'cancel'", 'A confirmação deve abrir com foco em Cancelar.');
-                await click('[data-projects-delete-dialog] [value=cancel]');
+                await evaluate(`new Promise(resolve => {
+                    const dialog = document.querySelector('[data-projects-delete-dialog]');
+                    dialog.addEventListener('close', () => resolve(true), {once:true});
+                    dialog.querySelector('[value=cancel]').click();
+                })`);
                 await waitFor("!document.querySelector('[data-projects-delete-dialog]').open && document.querySelector('[data-projects-list]').textContent.includes('Administração')", 'Cancelar deve preservar o projeto.');
                 await click('[data-projects-delete]:not([hidden])');
                 await click('[data-projects-delete-dialog] [value=delete]');
@@ -1031,13 +1041,15 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await waitFor("!document.querySelector('[data-chat-input]').readOnly", 'Rascunho do projeto não abriu.');
                 if (!await evaluate(`(() => {
                     const trigger = document.querySelector('[data-chat-project-open]');
+                    const planning = document.querySelector('[data-chat-planning-toggle]');
                     const goal = document.querySelector('[data-chat-goal-open]');
                     const prior = goal.dataset.chatGoalActive;
                     goal.dataset.chatGoalActive = 'true';
                     const same = getComputedStyle(goal).backgroundColor === getComputedStyle(trigger).backgroundColor;
                     if (prior === undefined) delete goal.dataset.chatGoalActive;
                     else goal.dataset.chatGoalActive = prior;
-                    return trigger.parentElement.firstElementChild === trigger && trigger.nextElementSibling === goal && same
+                    return trigger.parentElement.firstElementChild === trigger && trigger.nextElementSibling === planning
+                        && planning.nextElementSibling === goal && same
                         && trigger.querySelector('[data-chat-project-button-icon]:not([hidden]) [data-project-icon="6"]')
                         && trigger.querySelector('[data-chat-project-button-default][hidden]')
                         && !document.querySelector('[data-chat-draft-project]');

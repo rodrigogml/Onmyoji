@@ -1,4 +1,4 @@
-"""Catálogo e seleção explícita de skills no App Server do Gateway Web."""
+"""Catálogo e seleção explícita de skills no App Server do Gateway de Conversas."""
 from __future__ import annotations
 
 from dataclasses import dataclass

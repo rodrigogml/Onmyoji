@@ -313,7 +313,7 @@ def test_voice_without_caption_never_attempts_to_parse_an_empty_command(tmp_path
     sent = []
     gateway.api = type("Api", (), {"send": lambda _self, chat, text, **_values: sent.append((chat, text)) or {"message_id": 1}})()
     gateway._update({"message": {"chat": {"type": "private"}, "from": {"id": 9}, "voice": {"file_id": "voice-id"}}})
-    assert sent == [(9, "Anexos exigem que o App Server esteja habilitado na configuração do Gateway Telegram.")]
+    assert sent == [(9, "Anexos exigem que o App Server esteja habilitado na configuração do daemon.")]
 
 
 def test_forum_topic_creation_is_ignored_without_an_empty_message_warning(tmp_path):
@@ -362,7 +362,7 @@ def test_usage_command_reads_codex_account_limits_without_starting_a_turn(tmp_pa
     assert len(sent) == 1 and sent[0][0] == 9
     assert "25% consumido" in sent[0][1] and "75% disponível" in sent[0][1]
     assert "10% consumido" in sent[0][1] and "90% disponível" in sent[0][1]
-    assert "private@example.test" not in sent[0][1]
+    assert "Conta Codex\nAutenticação: ChatGPT\nPlano: pro\nE-mail: private@example.test" in sent[0][1]
     assert sent[0][2] == {"parse_mode": "HTML"}
     assert gateway.database.execute("SELECT COUNT(*) FROM execution_turns").fetchone()[0] == 0
 

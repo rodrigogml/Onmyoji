@@ -2,6 +2,16 @@
 
 declare(strict_types=1);
 
+const WEB_DAEMON_SERVICE_LABELS = [
+    'telegram' => 'Gateway de Conversas',
+    'mini-apps' => 'Mini Apps',
+    'callbacks' => 'Callbacks',
+    'btg-payments-monitor' => 'Monitor de pagamentos BTG',
+    'gateway' => 'Gateway HTTP',
+    'cloudflare-management' => 'Gestão Cloudflare',
+    'task-scheduler' => 'Agendador',
+];
+
 /** Mostra a versão confirmada pelo daemon e o vínculo do seu PID ao gestor de serviços. */
 function readDaemonRuntime(string $root): string
 {
@@ -68,15 +78,7 @@ function readDaemon(string $root): array
         return ['status' => 'Sem resposta', 'services' => []];
     }
 
-    $labels = [
-        'telegram' => 'Gateway Telegram',
-        'mini-apps' => 'Mini Apps',
-        'callbacks' => 'Callbacks',
-        'btg-payments-monitor' => 'Monitor de pagamentos BTG',
-        'gateway' => 'Gateway HTTP',
-        'cloudflare-management' => 'Gestão Cloudflare',
-        'task-scheduler' => 'Agendador',
-    ];
+    $labels = WEB_DAEMON_SERVICE_LABELS;
     $states = [
         'starting' => 'Iniciando',
         'running' => 'Em execução',

@@ -213,7 +213,7 @@ def test_nonrunning_status_revokes_context_even_before_completed_event_is_set(ga
 def test_missing_gateway_reports_domain_failure(gateway):
     active = active_turn(gateway)
     gateway.api = None
-    assert gateway._send_active_location(active, {"latitude": 0, "longitude": 0}) == {"sent": False, "stage": "gateway", "error": "Gateway Telegram indisponível."}
+    assert gateway._send_active_location(active, {"latitude": 0, "longitude": 0}) == {"sent": False, "stage": "gateway", "error": "Canal Telegram indisponível."}
 
 
 def test_transport_failure_and_diagnostics_never_echo_geodata_or_api_errors(gateway):

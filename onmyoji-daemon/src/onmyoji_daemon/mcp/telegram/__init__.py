@@ -1,4 +1,4 @@
-"""Operações externas do gateway Telegram pelo servidor MCP local."""
+"""Operações externas do canal Telegram pelo servidor MCP local."""
 
 from .service import TelegramMcpError, TelegramMcpService
 from .tools import TelegramToolRegistry

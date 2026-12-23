@@ -1,4 +1,4 @@
-"""Contratos HTTP reaproveitados pelo listener autenticado do Gateway Web."""
+"""Contratos HTTP reaproveitados pelo listener autenticado do Gateway de Conversas."""
 
 import re
 

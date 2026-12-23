@@ -395,7 +395,7 @@ class TelegramChannels:
         Uma chave explícita permite reaproveitar confirmação local. Sem ACK,
         tanto tópico como mensagem permanecem incertos; não há retry automático.
         """
-        if not self.api: raise RuntimeError("Gateway Telegram indisponível.")
+        if not self.api: raise RuntimeError("Canal Telegram indisponível.")
         channel = str(params.get("channel") or "")
         if not channel or not self._channel_registered(channel):
             raise ValueError("Canal não cadastrado; utilize /channel no Telegram.")
@@ -545,7 +545,7 @@ class TelegramChannels:
         except LocationValidationError as error:
             return failed("argument_validation", str(error))
         if not self.api:
-            return failed("gateway", "Gateway Telegram indisponível; a localização não foi enviada.")
+            return failed("gateway", "Canal Telegram indisponível; a localização não foi enviada.")
         self._ensure_conversation(channel)
         generation = self._generation(channel)
         chat_id, topic_values = self._telegram_address(channel)

@@ -1,4 +1,4 @@
-"""Catálogo local e versionável de figurinhas permitidas ao Gateway Telegram."""
+"""Catálogo local e versionável de figurinhas permitidas ao canal Telegram."""
 
 from __future__ import annotations
 

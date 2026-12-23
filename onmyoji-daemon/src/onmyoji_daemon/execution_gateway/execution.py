@@ -1,4 +1,4 @@
-"""Coordenação de entradas, turnos e gerações do Gateway Telegram.
+"""Coordenação de entradas, turnos e gerações do Gateway de Conversas.
 
 O dispatcher recebe steering sem adquirir a reserva de outra conversa. A espera
 de um turno pertence ao executor, nunca ao polling nem ao leitor do protocolo.

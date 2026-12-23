@@ -5,11 +5,10 @@ declare(strict_types=1);
 $daemonStateLabels = ['running' => 'Em execução', 'degraded' => 'Com falhas', 'stopped' => 'Parado',
     'unresponsive' => 'Sem resposta confirmada', 'not_installed' => 'Não instalado'];
 $daemonStateLabel = $daemonStateLabels[$daemon['state'] ?? ''] ?? 'Indisponível';
-$daemonServiceLabels = ['telegram' => 'Gateway Telegram', 'gateway' => 'Gateway HTTP', 'mini-apps' => 'Mini Apps',
-    'callbacks' => 'Callbacks', 'btg-payments-monitor' => 'Monitor de pagamentos BTG',
-    'cloudflare-management' => 'Gestão Cloudflare', 'task-scheduler' => 'Agendador'];
+$daemonServiceLabels = WEB_DAEMON_SERVICE_LABELS;
 ?>
-<div data-daemon-controls data-daemon-csrf="<?= $escape($csrf) ?>">
+<div data-daemon-controls data-daemon-csrf="<?= $escape($csrf) ?>"
+    data-daemon-service-labels="<?= $escape(json_encode($daemonServiceLabels, JSON_THROW_ON_ERROR)) ?>">
 <dl class="summary-grid" aria-label="Resumo do daemon">
     <?php $renderKpiCard('activity', 'Supervisor', $daemonStateLabel, id: 'daemon-state-kpi'); ?>
     <?php $renderKpiCard('server', 'Modo', ($daemon['mode'] ?? '') === 'service' ? 'Serviço' : ($daemon === null ? 'Indisponível' : 'Processo'), id: 'daemon-mode-kpi'); ?>

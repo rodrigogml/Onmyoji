@@ -6,6 +6,11 @@ Os serviços são registrados pelo código, iniciados como subprocessos locais e
 
 O [layout de armazenamento](state-layout.md) lista os destinos atuais e a migração de dependências, bancos e registros legados.
 
+O **Gateway de Conversas** mantém o histórico, a fila e a execução de turnos da WebUI e do Telegram. Consulte o estado em **Daemon → Serviços internos**. Desabilitar o serviço interrompe os dois canais. Para suspender apenas a entrada pelo bot, desligue o recebimento na tela **Telegram** e reinicie o daemon. O **Gateway HTTP** cuida da publicação de rotas e tem estado próprio.
+
+> [!NOTE]
+> O identificador técnico `telegram` foi mantido para preservar configurações, comandos RPC e dados das instalações existentes. Se o painel abrir sem carregar conversas, verifique o serviço compartilhado e o log `state/daemon/runtime/logs/telegram.log`.
+
 Web e Telegram compartilham o armazenamento nativo do Codex em `state/sessions/codex/`. Ao arquivar uma conversa, o App Server move o arquivo da thread de `sessions/` para `archived_sessions/` dentro dessa mesma área de estado. Consulte a [configuração do Codex no setup](setup.md#configuração-e-manutenção) para o layout e a recuperação das definições.
 
 Na inicialização, o supervisor verifica as exclusões do `.gitignore` e procura arquivos operacionais rastreados pelo Git. As pendências aparecem em `state/daemon/runtime/logs/supervisor.log` e a inicialização prossegue normalmente. A sincronização do bloco é responsabilidade do [atualizador](setup.md#configuração-e-manutenção).
@@ -33,7 +38,7 @@ No Windows, a instalação do serviço requer privilégios administrativos e `py
 
 ## Eventos do agente e agendamentos
 
-`D. Daemon → N. Eventos do agente` configura habilitação, porta do listener loopback, incidente opcional e diagnóstico. Conta e assunto SMTP pertencem ao evento ou ao destino de incidente. Eventos entram na mesma inbox e no mesmo App Server do Telegram. O canal de retorno determina instruções, ferramentas e associação de thread: retorno Telegram segue o fluxo daquele chat/tópico, com `reuse` ou `new`. O ingresso pode funcionar com a recepção Telegram desligada e não é publicado externamente.
+`D. Daemon → N. Eventos do agente` configura habilitação, porta do listener loopback, incidente opcional e diagnóstico. Conta e assunto SMTP pertencem ao evento ou ao destino de incidente. Eventos usam a fila e o App Server do Gateway de Conversas. O canal de retorno determina instruções, ferramentas e associação de thread: retorno Telegram segue o fluxo daquele chat/tópico, com `reuse` ou `new`. O ingresso pode funcionar com a recepção Telegram desligada e não é publicado externamente.
 
 `D. Daemon → A. Agendamentos` consulta e ordena definições existentes. O serviço independente `task-scheduler` observa arquivos TOML em `configs/daemon/services/task-scheduler/schedules` e executa data única, cron ou intervalo ancorado, com ações de evento HTTP, script Python relativo ao workspace ou checagem interna de e-mail. O setup é somente leitura para definições comuns; os agendamentos reservados de e-mail são administrados pela própria conta em `MCP > E-mail`. Novos recursos começam desabilitados.
 
@@ -41,9 +46,9 @@ Consulte [contratos, diagrama, comandos e recuperação](eventos-agendamentos.md
 
 ## Telegram
 
-Abra `D. Daemon → Gateway Telegram` para criar a configuração local em `configs/daemon/services/telegram/config.toml` e selecionar um perfil KeePass existente. O token não é solicitado nem armazenado pelo Onmyōji: o menu guarda somente uma referência, sugerida como `APIs/Telegram:<IdentificadorCamelCase>`. O teste de conexão obtém o token pelo KeePass e chama `getMe`, sem exibir o segredo.
+Abra `D. Daemon → T. Telegram` para criar a configuração local em `configs/daemon/services/telegram/config.toml` e selecionar um perfil KeePass existente. O token não é solicitado nem armazenado pelo Onmyōji: o menu guarda somente uma referência, sugerida como `APIs/Telegram:<IdentificadorCamelCase>`. O teste de conexão obtém o token pelo KeePass e chama `getMe`, sem exibir o segredo.
 
-O submenu `Gateway Telegram → Contexto e compactação` apresenta e permite alterar individualmente o número e a idade das mensagens do histórico, o orçamento UTF-8 enviado ao Codex e o intervalo de compactação da thread. As alterações exigem reinicialização do Gateway.
+O submenu `Telegram → Contexto e compactação` apresenta e permite alterar individualmente o número e a idade das mensagens do histórico, o orçamento UTF-8 enviado ao Codex e o intervalo de compactação da thread. As alterações exigem reinicialização do Gateway.
 
 Ao definir a referência, o setup tenta ler a entrada. Quando já há token, permite mantê-lo, substituí-lo ou corrigir o caminho. Quando a entrada não existe, permite corrigir o caminho, criar a entrada com token informado por prompt oculto e enviado ao KeePass somente via stdin, ou salvar a referência para preenchimento posterior. A validação também informa a quantidade de owners pareados.
 
@@ -51,7 +56,7 @@ A validação mostra cada dependência separadamente: instalação do daemon, TO
 
 Os comandos privados de cada owner incluem `/new`, `/config`, `/channel`, `/usage`, `/fila`, `/direcionar`, `/cancel` e `/resolver`, além de `/totp` quando habilitado. O Gateway publica um catálogo central, verifica nomes, descrições, ordem e botão do menu e reconcilia as variantes de idioma conhecidas. A verificação ocorre ao iniciar, reconectar, parear ou observar novo idioma, além de ser repetida a cada cinco minutos, com nova tentativa após falhas. O setup valida a revisão do catálogo e as pendências antes de confirmar sucesso. Consulte o [menu de comandos do bot](../onmyoji-daemon/docs/Telegram.md#menu-de-comandos-do-bot).
 
-`/usage` consulta `account/rateLimits/read` pelo App Server configurado da instância e devolve uma resposta protegida com percentuais consumidos e disponíveis, duração e renovação de cada janela, além de plano e créditos quando informados pelo Codex. A consulta não inicia um turno do agente, não estima franquia a partir de tokens e pode ser feita durante uma conversa em andamento. Exige App Server habilitado e uma conta com suporte à consulta de franquia ChatGPT; autenticação por chave de API ou Amazon Bedrock recebe uma orientação específica. Os horários de renovação usam o fuso local do host do daemon, com deslocamento UTC explícito. Consulte os detalhes em [Gateway Telegram](../onmyoji-daemon/docs/Telegram.md#consumo-e-franquia-do-codex).
+`/usage` consulta `account/rateLimits/read` pelo App Server configurado da instância e devolve uma resposta protegida com percentuais consumidos e disponíveis, duração e renovação de cada janela, além de plano e créditos quando informados pelo Codex. A consulta não inicia um turno do agente, não estima franquia a partir de tokens e pode ser feita durante uma conversa em andamento. Exige App Server habilitado e uma conta com suporte à consulta de franquia ChatGPT; autenticação por chave de API ou Amazon Bedrock recebe uma orientação específica. Os horários de renovação usam o fuso local do host do daemon, com deslocamento UTC explícito. Consulte os detalhes em [Canal Telegram](../onmyoji-daemon/docs/Telegram.md#consumo-e-franquia-do-codex).
 
 Quando TOTP é configurado e habilitado, o setup usa o mesmo perfil KeePass do bot para conferir as entradas das senhas real e falsa e também publica `/totp`. Para cada uma, permite reutilizar uma senha existente, informar outra e substituí-la, ou criar a entrada; o gateway só inicia se ambas continuarem existentes e com senha utilizável. O fluxo TOTP pede uma senha real ou falsa mantida no KeePass, lista entradas paginadas, devolve o código em mensagem copiável e agenda a exclusão das mensagens auxiliares.
 
@@ -71,7 +76,7 @@ As políticas editadas no painel ficam em `configs/daemon/services/gateway/media
 
 ## Respostas em áudio e mídia de saída
 
-O perfil MCP EccoVox define a voz padrão usada pelas ferramentas MCP de síntese. O menu `Gateway Telegram → Configurar respostas em áudio` seleciona esse perfil, permite uma voz específica para o Telegram (vazia para herdar a voz do perfil MCP), configura o desligamento automático por inatividade e, separadamente, a permissão de mídia enviada pelo agente. O modo texto/áudio é persistido por conversa e volta para texto após o tempo configurado sem nova mensagem do owner. O menu `/config` alterna esse modo; o agente também pode consultar e alterá-lo pela ferramenta dinâmica `telegram_gateway.set_reply_mode` na conversa ativa.
+O perfil MCP EccoVox define a voz padrão usada pelas ferramentas MCP de síntese. O menu `Telegram → Respostas em áudio` seleciona esse perfil, permite uma voz específica para o Telegram (vazia para herdar a voz do perfil MCP), configura o desligamento automático por inatividade e, separadamente, a permissão de mídia enviada pelo agente. O modo texto/áudio é persistido por conversa e volta para texto após o tempo configurado sem nova mensagem do owner. O menu `/config` alterna esse modo; o agente também pode consultar e alterá-lo pela ferramenta dinâmica `telegram_gateway.set_reply_mode` na conversa ativa.
 
 Quando o modo é áudio, o gateway inclui uma orientação transitória para resposta falável no turno e sintetiza a resposta final localmente pelo EccoVox. A falha de síntese é informada e, por padrão, entrega a resposta em texto. O áudio e qualquer arquivo de saída vivem somente no staging/outbox do turno, dentro do workspace, e são apagados ao fim.
 

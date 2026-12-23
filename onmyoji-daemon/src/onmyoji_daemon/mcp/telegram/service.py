@@ -1,4 +1,4 @@
-"""Ponte restrita entre MCP e o RPC autenticado do gateway Telegram."""
+"""Ponte restrita entre MCP e o RPC autenticado do Gateway de Conversas."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -25,7 +25,7 @@ class TelegramMcpService:
             host, port, token = self.endpoint_reader(self.root)
             return self.rpc(host, port, token, method, params or {}, timeout=timeout)
         except Exception as error:
-            raise TelegramMcpError("Gateway Telegram indisponível ou recusou a operação.") from error
+            raise TelegramMcpError("O canal Telegram está indisponível ou recusou a operação.") from error
 
     @staticmethod
     def _channel(value: object) -> str:
@@ -110,7 +110,7 @@ class TelegramMcpService:
         try:
             host, port, token = self.endpoint_reader(self.root)
         except Exception as error:
-            raise TelegramMcpError("Gateway Telegram indisponível; a localização não foi enviada.") from error
+            raise TelegramMcpError("Canal Telegram indisponível; a localização não foi enviada.") from error
         try:
             result = self.rpc(host, port, token, "telegram.reply.send_location" if reply else "telegram.outbound.send_location", params, timeout=120)
         except Exception as error:
@@ -120,7 +120,7 @@ class TelegramMcpService:
                 "argument_validation": "O gateway recusou os dados da localização ou o destino cadastrado.",
                 "authorization": "O contexto de resposta não está autorizado ou expirou.",
                 "capability": "Envio de mídia pelo agente está desabilitado.",
-                "gateway": "Gateway Telegram indisponível; a localização não foi enviada.",
+                "gateway": "Canal Telegram indisponível; a localização não foi enviada.",
                 "topic_creation": "Telegram não confirmou a criação do tópico; ele pode ter sido criado, mas a localização não foi enviada. Não repita automaticamente.",
                 "telegram_api": "Não foi possível confirmar a entrega da localização. Não repita automaticamente.",
                 "receipt_validation": "Telegram não retornou um recibo válido; a entrega da localização é indeterminada. Não repita automaticamente.",

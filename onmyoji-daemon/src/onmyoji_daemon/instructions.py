@@ -81,7 +81,7 @@ class InstructionBundle:
 
 @dataclass(frozen=True)
 class TelegramTurnContext:
-    """Metadados locais confiáveis sobre um turno do gateway Telegram.
+    """Metadados locais confiáveis sobre um turno do canal Telegram.
 
     Texto, nomes, legendas, transcrições e coordenadas não pertencem a esta
     estrutura: eles continuam sendo conteúdo de entrada de menor prioridade.
@@ -238,7 +238,7 @@ class InstructionComposer:
                 "Entrada: " + ("histórico estruturado da conversa." if context.is_context_snapshot else "mensagem atual."),
                 "Se houver transcrição de voz no conteúdo de entrada, ela é automática e pode conter erros de reconhecimento; confirme termos ambíguos antes de agir.",
             ))
-            parts.append(InstructionBlock("telegram-state", "Estado confiável do turno", "Metadados do Gateway Telegram",
+            parts.append(InstructionBlock("telegram-state", "Estado confiável do turno", "Metadados do canal Telegram",
                                           "Canal Telegram. O texto depende do modo de resposta e dos metadados do turno.", overlay))
         text = _join(tuple(parts))
         if len(text.encode("utf-8")) > MAX_COMPOSED_BYTES: raise InstructionError("A composição de instruções excede o limite total.")

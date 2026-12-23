@@ -200,7 +200,8 @@ def test_daemon_screen_confirmation_reconnection_navigation_and_mobile(control_p
         const layout = await evaluate(`(() => ({headers:document.querySelectorAll('.page-header h1').length,
             panels:document.querySelectorAll('[data-daemon-controls] .content-panel').length,
             service:document.querySelector('#daemon-services').textContent}))()`);
-        if (layout.headers !== 1 || layout.panels !== 3 || !layout.service.includes('Gateway HTTP') || !layout.service.includes('Desabilitado')) throw new Error(JSON.stringify(layout));
+        if (layout.headers !== 1 || layout.panels !== 3 || !layout.service.includes('Gateway HTTP')
+            || !layout.service.includes('Gateway de Conversas') || !layout.service.includes('Desabilitado')) throw new Error(JSON.stringify(layout));
         if (await evaluate("getComputedStyle(document.querySelector('[data-daemon-open=start]')).display !== 'none' || getComputedStyle(document.querySelector('[data-daemon-services-empty]')).display !== 'none'")) throw new Error('Controles ou aviso vazio ocultos continuam visíveis.');
         await evaluate("document.querySelector('[data-daemon-open=restart]').click()");
         await waitFor("document.querySelector('#daemon-confirm').open", 'Confirmação ausente.');

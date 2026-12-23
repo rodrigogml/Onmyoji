@@ -1,4 +1,4 @@
-"""Persistência do atendimento e das fronteiras incertas do Gateway Telegram.
+"""Persistência do atendimento e das fronteiras incertas do Gateway de Conversas.
 
 Uma confirmação local não torna RPC ou envio externo idempotente. Operações
 possivelmente enviadas permanecem incertas até reconciliação ou decisão explícita.
@@ -32,7 +32,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 38
+SCHEMA_VERSION = 39
 
 # Uma ação explícita de meta tem sua própria retomada e não consome a fila pausada.
 _QUEUE_READY = """NOT EXISTS (
@@ -276,6 +276,13 @@ class GatewayStore:
             if version <= 37:
                 migrate_project_icon_collection(self.db, max_icon=31)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (38,?)", (time.time(),))
+
+            if version <= 38:
+                from .mcp.memory.assistant_sessions import migrate as migrate_memory_dialogs
+
+                # Algumas instalações v38 já criaram os diálogos ao iniciar com uma base nova.
+                migrate_memory_dialogs(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (39,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}

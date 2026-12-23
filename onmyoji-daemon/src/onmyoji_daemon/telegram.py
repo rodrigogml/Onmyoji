@@ -167,7 +167,7 @@ class Settings:
             platform = tomllib.loads((root / "configs" / "daemon" / "daemon.toml").read_text(encoding="utf-8"))
         except FileNotFoundError as error:
             if not allow_uninstalled:
-                raise ValueError("Instale e configure o daemon antes de iniciar o Gateway Telegram.") from error
+                raise ValueError("Instale e configure o daemon antes de iniciar o Gateway de Conversas.") from error
             platform = {}
         except tomllib.TOMLDecodeError as error:
             raise ValueError(f"A configuração da plataforma do daemon é inválida: {error}") from error
@@ -899,7 +899,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
     def _send_agent_text(self, chat_id: int, text: str, **values: Any) -> list[dict[str, Any]]:
         """Envia a resposta do agente em HTML seguro, preservando todo o texto."""
         if not self.api:
-            raise RuntimeError("Gateway Telegram indisponível.")
+            raise RuntimeError("Canal Telegram indisponível.")
         rendered = render_html(text)
         return [self.api.send(chat_id, chunk, parse_mode="HTML", **values) for chunk in split_html(rendered, MAX_MESSAGE_LENGTH)]
 
@@ -1131,7 +1131,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         except LocationValidationError as error:
             return failed("argument_validation", str(error))
         if not self.api:
-            return failed("gateway", "Gateway Telegram indisponível.")
+            return failed("gateway", "Canal Telegram indisponível.")
         values = {key: value for key, value in location.items() if key != "kind"}
         invalid_receipt = False
         def send() -> dict[str, Any]:
@@ -1232,7 +1232,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             token = secrets.token_urlsafe(12); keyboard = {"inline_keyboard": [[{"text": option["label"], "callback_data": f"ag:{token}:{index}"}] for index, option in enumerate(normalized)]}
             rendered = render_html(question)
             if len(rendered) > MAX_MESSAGE_LENGTH: raise RuntimeError("A pergunta do menu excede o limite de uma mensagem Telegram após a formatação.")
-            if not self.api: raise RuntimeError("Gateway Telegram indisponível.")
+            if not self.api: raise RuntimeError("Canal Telegram indisponível.")
             started = time.monotonic()
             try:
                 sent = self._tool_effect(active, "menu", {"question": rendered}, lambda: self.api.send(active.chat_id, rendered, parse_mode="HTML", reply_markup=keyboard, **({"protect_content": True} if arguments.get("protect_content") is True else {}), **active.telegram_topic_values))
@@ -1273,7 +1273,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             if delivery not in {"supplement", "only"}: return failed("argument_validation", "delivery deve ser supplement ou only.")
             sticker = next((item for item in self._stickers().stickers if item.identifier == identifier), None)
             if sticker is None: return failed("catalog", "Figurinha desconhecida ou indisponível no catálogo.")
-            if not self.api: return failed("gateway", "Gateway Telegram indisponível.")
+            if not self.api: return failed("gateway", "Canal Telegram indisponível.")
             self._diagnostic("sticker.send_started", conversation=active.conversation_id, sticker_id=sticker.identifier, file_name=sticker.path.name, size=sticker.path.stat().st_size, method="sendSticker")
             try:
                 sent = self._tool_effect(active, "sticker", {"sticker_id": identifier}, lambda: self.api.send_file("sendSticker", active.chat_id, sticker.path, "sticker", **active.telegram_topic_values))
@@ -1309,7 +1309,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 return failed("media_policy", error)
             caption = render_html(str(arguments.get("caption") or ""))
             if len(caption) > 1024: return failed("caption_validation", "A legenda excede o limite do Telegram após a formatação.")
-            if not self.api: return failed("gateway", "Gateway Telegram indisponível.")
+            if not self.api: return failed("gateway", "Canal Telegram indisponível.")
             self._diagnostic("media.send_started", conversation=active.conversation_id, kind=kind, file_name=name, size=path.stat().st_size, method=method, source="direct" if direct else "outbox")
             try:
                 result = self._tool_effect(active, "media", {"path": str(path), "kind": kind}, lambda: self.api.send_file(method, active.chat_id, path, field, caption, parse_mode="HTML", **active.telegram_topic_values))
@@ -2091,7 +2091,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         command = text.split(maxsplit=1)[0].split("@", 1)[0].casefold() if text else ""
         if command == "/totp":
             if self._totp_enabled(): self._start_totp(conversation_id, message, text[len(text.split(maxsplit=1)[0]):].strip())
-            else: self._ephemeral(conversation_id, "TOTP não está habilitado para este Shikigami. Configure-o no setup do Gateway Telegram.")
+            else: self._ephemeral(conversation_id, "TOTP não está habilitado para este Shikigami. Configure-o no setup do canal Telegram.")
             return
         if command == "/config": self._open_config(conversation_id); return
         if memory_command or memory_answer:
@@ -2128,7 +2128,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if not text and not contains_attachment and not structured and (location_error or SERVICE_MESSAGE_FIELDS.intersection(message)): return
         if not text and not contains_attachment and not structured: self._ephemeral(conversation_id, "Mensagem sem texto ou anexo reconhecido."); return
         if contains_attachment and not self.settings.app_server_enabled:
-            self._ephemeral(conversation_id, "Anexos exigem que o App Server esteja habilitado na configuração do Gateway Telegram."); return
+            self._ephemeral(conversation_id, "Anexos exigem que o App Server esteja habilitado na configuração do daemon."); return
         try: attachments = self._collect_attachments(conversation_id, message) if contains_attachment else []
         except Exception as error:
             self._record_error(error); self._ephemeral(conversation_id, f"Não foi possível receber o anexo: {error}"); return

@@ -440,7 +440,7 @@ def validation(root: Path) -> list[dict[str, str]]:
     checks.extend(keepass_validation(root))
     path = target(root)
     try: data = tomllib.loads(path.read_text(encoding="utf-8")); add("ok", "Estrutura da configuração Telegram", "TOML válido.")
-    except FileNotFoundError: add("pending", "Estrutura da configuração Telegram", "Abra Gateway Telegram para criar a configuração."); return checks
+    except FileNotFoundError: add("pending", "Estrutura da configuração Telegram", "Abra Daemon > Telegram > Wizard de configuração do Telegram."); return checks
     except tomllib.TOMLDecodeError as error: add("error", "Estrutura da configuração Telegram", f"TOML inválido: {error}"); return checks
     telegram = data.get("telegram", {})
     profile, entry = str(telegram.get("vault_profile") or ""), str(telegram.get("token_entry") or "")
@@ -469,7 +469,7 @@ def validation(root: Path) -> list[dict[str, str]]:
     except ValueError:
         app_server = data.get("app_server", {})
     enabled, idle = bool(app_server.get("enabled", False)), int(app_server.get("idle_timeout_seconds") or 1800)
-    add("ok" if enabled and idle >= 60 else "error", "Codex App Server", (f"Habilitado; encerra após {idle} segundos sem turnos ativos." if enabled else "O gateway exige App Server para aplicar developer instructions."))
+    add("ok" if enabled and idle >= 60 else "error", "Codex App Server", (f"Habilitado; encerra após {idle} segundos sem turnos ativos." if enabled else "O Gateway de Conversas exige App Server para aplicar developer instructions."))
     try:
         state = instruction_status(root)
         add("ok", "Developer instructions", f"Composição válida ({', '.join(str(value) for value in state['sources'])}).")
@@ -699,7 +699,7 @@ def main() -> int:
     if args.action == "set-gateway-execution":
         if args.busy_input_policy is None: parser.error("--busy-input-policy é obrigatório")
         bootstrap(root); save_gateway_execution(root, args.busy_input_policy, args.preparation_workers, args.interrupt_grace_seconds, args.post_turn_results == "true")
-        print("Preferências de execução do Gateway salvas; capacidades efetivas dependem dos gates certificados."); return 0
+        print("Preferências de execução do Gateway de Conversas salvas. Os recursos disponíveis dependem das capacidades verificadas."); return 0
     if args.action == "set-voice-reply":
         bootstrap(root)
         staging = save_voice_reply(
