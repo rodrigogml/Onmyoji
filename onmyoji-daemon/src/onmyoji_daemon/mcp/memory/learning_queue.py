@@ -46,7 +46,7 @@ def records(cursor):
 
 def eligible(chat, origin, context):
     if not isinstance(context, dict) or any(context.get(x) for x in (
-            "web_goal", "web_goal_continuation", "is_context_snapshot", "contains_untrusted_context",
+            "specialist", "specialist_prompt", "web_goal", "web_goal_continuation", "is_context_snapshot", "contains_untrusted_context",
             "has_location", "notification", "web_event", "web_block_reply")):
         return False
     if origin == "web":
@@ -129,6 +129,12 @@ class LearningQueue:
                 if self.busy(chat):
                     raise ValueError("conversation_busy")
                 self.db.execute("DELETE FROM memory_dialogs WHERE chat=?", (chat,))
+                if chat.startswith("web:"):
+                    # A troca de thread consome o sinal clean. O limite do histórico sobrevive a ela.
+                    self.db.execute("""INSERT INTO web_specialist_sessions(gateway_id,context_floor)
+                        SELECT w.gateway_id,COALESCE(MAX(m.sequence),0) FROM web_conversations w
+                        LEFT JOIN web_messages m ON m.conversation_id=w.id WHERE w.gateway_id=? GROUP BY w.gateway_id
+                        ON CONFLICT(gateway_id) DO UPDATE SET context_floor=excluded.context_floor""", (chat,))
                 self.db.execute("INSERT OR REPLACE INTO learning_boundaries VALUES (?,1,?)",
                                 (chat, link["generation"]))
             if after in SUSPENDED:

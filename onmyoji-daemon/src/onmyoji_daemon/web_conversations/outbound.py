@@ -95,7 +95,9 @@ def recent_conversation_items(web, gateway_id):
     with web.store.lock:
         rows = web.db.execute("""SELECT m.role,substr(m.text,1,8000) FROM web_messages m
             JOIN web_conversations w ON w.id=m.conversation_id
-            WHERE w.gateway_id=? AND m.state IN ('completed','failed') AND m.text<>''
+            LEFT JOIN web_specialist_sessions s ON s.gateway_id=w.gateway_id
+            WHERE w.gateway_id=? AND m.sequence>COALESCE(s.context_floor,0) AND m.log_only=0
+            AND m.state IN ('completed','failed') AND m.text<>''
             ORDER BY m.sequence DESC LIMIT 40""", (gateway_id,)).fetchall()
     result, remaining = [], 60000
     for role, text in rows:
@@ -111,7 +113,7 @@ def _object(properties, *required):
     return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
 
 
-def web_outbound_tools():
+def web_outbound_tools(*, history=False):
     string = {"type": "string"}
     label = {"type": "string", "maxLength": 240}
     definition = {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$"}
@@ -141,6 +143,13 @@ def web_outbound_tools():
         ("complete_with_delivery", "Conclui com o último envio confirmado como resposta final. Use no fim do trabalho.",
          _object({"request_id": definition}, "request_id")),
     ]
+    if history:
+        number = {"type": "integer", "minimum": 0}
+        operations.append(("read_history", "Recupera falas públicas anteriores, em ordem cronológica. "
+                           "Use next_before como before para voltar no histórico. Leia um trecho com message_id ou "
+                           "sequence, continuando com offset igual ao next_offset recebido.",
+                           _object({"limit": {"type": "integer", "minimum": 1, "maximum": 40},
+                                    "before": number, "sequence": number, "offset": number, "message_id": definition})))
     return [{"type": "namespace", "name": "web_gateway", "description": "Anexos e publicação na conversa Web ativa.",
              "tools": [{"type": "function", "name": name, "description": description, "inputSchema": schema}
                        for name, description, schema in operations]}]
@@ -497,6 +506,15 @@ def handle_web_outbound(gateway, active, tool, arguments):
                     "get_outbox": set(), "list_stickers": set(), "materialize_attachment": {"attachment_id"},
                     "list_attachments": set()}
         keys = arguments.keys() - {"cursor", "limit"} if tool == "list_attachments" else arguments.keys()
+        if tool == "read_history":
+            from .participant_history import read_history
+
+            web = gateway.store.web
+            with web.store.lock:
+                _active_row(web, active)
+                history = read_history(web, active, arguments)
+            return {"contentItems": [{"type": "inputText", "text": json.dumps(history, ensure_ascii=False)}],
+                    "success": True}
         if not isinstance(tool, str) or tool not in expected or keys != expected[tool]:
             raise _error("invalid_request", "Ferramenta ou argumentos inválidos.")
         key = arguments.get("request_id")
@@ -507,9 +525,9 @@ def handle_web_outbound(gateway, active, tool, arguments):
             conversation, owner, _ = _active_row(web, active)
             if tool == "list_attachments":
                 result = web.attachments.catalog(owner, conversation, cursor=arguments.get("cursor"),
-                                                 limit=arguments.get("limit", 30))
+                                                 limit=arguments.get("limit", 30), execution=active.execution_id)
             elif tool == "materialize_attachment":
-                attachment = web.attachments.get(owner, conversation, arguments["attachment_id"])
+                attachment = web.attachments.get(owner, conversation, arguments["attachment_id"], execution=active.execution_id)
                 directory = web_execution_staging(settings.project, active.execution_id, goal=active.staging_goal)
                 gateway.store.retain(str(directory), active.execution_id)
                 path, mime, _ = stage_web_attachment(settings.root, settings.project, active.execution_id,

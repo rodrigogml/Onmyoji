@@ -273,6 +273,16 @@ Confira o escopo, a versão anterior e a proposta. Ajuste por escrito ou por áu
 
 Para extrair sugestões em segundo plano, use **Fila de aprendizado → Analisar pendências agora**. Abra **Revisar sugestões** para discutir os ajustes. Em **Configurações → MCP: Ferramentas → Memória → Diagnóstico**, teste uma situação sem executar a tarefa ou revise as regras existentes.
 
+## Chamar um especialista
+
+Em **Configurações › Geral › Especialistas**, adicione uma ou mais raízes locais, verifique os pacotes e ative a seleção. A [integração com o BigHeads](../../onmyoji-daemon/docs/especialistas-web.md) explica as permissões, os contratos e a atualização das instruções.
+
+Em um chat novo ou existente, abra **Especialistas** ao lado de Projeto ou digite `@` e parte do nome. Escolha o cartão, confira o trabalho e o prompt e use **Usar trabalho**. O retrato no compositor indica quem receberá o próximo pedido. A caixa continua editável.
+
+Depois do envio, a seleção volta ao Shikigami. Marque **Manter selecionado** para uma sequência de mensagens ou use **Continuar com…** em uma resposta para retomar uma decisão específica. Ambas as ações dispensam a reinserção automática do prompt.
+
+O retrato sobre o ícone da conversa identifica quem deu a última resposta. O filtro de participantes considera todas as respostas da conversa, inclusive as de pacotes removidos.
+
 ## Usar skills e metas em Conversas
 
 Pressione **Esc** para fechar a conversa e voltar ao compositor. **Nova conversa** também abre o compositor sem criar um cartão. O primeiro envio de texto, arquivo ou áudio cria a conversa. O Codex sugere um título curto em paralelo à execução, usando o modelo mais leve disponível. O título provisório já permite identificar a conversa e pode ser renomeado manualmente.

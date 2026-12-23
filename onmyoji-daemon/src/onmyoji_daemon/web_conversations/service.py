@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from ..codex_cli_configuration import CodexCliConfigurationError
 from ..codex_thread_lifecycle import apply_thread_lifecycle
 from ..setup_initial import load_system
+from ..specialists import SpecialistCatalog, SpecialistError
 from ..tasks import TasksError
 from ..tasks.service import TasksService
 from ..tasks.web import TASK_PATH, dispatch as dispatch_tasks
@@ -52,6 +53,7 @@ MAX_HISTORY_PAGE = 20
 MAX_BROWSER_INTEGER = 2**53 - 1
 OPTIONS_PATH = "/api/conversations/options"
 TRANSCRIPTION_PATH = "/api/conversations/transcribe"
+SPECIALIST_PATH = re.compile(r"/api/specialists(?:/([a-z0-9][a-z0-9_-]*)(/profile)?)?")
 PROJECTS_PATH = "/api/projects"
 PROJECT_WORKSPACE_PATH = "/api/projects/workspace/validate"
 PROJECT_BROWSER_PATH = "/api/projects/workspace/browse"
@@ -93,6 +95,8 @@ LOGIN_ERROR_STATUS = {
 }
 COMPOSER_ERROR_STATUS = {
     "invalid_skills": 400, "skills_unavailable": 503,
+    "invalid_specialist": 400, "specialist_unavailable": 409, "steer_specialist_conflict": 409,
+    "continuation_unavailable": 409, "goal_specialist_changed": 409,
     "invalid_block_reply": 400, "block_already_answered": 409,
     "planning_unavailable": 503, "planning_question_stale": 409, "steer_mode_conflict": 409,
     "goal_confirmation_required": 409, "goal_conflict": 409, "goal_busy": 409, "goal_missing": 409,
@@ -280,6 +284,7 @@ class _LocalServer(ThreadingHTTPServer):
         self.conversations_enabled = conversations_enabled
         self.options = _ExecutionOptions(gateway)
         self.skills = web_skill_catalog(gateway)
+        self.specialists = SpecialistCatalog(gateway.settings.root)
         self.goals = WebConversationGoals(gateway)
         self.usage = WebCodexUsage(gateway)
         self.codex_login = WebCodexLogin(gateway, self.invalidate_codex_state)
@@ -603,7 +608,36 @@ class _Handler(BaseHTTPRequestHandler):
             browser.revoke(project=resource[1])
         return result
 
+    def _resolve_specialist(self, identifier, work):
+        try:
+            target = self.server.specialists.resolve(identifier, work)
+            return target.metadata()
+        except SpecialistError as exc:
+            raise WebConversationError("specialist_unavailable", str(exc)) from exc
+
+    def _specialists(self, route, query):
+        catalog = self.server.specialists
+        key, portrait = route.groups()
+        if portrait:
+            if query and (query.keys() != {"v"} or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", query["v"])):
+                raise ValueError
+            return 200, catalog.profile(key)
+        if query:
+            raise ValueError
+        if self.command == "POST":
+            fields = self._json()
+            if key == "refresh" and not fields:
+                return 200, catalog.refresh()
+            if key in ("settings", "validate", "browse"):
+                return 200, {"settings": catalog.save, "validate": catalog.validate, "browse": catalog.browse}[key](fields)
+            raise ValueError
+        if key is None:
+            return 200, catalog.list()
+        return 200, catalog.settings() if key == "settings" else catalog.detail(key)
+
     def _dispatch(self, owner, path, query):
+        if route := SPECIALIST_PATH.fullmatch(path):
+            return self._specialists(route, query)
         from ..mcp.browser.service import CONVERSATION_PATH as BROWSER_SESSION_PATH, SETTINGS_PATH as BROWSER_SETTINGS_PATH
 
         if path == EXECUTION_SETTINGS_PATH:
@@ -736,15 +770,18 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/conversations":
             if self.command == "GET":
                 archived = query.get("archived", "false")
-                if query.keys() - {"q", "cursor", "limit", "archived", "project", "pinned", "project_archived", "event_type"} or any(
-                    query.get(flag, "false") not in {"true", "false"} for flag in ("archived", "pinned", "project_archived")
+                if query.keys() - {"q", "cursor", "limit", "archived", "project", "pinned", "project_archived", "event_type", "specialist_id", "has_specialist"} or any(
+                    query.get(flag, "false") not in {"true", "false"} for flag in ("archived", "pinned", "project_archived", "has_specialist")
                 ):
                     raise ValueError
                 limit = _integer(query.get("limit", "50"), 1, MAX_CATALOG_PAGE)
                 catalog = store.web_catalog(owner, q=query.get("q", ""), cursor=query.get("cursor"), limit=limit,
                                               archived=archived == "true", project=query.get("project"),
                                               pinned=query.get("pinned") == "true", project_archived=query.get("project_archived") == "true",
-                                              event_type=query.get("event_type"))
+                                              event_type=query.get("event_type"), specialist_id=query.get("specialist_id"),
+                                              has_specialist=query["has_specialist"] == "true" if "has_specialist" in query else None)
+                if not catalog.get("participants") and not {"specialist_id", "has_specialist"}.intersection(query):
+                    catalog.pop("participants", None)
                 return 200, {**catalog, "planning_available": gateway.web_planning_available()}
             if query:
                 raise ValueError
@@ -926,7 +963,12 @@ class _Handler(BaseHTTPRequestHandler):
         if query:
             raise ValueError
         fields = self._json()
-        if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids", "voice_note_ids", "reply_mode", "skill_ids", "block_reply", "planning"}:
+        if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids", "voice_note_ids", "reply_mode", "skill_ids", "block_reply", "planning",
+                "specialist_id", "work_id", "continue_from_message_id", "specialist_prompt"}:
+            raise ValueError
+        if type(fields.get("specialist_prompt", False)) is not bool or any(
+                key in fields and not isinstance(fields[key], str)
+                for key in ("specialist_id", "work_id", "continue_from_message_id")):
             raise ValueError
         if "block_reply" in fields and not isinstance(fields["block_reply"], dict):
             raise ValueError
@@ -956,7 +998,11 @@ class _Handler(BaseHTTPRequestHandler):
                                              attachment_batch_limit=policy.max_batch_attachment_bytes,
                                              attachment_count_limit=policy.max_inbound_count,
                                              suggest_title=self.server.titles is not None, block_reply=fields.get("block_reply"),
-                                             planning=planning, planning_available=planning_available)
+                                             planning=planning, planning_available=planning_available,
+                                             specialist_id=fields.get("specialist_id"), work_id=fields.get("work_id"),
+                                             continue_from_message_id=fields.get("continue_from_message_id"),
+                                             specialist_prompt=fields.get("specialist_prompt", False),
+                                             resolve_specialist=self._resolve_specialist)
         )
         gateway._wake_worker("web:" + conversation)
         if self.server.titles is not None:
@@ -988,12 +1034,18 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError
             task_path = TASK_PATH.fullmatch(target.path)
             if (not task_path and not self.server.conversations_enabled
+                    and target.path not in ("/api/specialists/settings", "/api/specialists/browse",
+                                            "/api/specialists/validate", "/api/specialists/refresh")
                     and target.path not in (USAGE_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, CODEX_LOGIN_PATH, BROWSER_SETTINGS_PATH, "/api/conversations/learning", MEMORY_SESSIONS_PATH)):
                 self._error(404, "not_found")
                 return
             allowed = None
             attachment = ATTACHMENT_PATH.fullmatch(target.path)
-            if attachment:
+            specialist = SPECIALIST_PATH.fullmatch(target.path)
+            if specialist:
+                allowed = ("GET" if specialist[2] else "GET, POST" if specialist[1] == "settings" else
+                           "POST" if specialist[1] in ("browse", "validate", "refresh") else "GET")
+            elif attachment:
                 allowed = "GET, DELETE" if attachment[2] else "GET, POST"
             elif (target.path in (PROJECT_WORKSPACE_PATH, PROJECT_BROWSER_PATH, TRANSCRIPTION_PATH) or FORK_PATH.fullmatch(target.path)
                   or QUEUE_ACTION_PATH.fullmatch(target.path) or RESUME_PATH.fullmatch(target.path)
@@ -1014,7 +1066,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._reply(405, {"error": {"code": "method_not_allowed"}}, allow=allowed)
                 return
             params = parse_qs(target.query, keep_blank_values=True, strict_parsing=True,
-                              max_num_fields=10 if task_path else 6, errors="strict")
+                              max_num_fields=10 if task_path or target.path == "/api/conversations" else 6, errors="strict")
             if any(len(values) != 1 for values in params.values()):
                 raise ValueError
             query = {field: values[0] for field, values in params.items()}
@@ -1024,9 +1076,15 @@ class _Handler(BaseHTTPRequestHandler):
                 status, result = dispatch_tasks(self.server.tasks, self, principals[0], target.path, query)
             else:
                 status, result = self._dispatch(principals[0], target.path, query)
+            if specialist and specialist[2] and isinstance(result, bytes):
+                self._send_file(BytesIO(result), len(result), "image/png", "inline")
+                return
             if isinstance(result, _AttachmentDownload):
                 self._send_download(result)
                 return
+        except SpecialistError as error:
+            status = {"revision_conflict": 409, "specialist_unavailable": 409, "not_found": 404}.get(error.code, 400)
+            result = {"error": {"code": error.code, "message": str(error)}}
         except BrowserError as error:
             status, result = error.status, {"error": {"code": error.code}}
         except CodexCliConfigurationError as error:

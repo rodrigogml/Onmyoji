@@ -37,6 +37,13 @@ THUMBNAIL_SIDE = 320
 MAX_PREVIEW_PIXELS = 64_000_000
 ORPHAN_SECONDS = 60 * 60
 _CATALOG_CURSOR = re.compile(r"([1-9][0-9]{0,18})-([0-9])")
+# As ferramentas podem recuperar o turno atual e o histórico autorizado. A interface
+# do operador continua permitindo download de todo o histórico visível.
+_EXECUTION_ATTACHMENT = """EXISTS (SELECT 1 FROM inbox_items i
+    JOIN conversations c ON c.chat_id=i.chat_id AND c.generation=i.generation
+    LEFT JOIN web_specialist_sessions s ON s.gateway_id=i.chat_id
+    WHERE i.id=m.inbox_id AND a.generation=i.generation AND m.sequence>COALESCE(s.context_floor,0)
+    AND (m.state='completed' OR i.execution_id=?))"""
 _METADATA = "a.id,a.name,a.size,a.created_at,a.media_type"
 
 
@@ -327,7 +334,8 @@ class WebAttachmentRepository:
         rows = self.db.execute(f"SELECT {_METADATA} FROM web_attachments a WHERE a.message_id=? ORDER BY a.position", (message,))
         return [_public(row) for row in rows]
 
-    def catalog(self, owner: str, conversation: str, *, cursor: str | None, limit: int) -> dict[str, Any]:
+    def catalog(self, owner: str, conversation: str, *, cursor: str | None, limit: int,
+                execution: str | None = None) -> dict[str, Any]:
         boundary, parameters = "", ()
         if cursor is not None:
             match = _CATALOG_CURSOR.fullmatch(cursor) if isinstance(cursor, str) else None
@@ -341,16 +349,19 @@ class WebAttachmentRepository:
             self.web._owned(owner, conversation)
             rows = self.db.execute(f"""SELECT {_METADATA},m.sequence,a.position FROM web_attachments a
                 JOIN web_messages m ON m.id=a.message_id WHERE a.conversation_id=? {boundary}
-                ORDER BY m.sequence DESC,a.position LIMIT ?""", (conversation, *parameters, limit + 1)).fetchall()
+                AND (? IS NULL OR {_EXECUTION_ATTACHMENT})
+                ORDER BY m.sequence DESC,a.position LIMIT ?""",
+                (conversation, *parameters, execution, execution, limit + 1)).fetchall()
         next_cursor = f"{rows[limit - 1][5]}-{rows[limit - 1][6]}" if len(rows) > limit else None
         return {"attachments": [_public(row) for row in rows[:limit]], "next_cursor": next_cursor}
 
-    def get(self, owner: str, conversation: str, identifier: str) -> dict[str, Any]:
+    def get(self, owner: str, conversation: str, identifier: str, *, execution: str | None = None) -> dict[str, Any]:
         _validate_id(identifier)
         with self.web.store.lock:
             self.web._owned(owner, conversation)
-            row = self.db.execute("""SELECT id,name,size,media_type,storage_path,sha256 FROM web_attachments
-                WHERE id=? AND conversation_id=? AND message_id IS NOT NULL""", (identifier, conversation)).fetchone()
+            row = self.db.execute(f"""SELECT a.id,a.name,a.size,a.media_type,a.storage_path,a.sha256 FROM web_attachments a
+                JOIN web_messages m ON m.id=a.message_id WHERE a.id=? AND a.conversation_id=?
+                AND (? IS NULL OR {_EXECUTION_ATTACHMENT})""", (identifier, conversation, execution, execution)).fetchone()
         if row is None:
             raise WebConversationError("not_found", "Anexo não encontrado.")
         return _private(row)

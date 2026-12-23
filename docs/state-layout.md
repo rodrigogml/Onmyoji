@@ -26,6 +26,7 @@ Se o PHP legado estiver em execução no Windows e bloquear a mudança da pasta,
 | Modelo e pacotes da busca híbrida local | `state/mcp/memory/encoder/` |
 | Registro de reconciliação do Codex | `state/mcp/codex-registration.json` |
 | Última preparação de PDF, OCR ou Excel pela WebUI e trava compartilhada | `state/mcp/document-installation.json` e `state/mcp/document-installation.lock` |
+| [Especialistas das conversas Web](../onmyoji-daemon/docs/especialistas-web.md) | `configs/daemon/services/gateway/specialists.toml` |
 | [Execução das conversas](daemon.md#execução-das-conversas) | `configs/daemon/services/gateway/execution.toml` |
 | Registro do Gateway e contatos Telegram | `state/daemon/services/gateway/` e `state/daemon/services/telegram/` |
 | Sessões OAuth de Callbacks | `state/daemon/services/callbacks/oauth/` |

@@ -21,7 +21,7 @@ from .config_publication import operational_file_mode, publish_file
 
 
 LAYOUT_VERSION = 9
-SETUP_VERSION = "2026.12.23.3"
+SETUP_VERSION = "2026.12.23.4"
 APPS_DIRECTORY = Path("shikigami-miniapps")
 MINIAPPS_STATE = APPS_DIRECTORY / ".state"
 MINIAPPS_TMP = APPS_DIRECTORY / ".tmp"
@@ -65,6 +65,11 @@ def state_path(root: Path, *parts: str) -> Path:
 def execution_policy_path(root: Path) -> Path:
     """Localiza a política do executor, independente da porta do Gateway HTTP."""
     return root.resolve() / "configs" / "daemon" / "services" / "gateway" / "execution.toml"
+
+
+def specialists_path(root: Path) -> Path:
+    """Localiza as preferências e raízes confiáveis do catálogo de especialistas."""
+    return root.resolve() / "configs" / "daemon" / "services" / "gateway" / "specialists.toml"
 
 
 def skill_editor_reviews_path(root: Path) -> Path:

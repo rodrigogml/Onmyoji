@@ -141,6 +141,14 @@ $renderCatalogueTools = static function (bool $live = false) use ($chatIcon): vo
                         aria-label="Filtrar conversas" title="Filtrar conversas"><?= $chatIcon('filter') ?></button>
                 <div class="chat-composer-popup chat-catalogue-filter" id="chat-catalogue-filter" data-chat-project-filter
                      popover="auto" role="group" aria-label="Filtrar conversas">
+                    <label class="form-field specialist-filter" data-specialist-filter-label hidden>
+                        <span>Participantes</span>
+                        <select data-specialist-filter>
+                            <option value="">Todos os participantes</option>
+                            <option value="with">Com especialistas</option>
+                            <option value="without">Sem especialistas</option>
+                        </select>
+                    </label>
                     <div class="chat-project-options" data-chat-filter-options></div>
                 </div>
             <?php endif; ?>
@@ -235,6 +243,9 @@ if ($chatLive ?? false) :
                 <?= $chatIcon('back') ?>
                 <span class="chat-new-conversation-menu-icon"><?= $chatIcon('menu') ?></span>
             </button>
+            <span class="specialist-header-icon" data-specialist-header hidden>
+                <span data-specialist-conversation-icon><?= $chatIcon('chat') ?></span>
+            </span>
             <div class="chat-conversation-title">
                 <h1 id="chat-current-title" data-chat-title>Conversas</h1>
                 <p class="chat-project-context" data-chat-project-context hidden>
@@ -354,6 +365,10 @@ if ($chatLive ?? false) :
                             <span data-chat-project-button-default><?= $icon('projects') ?></span>
                             <span data-chat-project-button-icon hidden></span>
                         </button>
+                        <button class="chat-icon-button" type="button" data-specialist-open aria-label="Especialistas"
+                                title="Especialistas" aria-haspopup="dialog" aria-controls="specialist-dialog" hidden>
+                            <span data-specialist-icon><?= $chatIcon('agent') ?></span><span data-specialist-label>Especialistas</span>
+                        </button>
                         <button class="chat-icon-button" type="button" data-chat-planning-toggle aria-label="Planejamento" aria-pressed="false"
                                 title="Modo de planejamento indisponível no Codex" aria-disabled="true"><?= $chatIcon('planning') ?></button>
                         <button class="chat-icon-button" type="button" data-chat-goal-open aria-label="Meta da conversa" title="Meta da conversa"
@@ -373,6 +388,7 @@ if ($chatLive ?? false) :
                     </div>
                 </div>
             </form>
+            <?php require __DIR__ . '/chat-specialists-dialog.php'; ?>
             <section id="chat-project-panel" class="chat-project-panel chat-composer-popup" data-chat-project-panel
                      popover="auto" role="dialog" aria-labelledby="chat-project-title">
                 <h2 id="chat-project-title">Projeto da conversa</h2>
@@ -385,6 +401,8 @@ if ($chatLive ?? false) :
                     <button class="chat-icon-button" type="button" data-chat-goal-close aria-label="Fechar meta" title="Fechar"><?= $chatIcon('close') ?></button>
                 </header>
                 <p class="chat-feedback" data-chat-goal-feedback role="status"></p>
+                <p class="chat-feedback" data-chat-goal-specialist hidden></p>
+                <button class="chat-icon-button chat-live-retry" type="button" data-chat-goal-recreate hidden>Recriar com o mesmo objetivo</button>
                 <button class="chat-icon-button chat-live-retry" type="button" data-chat-goal-retry hidden>Tentar novamente</button>
                 <div data-chat-goal-summary hidden>
                     <div class="chat-goal-status"><strong data-chat-goal-status></strong><span data-chat-goal-usage></span></div>

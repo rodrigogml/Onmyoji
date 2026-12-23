@@ -8,6 +8,7 @@ import threading
 import time
 
 from ..codex_app_server import CodexProtocolError
+from ..specialists import SpecialistError
 from .repository import WebConversationError
 
 
@@ -26,7 +27,25 @@ def goal_revision(value):
     return sha256(json.dumps(identity, separators=(",", ":")).encode("ascii")).hexdigest()
 
 
-def public_goal(value):
+def goal_binding(web, gateway_id, generation):
+    """A meta pode continuar em outra thread enquanto o chat atende um participante diferente."""
+    row = web.db.execute("SELECT goal_owner FROM web_specialist_sessions WHERE gateway_id=?",
+                         (gateway_id,)).fetchone()
+    if row and row[0]:
+        binding = json.loads(row[0])
+        if binding["generation"] == generation:
+            return binding
+    return None
+
+
+def save_goal_binding(web, gateway_id, binding):
+    """Atualiza somente o vínculo da meta, preservando a fronteira de isolamento do chat."""
+    web.db.execute("""INSERT INTO web_specialist_sessions(gateway_id,goal_owner) VALUES (?,?)
+        ON CONFLICT(gateway_id) DO UPDATE SET goal_owner=excluded.goal_owner""",
+        (gateway_id, json.dumps(binding) if binding else None))
+
+
+def public_goal(value, specialist=None):
     """Projeta a resposta nativa sem expor a identidade interna da thread."""
     if not isinstance(value, dict):
         return None
@@ -34,6 +53,8 @@ def public_goal(value):
     if not isinstance(objective, str) or not isinstance(status, str) or status not in GOAL_STATES:
         return None
     goal = {"objective": objective[:MAX_OBJECTIVE], "status": status, "revision": goal_revision(value)}
+    if specialist:
+        goal["specialist"] = {key: specialist[key] for key in ("specialist_id", "work_id", "name", "version", "revision")}
     for source, target in (("tokensUsed", "tokens_used"), ("tokenBudget", "token_budget"),
                            ("timeUsedSeconds", "time_used_seconds"), ("updatedAt", "updated_at")):
         number = value.get(source)
@@ -94,7 +115,8 @@ class WebConversationGoals:
         store = gateway.store
         with store.lock:
             row = store.web._owned(owner, conversation)
-            thread = store.web._thread(row[-2])
+            binding = goal_binding(store.web, *row[-2:])
+            thread = binding["thread"] if binding else store.web._thread(row[-2])
         result = {"available": self.available(), "goal": None, "pending": gateway.web_goal_pending(conversation)}
         if error := gateway.web_goal_error(conversation):
             result["error"] = error
@@ -110,19 +132,36 @@ class WebConversationGoals:
         goal = value["goal"]
         if goal is not None and (not isinstance(goal, dict) or goal.get("threadId") != thread):
             return {**result, "available": False}
+        if goal is None and binding and binding.get("replaces") and not result["pending"]:
+            # Queda durante a recriação. A thread candidata confirmou que não iniciou a nova meta.
+            with store.web._write():
+                current = store.web._owned(owner, conversation)
+                if binding != goal_binding(store.web, *current[-2:]) or gateway.web_goal_pending(conversation):
+                    return {**result, "available": False}
+                save_goal_binding(store.web, current[-2], binding["replaces"])
+            return self.public(owner, conversation)
         with store.lock:
             current = store.web._owned(owner, conversation)
-            if current[-2:] != row[-2:] or store.web._thread(row[-2]) != thread:
+            latest = goal_binding(store.web, *current[-2:])
+            if (current[-2:] != row[-2:] or binding != latest
+                    or not binding and store.web._thread(row[-2]) != thread):
                 return {**result, "available": False}
-            result["goal"] = public_goal(goal)
+            result["goal"] = public_goal(goal, binding and binding.get("specialist"))
+            if goal and binding and binding.get("syncing") and not result["pending"]:
+                result["error"] = {"code": "goal_specialist_changed",
+                                   "message": "A sincronização da meta ficou sem confirmação. Recrie a meta para continuar."}
         return result
 
     def submit(self, owner, conversation, fields, *, resolve_options):
         action = fields.get("action")
         if not isinstance(action, str) or action not in GOAL_ACTIONS or fields.keys() - {
-            "action", "objective", "expected_revision", "confirm",
+            "action", "objective", "expected_revision", "confirm", "specialist_id", "work_id",
         }:
             raise WebConversationError("invalid_request", "Comando de meta inválido.")
+        selection = {key: fields[key] for key in ("specialist_id", "work_id") if key in fields}
+        if selection and (action != "set" or len(selection) != 2
+                          or any(not isinstance(value, str) or not value.strip() for value in selection.values())):
+            raise WebConversationError("invalid_request", "Informe especialista e trabalho somente ao definir a meta.")
         objective = fields.get("objective")
         if action in ("set", "edit"):
             if not isinstance(objective, str):
@@ -143,10 +182,14 @@ class WebConversationGoals:
             gateway.store.web._owned(owner, conversation)
         if not self.available():
             raise WebConversationError("goal_unavailable", "O executável atual não oferece metas.")
+        try:
+            specialist = gateway._resolve_web_specialist(selection).metadata() if selection else None
+        except SpecialistError as error:
+            raise WebConversationError("specialist_unavailable", str(error)) from error
         result = gateway.web_goal_admit(
             owner, conversation, "start" if action == "set" else action, objective, expected, confirm,
-            resolve_options=resolve_options,
+            resolve_options=resolve_options, **({"specialist": specialist} if specialist else {}),
         )
         if "goal" in result:
-            result["goal"] = public_goal(result["goal"])
+            result["goal"] = public_goal(result["goal"], result.pop("specialist", None))
         return {"available": True, **result}

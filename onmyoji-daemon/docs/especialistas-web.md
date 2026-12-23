@@ -1,0 +1,82 @@
+# Especialistas do BigHeads nas conversas Web
+
+O operador escolhe um especialista e um trabalho por envio. A conversa reúne as contribuições de vários participantes. O projeto continua definindo o diretório de trabalho e suas convenções. A decisão de produto está no [estudo das alternativas](../../docs/draft/especialistas-por-mensagem.md).
+
+## Habilitar o catálogo
+
+Em **Configurações › Geral › Especialistas**, adicione uma pasta de catálogo, como `C:\x\bigheads\catalog`. Use **Verificar** para inspecionar os pacotes antes de salvar. A configuração inicial fica desabilitada e sem origens. **Atualizar catálogo** refaz a consulta. O Gateway valida as fontes novamente no despacho de cada chamada, inclusive quando o pedido aguardou na fila.
+
+> [!CAUTION]
+> Quem controla uma pasta cadastrada pode fornecer instruções de desenvolvedor. Escolha apenas fontes locais confiáveis. Verifique a leitura das referências pelo ambiente de execução. A configuração mantém as permissões, o sandbox e o diretório de trabalho do projeto.
+
+A descoberta aceita `<id>/specialist.toml` e `<categoria>/<id>/specialist.toml`. O primeiro nível opcional define a categoria de navegação. O tipo de trabalho vem de `works.category`. Raízes sobrepostas compartilham a mesma origem física. Os pacotes com IDs ambíguos ficam indisponíveis até a correção. Links, junções e arquivos de proposta ficam fora da descoberta.
+
+Cada pacote precisa de manifesto válido, identificação de abertura em `specialist.md`, retrato PNG quadrado de 300 px, `output-schema.json` e `input-schema.<work-id>.json` por trabalho. A validação local confere os esquemas Draft 2020-12. Há limites de 32 raízes, 1.024 arquivos por pacote, 4 MiB por arquivo e 32 MiB por pacote. O catálogo apresenta falhas por origem e conserva os pacotes válidos.
+
+As preferências ficam em [specialists.toml](../../docs/state-layout.md) no diretório de configuração do Gateway. O salvamento compara a revisão recebida com a do arquivo e publica as novas preferências atomicamente. A desativação preserva a autoria e impede novas execuções especializadas.
+
+## Utilização
+
+1. Selecione o projeto, se necessário. Abra **Especialistas** ou digite `@api` na caixa de mensagem.
+2. Escolha o especialista, filtre os trabalhos e confira a prévia. A confirmação acrescenta o prompt ao fim do rascunho, com uma quebra de linha quando necessária. A pesquisa por menção remove somente o trecho correspondente.
+3. Edite as entradas e envie. `workflow.project_root` sugere `.` no diretório efetivo e os outros parâmetros sem valor recebem `NULL`. Uma entrada obrigatória pode ser esclarecida em linguagem natural.
+4. Para responder a um parecer, escolha **Continuar com…** na resposta correspondente. Para uma entrevista, use **Manter selecionado**. Ao trocar ou remover um especialista, confira o trecho gerado. Um trecho editado permanece no rascunho.
+
+O participante selecionado aparece no compositor e na fila. Após o aceite, a seleção volta ao Shikigami por padrão. Cada resposta guarda nome, identificação, trabalho, versão e revisão usados na execução. O retrato acompanha o pacote atual. As iniciais identificam autores indisponíveis. A lista de chats filtra pela participação histórica antes de paginar.
+
+Uma chamada representa um único turno. **Direcionar** exige destinatário, trabalho e configuração compatíveis com a atividade corrente. Uma resposta a formulário herda o autor de origem. Uma aprovação vale para a ação e o escopo discutidos. Mudanças de efeito requerem nova decisão.
+
+## Instruções e execução
+
+A [prévia administrativa](../../docs/developer-instructions.md) permite conferir um trabalho antes do envio. As regras gerais, as capacidades habilitadas e as orientações operacionais Web permanecem compartilhadas. A chamada comum usa a identidade e o `instructions.md` da instância. A chamada profissional usa o `specialist.md` integral, o ID do trabalho e o caminho absoluto do pacote. As referências são lidas conforme a necessidade.
+
+> [!IMPORTANT]
+> Revise o `instructions.md` local antes de habilitar o recurso. Se houver orientações operacionais que todos devam seguir, coloque-as em `operations.md` na raiz da instância. A separação das fontes é explícita. O Gateway preserva os arquivos existentes e jamais extrai a personalidade por heurística.
+
+Projeto, conversa e contrato de entrega Web completam a composição, incluindo Tarefas quando aplicáveis. O limite final é 96 KiB. As regras nativas do diretório continuam sob responsabilidade do Codex. O especialista deve expor conflitos e interromper a etapa afetada. O texto editável permanece uma entrada do operador. A entrega utiliza o formato do canal Web.
+
+A assinatura profissional considera o conteúdo dos pacotes válidos da raiz, inclusive referências entre especialistas. Essa decisão conservadora cobre caminhos citados em texto livre. Uma mudança em outro pacote da mesma raiz pode antecipar a troca de sessão. Alterações exclusivamente visuais no perfil têm revisão separada. Recursos externos à raiz dependem das permissões e da leitura durante a execução.
+
+### Sessões e contexto
+
+O Gateway mantém uma única conversa pública. Ao mudar participante, trabalho ou contrato efetivo, abre uma thread pelo App Server e injeta falas públicas anteriores. A simples retomada pode conservar instruções antigas em determinadas versões do Codex. A nova associação é feita após a preparação do contexto. A mesma revisão permite reutilizar a sessão corrente.
+
+O recorte inicial usa até 40 mensagens, 8.000 caracteres por registro e um orçamento de 60.000 bytes. A continuação prioriza a resposta de origem e seu pedido. A informação transferida inclui autoria e referências aos anexos. A ferramenta interna `web_gateway.read_history` recupera o conteúdo anterior por ID, sequência ou página. Ela valida a sessão ativa, o proprietário e o intervalo da conversa. A leitura de anexos continua sob responsabilidade das ferramentas de anexos.
+
+Ao entrar ou sair do modo Isolado, o Gateway registra uma fronteira durável. As trocas de sessão posteriores respeitam essa fronteira. Na migração de históricos antigos, o contexto sem vínculo comprovado fica fora da transferência automática. O histórico visível continua disponível ao operador. As chamadas profissionais e os prompts retidos ao remover a seleção ficam fora da aprendizagem de preferências. O ensino explícito obedece ao modo de memória.
+
+### Falhas, metas e ramificações
+
+- Se o catálogo mudar antes do envio, o operador conserva o rascunho. Uma falha de resolução ou de preparação antes do turno pode pausar a fila. Corrija a origem e tente novamente, edite a solicitação ou descarte-a. A fila preserva os demais pedidos.
+- A meta guarda a thread responsável e o destinatário. Aguarde a confirmação de pausa antes de alternar participantes. A retomada sincroniza o intervalo público ausente. Se as regras deixarem de ser compatíveis ou a sincronização ficar incerta, confirme a recriação da meta com reinício dos contadores.
+- A ramificação copia o histórico até a resposta escolhida, remapeia referências e conserva a autoria. A nova conversa começa com seleção livre, sem a fila ou a meta anterior.
+
+## Contratos de integração
+
+| Interface | Contrato |
+| --- | --- |
+| `GET/POST /api/specialists/settings` | Preferências, revisão, totais e diagnósticos |
+| `POST /api/specialists/browse`, `validate` e `refresh` | Navegação local, simulação e nova consulta |
+| `GET /api/specialists`, `/{id}` e `/{id}/profile` | Galeria, trabalhos e imagem de perfil |
+| `POST /api/conversations/{id}/messages` | Par opcional `specialist_id` e `work_id`, ou `continue_from_message_id` |
+| `POST /api/conversations/{id}/messages?goal=1` | A ação `set` aceita o par de IDs |
+| `GET /api/conversations` | Filtros alternativos `specialist_id` e `has_specialist`, participantes e último autor |
+
+O Gateway valida a identidade e o escopo antes da resolução. O registro de entrada conserva o destino escolhido. O esquema 40 do SQLite acrescenta autoria por resposta e estado de continuidade por conversa. A identificação da tentativa considera o destino e a continuação. Reenviar a mesma tentativa depois de editar o catálogo recupera o recibo original. Instruções profissionais, caminhos e permissões são determinados no servidor.
+
+### Evolução para MCP
+
+O domínio `specialists` resolve a chamada e mantém os esquemas, resultados e saídas do trabalho em memória. O Gateway fornece o proprietário, a correlação com a execução, as entradas autorizadas e os limites de operação. A interface atual admite a escolha manual pela Web. Ela não registra um servidor ou uma ferramenta de delegação e não executa scripts do BigHeads.
+
+Uma futura delegação deverá identificar o chamador e devolver um resultado ao agente principal, que conservará a autoria da resposta pública. Será necessário limitar o contexto, propagar permissões, detectar ciclos, definir prazos e orçamento e permitir cancelamento coordenado. O agendamento de filhos deverá evitar a espera pela própria vaga da conversa principal quando o paralelismo for um. Até essa evolução, uma dependência de outro especialista exige uma chamada manual.
+
+## Verificação local
+
+Execute os testes de catálogo, repositório, Gateway, metas e interface com `python -B -m pytest`. Os laboratórios abaixo usam o App Server instalado, uma instância descartável em `tmp/` e um provedor sintético em loopback.
+
+```powershell
+python -B onmyoji-daemon/tools/validate_codex_specialists.py
+python -B onmyoji-daemon/tools/validate_codex_specialists.py --goals
+```
+
+O primeiro laboratório verifica o conteúdo recebido pelo provedor após alternância de participantes, compactação, atualização de pacote, reinício e ramificação, com e sem projeto. O segundo cobre a retomada de metas. O diagnóstico do Gateway registra reutilizações e novas sessões, duração da preparação e volume transferido. A validação sintética cobre transporte e autoria. A qualidade das respostas profissionais depende do modelo, dos insumos e dos recursos efetivamente disponíveis.

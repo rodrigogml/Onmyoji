@@ -35,7 +35,8 @@ function restoreFiles(entries) {
 }
 
 function matches(draft, expected) {
-    return draft.text === expected.text && sameUploads(draft.entries, expected.uploadIds);
+    return draft.text === expected.text && sameUploads(draft.entries, expected.uploadIds)
+        && JSON.stringify(draft.specialist ?? null) === JSON.stringify(expected.specialist ?? null);
 }
 
 function sameUploads(entries, uploadIds) {
@@ -46,7 +47,7 @@ function compareWith(expected) {
     if (typeof expected?.text !== 'string' || !Array.isArray(expected.uploadIds)) {
         throw new TypeError('Revisão do rascunho inválida.');
     }
-    return { text: expected.text, uploadIds: [...expected.uploadIds] };
+    return { text: expected.text, uploadIds: [...expected.uploadIds], specialist:expected.specialist };
 }
 
 function update(id, mutate) {
@@ -125,7 +126,7 @@ export function openAttachmentDrafts(accountScope, legacySessionScope) {
                             return;
                         }
                         const incoming = snapshot(share.files.map((file) => ({ file, voiceNote: false, uploadId: newId() })));
-                        const merged = { text, entries: [...draft.entries, ...incoming], attempt: null };
+                        const merged = { ...draft, text, entries: [...draft.entries, ...incoming], attempt: null };
                         store.put(merged, id);
                         shares.delete(token);
                         complete({ draft: merged });
@@ -135,12 +136,13 @@ export function openAttachmentDrafts(accountScope, legacySessionScope) {
             if (result.draft) result.draft.entries = restoreFiles(result.draft.entries);
             return result;
         },
-        async saveText(draftId, text) {
+        async saveText(draftId, text, specialist = null) {
             const id = key(draftId);
             if (typeof text !== 'string') throw new TypeError('Texto do rascunho inválido.');
             await update(id, (draft, write) => {
-                const attempt = draft.text.trim() === text.trim() ? draft.attempt : null;
-                write({ ...draft, text, attempt });
+                const attempt = draft.text.trim() === text.trim()
+                    && JSON.stringify(draft.specialist?.target ?? null) === JSON.stringify(specialist?.target ?? null) ? draft.attempt : null;
+                write({ ...draft, text, attempt, specialist });
             });
         },
         async save(draftId, entries, previousIds) {
@@ -162,7 +164,7 @@ export function openAttachmentDrafts(accountScope, legacySessionScope) {
             return update(id, (draft, write) => {
                 if (!matches(draft, compare)) return false;
                 const entries = draft.entries.filter((entry) => entry.uploadId !== uploadId);
-                write({ text, entries, attempt: null });
+                write({ ...draft, text, entries, attempt: null });
                 return true;
             });
         },
@@ -195,26 +197,26 @@ export function openAttachmentDrafts(accountScope, legacySessionScope) {
                 return current;
             });
         },
-        async clear(draftId, expected) {
+        async clear(draftId, expected, specialist = null) {
             const id = key(draftId);
             const compare = expected == null ? null : compareWith(expected);
             return update(id, (draft, write) => {
                 if (compare && !matches(draft, compare)) return false;
                 // O estado vazio impede que uma aba antiga recrie o rascunho ao migrar.
-                write(emptyDraft());
+                write({...emptyDraft(), specialist});
                 return true;
             });
         },
-        async move(fromId, toId, text, entries) {
+        async move(fromId, toId, text, entries, specialist = null) {
             const from = key(fromId);
             const to = key(toId);
             if (typeof text !== 'string') throw new TypeError('Texto do rascunho inválido.');
             const saved = snapshot(entries);
-            const compare = { text, uploadIds: saved.map(({ uploadId }) => uploadId) };
+            const compare = { text, uploadIds: saved.map(({ uploadId }) => uploadId), specialist };
             await transact('readwrite', (store, read) => {
                 read(to, (target) => {
                     const attempt = target && matches(target, compare) ? target.attempt : null;
-                    store.put({ text, entries: saved, attempt }, to);
+                    store.put({ text, entries: saved, attempt, specialist }, to);
                     if (fromId !== toId) read(from, (source) => {
                         if (source && matches(source, compare)) store.put(emptyDraft(), from);
                     });

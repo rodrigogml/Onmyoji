@@ -408,7 +408,7 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
             if not isinstance(context, dict):
                 raise GatewayPersistenceError("O contexto Web persistido é inválido.")
             voice = {"web_voice_reply": True} if context.get("web_voice_reply") is True else {}
-            web = {key: context[key] for key in ("web_goal", "web_skills", "web_project", "web_instructions", "web_resume")
+            web = {key: context[key] for key in ("web_goal", "web_skills", "web_project", "web_instructions", "web_resume", "specialist")
                    if key in context}
             if context.get("web_planning") is True:
                 web["web_planning"] = True
@@ -454,6 +454,24 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
                 structured = {}
             else:
                 structured = self._load_structured_input(slot.inbox)
+            if web and "specialist" in context:
+                from ..specialists import SpecialistError
+
+                try:
+                    invocation = self._resolve_web_specialist(context["specialist"])
+                except SpecialistError:
+                    if "web_goal" in context:
+                        from ..web_conversations.repository import WebConversationError
+
+                        self._record_goal_error(slot.conversation_id.removeprefix("web:"), WebConversationError(
+                            "goal_specialist_changed", "O especialista da meta não está disponível. Verifique o catálogo ou recrie a meta."))
+                    self._diagnostic("specialist.unavailable", conversation=slot.conversation_id)
+                    if "web_goal" not in context and self.store.web.mark_specialist_failure(slot.identifier):
+                        return
+                    raise
+                context["specialist"].update(invocation.metadata())
+                self.store.web.update_specialist(slot.identifier, context["specialist"])
+                context["specialist_invocation"] = invocation
             if web and "web_goal" in context:
                 if not isinstance(context["web_goal"], dict) or context["web_goal"].get("action") not in ("start", "resume"):
                     raise GatewayPersistenceError("A solicitação de meta persistida é inválida.")
@@ -645,7 +663,18 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
             if web:
                 options = context.get("web_execution", {})
                 preferences = (options.get("model", self.settings.model), options.get("reasoning_effort", self.settings.effort))
-                if (preferences != getattr(active, "execution_preferences", None)
+                if "specialist" in context:
+                    from ..specialists import SpecialistError
+                    try:
+                        context["specialist"].update(self._resolve_web_specialist(context["specialist"]).metadata())
+                    except SpecialistError:
+                        self.store.requeue_web_steer(item, conversation, generation)
+                        return
+                selected = context.get("specialist", {})
+                current = getattr(active, "web_context", {}).get("specialist", {})
+                if (any(selected.get(key) != current.get(key) for key in ("specialist_id", "work_id", "revision"))
+                        or selected.get("continue_from_message_id")
+                        or preferences != getattr(active, "execution_preferences", None)
                         or (options.get("service_tier") or "default") != getattr(active, "web_service_tier", "default")
                         or (context.get("web_planning") is True) != active.web_planning
                         or any(context.get(key) != getattr(active, "web_context", {}).get(key)
@@ -1030,7 +1059,7 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
             raise CodexProtocolError("O Codex está sem suporte ao modo Planejamento.", kind="not_sent")
         self._execution_local.failure_stage = "thread"
         options = (turn_context or {}).get("web_execution", {}) if web else {}
-        web_context = {key: turn_context[key] for key in ("web_project", "web_instructions", "web_resume")
+        web_context = {key: turn_context[key] for key in ("web_project", "web_instructions", "web_resume", "specialist")
                        if web and key in (turn_context or {})}
         project = web_context.get("web_project")
         resume = web_context.get("web_resume")
@@ -1039,9 +1068,21 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
             preferences = (options.get("model", self.settings.model), options.get("reasoning_effort", self.settings.effort))
             context_args = {"project": project, "instructions": web_context.get("web_instructions"),
                             "execution_id": slot.identifier} if web_context else {}
+            if "specialist" in web_context:
+                context_args["specialist"] = turn_context["specialist_invocation"]
+                context_args["continuation"] = web_context["specialist"].get("continue_from_message_id")
             if resume:
                 context_args["resume_thread"] = resume["thread"]
-            thread = self._app_web_thread(conversation, client, generation, preferences[0], **context_args)
+            try:
+                thread = self._app_web_thread(conversation, client, generation, preferences[0], **context_args)
+            except DeliverySuppressed:
+                raise
+            except Exception:
+                if ("specialist" in web_context or getattr(self._execution_local, "history_ceiling", None) is not None):
+                    self.store.web.mark_specialist_failure(slot.identifier, "specialist_session_failure")
+                raise
+            if getattr(self._execution_local, "history_ceiling", None) is not None:
+                web_context["history_ceiling"] = self._execution_local.history_ceiling
         else:
             thread = self._app_thread(chat_id, client, turn_context)
             preferences = self._execution_preferences(chat_id)
@@ -1096,6 +1137,11 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
                         raise
                 inputs = [{"type": "text", "text": text or "O operador enviou anexos sem mensagem textual."},
                           *skills, *self._serialize_attachments(active, attachments or [])]
+                if origin := web_context.get("specialist", {}).get("continue_from_message_id"):
+                    inputs.insert(0, {"type": "text", "text": (
+                        f"Continuação da resposta {origin}. Confira a solicitação original e essa resposta no "
+                        "histórico antes de agir. Se necessário, consulte web_gateway.read_history. "
+                        "Confirme novamente se a ação ou o alcance da autorização mudou.")})
                 if resume:
                     inputs.insert(0, {"type": "text", "text": (
                         "O operador solicitou a retomada desta execução após a interrupção do Gateway. "

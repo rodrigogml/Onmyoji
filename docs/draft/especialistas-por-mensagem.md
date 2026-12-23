@@ -1,6 +1,6 @@
 # Especialista por conversa ou por mensagem?
 
-**Estudo de viabilidade · 23 de dezembro de 2026 · Decisão de produto em avaliação**
+**Estudo de viabilidade · 23 de dezembro de 2026 · Decisão adotada · [Especialista por mensagem](../../onmyoji-daemon/docs/especialistas-web.md)**
 
 Recomendo escolher o destinatário **por envio**. Um chat pode reunir o pedido, a produção, a revisão e a decisão final. Para um trabalho longo, a pessoa pode manter o especialista selecionado no compositor ou continuar a partir de uma resposta dele. A escolha permanece visível e reversível.
 

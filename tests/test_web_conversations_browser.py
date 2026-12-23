@@ -1041,6 +1041,7 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await waitFor("!document.querySelector('[data-chat-input]').readOnly", 'Rascunho do projeto não abriu.');
                 if (!await evaluate(`(() => {
                     const trigger = document.querySelector('[data-chat-project-open]');
+                    const specialists = document.querySelector('[data-specialist-open]');
                     const planning = document.querySelector('[data-chat-planning-toggle]');
                     const goal = document.querySelector('[data-chat-goal-open]');
                     const prior = goal.dataset.chatGoalActive;
@@ -1048,7 +1049,8 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                     const same = getComputedStyle(goal).backgroundColor === getComputedStyle(trigger).backgroundColor;
                     if (prior === undefined) delete goal.dataset.chatGoalActive;
                     else goal.dataset.chatGoalActive = prior;
-                    return trigger.parentElement.firstElementChild === trigger && trigger.nextElementSibling === planning
+                    return trigger.parentElement.firstElementChild === trigger && trigger.nextElementSibling === specialists
+                        && specialists.hidden && specialists.nextElementSibling === planning
                         && planning.nextElementSibling === goal && same
                         && trigger.querySelector('[data-chat-project-button-icon]:not([hidden]) [data-project-icon="6"]')
                         && trigger.querySelector('[data-chat-project-button-default][hidden]')

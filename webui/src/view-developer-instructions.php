@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 $instructionsUrl = $sectionUrl('developer-instructions');
-$scope = array_filter(array_intersect_key($_GET, array_flip(['channel', 'scenario', 'project', 'conversation', 'query'])),
+$scope = array_filter(array_intersect_key($_GET, array_flip(['channel', 'scenario', 'project', 'conversation', 'query', 'participant'])),
     static fn ($value): bool => is_string($value) && strlen($value) <= 480);
 $returnUrl = $instructionsUrl . ($scope === [] ? '' : '&' . http_build_query($scope));
 $renderPageHeader('file', 'Developer Instructions');
@@ -53,6 +53,9 @@ $renderPageHeader('file', 'Developer Instructions');
             </label>
             <label class="form-field" data-instructions-field="conversation" hidden><span>Conversa</span>
                 <select name="conversation"><option value="">Sem conversa selecionada</option></select>
+            </label>
+            <label class="form-field" data-instructions-field="participant" hidden><span>Especialista e trabalho</span>
+                <select name="participant"><option value="">Shikigami da instância</option></select>
             </label>
             <label class="form-field" data-instructions-field="query" hidden><span>Buscar conversa</span>
                 <input type="search" name="query" maxlength="120" autocomplete="off">

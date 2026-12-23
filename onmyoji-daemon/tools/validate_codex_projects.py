@@ -303,19 +303,22 @@ command = "unused"
             self._sandbox(False)
             self._sandbox(True)
         finally:
-            for event in self.release:
-                event.set()
-            if self.gateway is not None:
-                self.gateway.stop_event.set()
-            if self.client is not None:
-                self.client.stop()
-            self.provider.close()
-            if self.gateway is not None:
-                with self.gateway.workers_changed:
-                    self.gateway.workers_changed.notify_all()
-                    self.gateway.workers_changed.wait_for(lambda: not self.gateway.workers, timeout=6)
-                self.gateway.deliveries._executor.shutdown(wait=True)
-                self.gateway.database.close()
+            self.close()
+
+    def close(self):
+        for event in self.release:
+            event.set()
+        if self.gateway is not None:
+            self.gateway.stop_event.set()
+        if self.client is not None:
+            self.client.stop()
+        self.provider.close()
+        if self.gateway is not None:
+            with self.gateway.workers_changed:
+                self.gateway.workers_changed.notify_all()
+                self.gateway.workers_changed.wait_for(lambda: not self.gateway.workers, timeout=6)
+            self.gateway.deliveries._executor.shutdown(wait=True)
+            self.gateway.database.close()
 
 
 def main() -> None:

@@ -13,7 +13,7 @@ function instructionApiError(string $message, string $code, int $status): never
 function handleDeveloperInstructions(string $root, string $method, bool $secure, mixed $action): never
 {
     $fields = match ($action) {
-        'preview' => ['channel', 'project', 'conversation', 'query', 'scenario'],
+        'preview' => ['channel', 'project', 'conversation', 'query', 'scenario', 'participant'],
         'file' => ['file'],
         'save' => ['file', 'revision', 'text'],
         default => null,

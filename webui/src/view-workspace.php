@@ -43,6 +43,9 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php elseif ($section === 'execucao') : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
     <?php require __DIR__ . '/view-execution-settings.php'; ?>
+<?php elseif ($section === 'especialistas') : ?>
+    <?php $renderPageHeader($current['icon'], $current['label']); ?>
+    <?php require __DIR__ . '/view-specialists.php'; ?>
 <?php elseif ($section === 'developer-instructions') : ?>
     <?php require __DIR__ . '/view-developer-instructions.php'; ?>
 <?php else : ?>

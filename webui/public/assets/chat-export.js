@@ -127,7 +127,9 @@ function formatBlock(block, files) {
 function formatMessage(message, agent) {
     const { role, created_at: created, attachments = [], blocks = [], activity = [], turn_details: details } = message;
     const time = timestamp(created);
-    const sender = role === 'model_change' ? 'Preferências de execução' : role === 'assistant' ? agent : 'Você';
+    const author = message.specialist ? message.specialist.name + ' · ' + message.specialist.work_id : agent;
+    const sender = role === 'model_change' ? 'Preferências de execução' : role === 'assistant' ? author
+        : message.specialist ? 'Você → ' + author : 'Você';
     const sections = [`## ${inline(sender)}${time ? ` · ${time}` : ''}`];
     const files = new Map(attachments.map(file => [file.id, file]));
     if (blocks.length) sections.push(...blocks.map(block => formatBlock(block, files)).filter(Boolean));
@@ -140,7 +142,7 @@ function formatMessage(message, agent) {
         const label = activityLabels[item.kind];
         if (!label) continue;
         const time = timestamp(item.updated_at);
-        sections.push(`### ${label} · ${inline(agent)}${time ? ` · ${time}` : ''}`, item.text);
+        sections.push(`### ${label} · ${inline(author)}${time ? ` · ${time}` : ''}`, item.text);
     }
     if (details?.plan?.steps?.length) {
         const { explanation, steps } = details.plan;

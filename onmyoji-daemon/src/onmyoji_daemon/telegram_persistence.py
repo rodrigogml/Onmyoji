@@ -28,11 +28,11 @@ from .web_conversations.repository import (
     OMITTED, ExecutionOptions, SkillSelection, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
     migrate_web_activity, migrate_web_execution_preferences, migrate_web_fork_boundaries, migrate_web_lifecycle,
     migrate_web_model_changes, migrate_web_output_preferences, migrate_web_queue_receipts, migrate_web_turn_details,
-    migrate_web_event_origins, migrate_web_read_state,
+    migrate_web_event_origins, migrate_web_read_state, migrate_web_specialists, SpecialistResolver,
 )
 
 
-SCHEMA_VERSION = 39
+SCHEMA_VERSION = 40
 
 # Uma ação explícita de meta tem sua própria retomada e não consome a fila pausada.
 _QUEUE_READY = """NOT EXISTS (
@@ -283,6 +283,10 @@ class GatewayStore:
                 # Algumas instalações v38 já criaram os diálogos ao iniciar com uma base nova.
                 migrate_memory_dialogs(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (39,?)", (time.time(),))
+
+            if version <= 39:
+                migrate_web_specialists(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (40,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -609,9 +613,11 @@ class GatewayStore:
 
     def web_catalog(self, owner: str, *, q: str = "", cursor: str | None = None, limit: int = 50,
                     archived: bool = False, project: str | None = None, pinned: bool = False,
-                    project_archived: bool = False, event_type: str | None = None) -> dict[str, Any]:
+                    project_archived: bool = False, event_type: str | None = None,
+                    specialist_id: str | None = None, has_specialist: bool | None = None) -> dict[str, Any]:
         return self.web.catalog(owner, q=q, cursor=cursor, limit=limit, archived=archived, project=project,
-                                pinned=pinned, project_archived=project_archived, event_type=event_type)
+                                pinned=pinned, project_archived=project_archived, event_type=event_type,
+                                specialist_id=specialist_id, has_specialist=has_specialist)
 
     def web_update_preferences(self, owner: str, conversation: str, *, revision: int,
                                title: str | None = None, pinned: bool | None = None, model: object = OMITTED,
@@ -643,13 +649,17 @@ class GatewayStore:
                    skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
                    suggest_title: bool = False, block_reply: dict | None = None,
                    attachment_count_limit: int | None = None, planning: bool = False,
-                   planning_available: bool = True) -> dict[str, Any]:
+                   planning_available: bool = True, specialist_id: str | None = None,
+                   work_id: str | None = None, continue_from_message_id: str | None = None,
+                   specialist_prompt: bool = False, resolve_specialist: SpecialistResolver | None = None) -> dict[str, Any]:
         return self.web.submit(owner, conversation, client_message_id, text, limit=limit, global_limit=global_limit,
                                resolve_options=resolve_options, attachment_ids=attachment_ids,
                                attachment_batch_limit=attachment_batch_limit, reply_mode=reply_mode, voice_note_ids=voice_note_ids,
                                skill_ids=skill_ids, resolve_skills=resolve_skills, suggest_title=suggest_title,
                                block_reply=block_reply, attachment_count_limit=attachment_count_limit,
-                               planning=planning, planning_available=planning_available)
+                               planning=planning, planning_available=planning_available, specialist_id=specialist_id,
+                               work_id=work_id, continue_from_message_id=continue_from_message_id,
+                               specialist_prompt=specialist_prompt, resolve_specialist=resolve_specialist)
 
     def web_turn_attachments(self, conversation: str, generation: int, inbox: str,
                              attachment_ids: list[str]) -> list[dict[str, Any]]:

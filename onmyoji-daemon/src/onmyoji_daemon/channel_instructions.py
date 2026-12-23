@@ -4,9 +4,9 @@ from __future__ import annotations
 from .instructions import InstructionBlock
 
 
-def compose_web(composer, *, identity, identity_source, project=None, conversation=None, task=None):
+def compose_web(composer, *, identity, identity_source, project=None, conversation=None, task=None, specialist=None):
     bundle = composer.compose(identity=identity, identity_source=identity_source, telegram=False, web=True,
-                              project_instructions=project, conversation_instructions=conversation)
+                              project_instructions=project, conversation_instructions=conversation, specialist=specialist)
     return bundle.append(web_conversation_block(), task or delegated_task_block())
 
 

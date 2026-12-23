@@ -43,7 +43,7 @@ function mountComposition({ root, signal, request, showStatus }) {
     const navigatorSelect = jump.querySelector('select');
     const checks = modal.querySelector('[data-instructions-checks]');
     const url = new URL(location.href);
-    let scope = Object.fromEntries(['channel', 'project', 'conversation', 'query', 'scenario']
+    let scope = Object.fromEntries(['channel', 'project', 'conversation', 'query', 'scenario', 'participant']
         .map((key) => [key, url.searchParams.get(key) || '']));
     if (!Object.hasOwn(channels, scope.channel)) scope.channel = 'web';
     let data;
@@ -121,6 +121,8 @@ function mountComposition({ root, signal, request, showStatus }) {
         data = result;
         scope.project = result.project ?? '';
         options('project', result.projects || [], 'Sem projeto selecionado', Boolean(result.projects?.length));
+        options('participant', result.participants || [], 'Shikigami da instância',
+            scope.channel === 'web' && Boolean(result.participants?.length));
         options('conversation', result.conversations || [], 'Sem conversa selecionada', Boolean(result.conversations?.length));
         root.querySelector('[data-instructions-field="query"]').hidden = !(scope.channel === 'web' && (result.more || scope.query));
         controls.query.value = scope.query;
@@ -160,7 +162,7 @@ function mountComposition({ root, signal, request, showStatus }) {
         preview.disabled = false;
         steps.hidden = false;
         recovery.hidden = true;
-        showStatus([result.notice, result.more ? 'Busque pelo título para localizar outras conversas.' : ''].filter(Boolean).join(' '));
+        showStatus([result.notice, result.revision ? `${result.bytes.toLocaleString('pt-BR')} bytes · revisão ${result.revision.slice(0, 12)}` : '', result.more ? 'Busque pelo título para localizar outras conversas.' : ''].filter(Boolean).join(' '));
         history.replaceState(history.state, '', compositionUrl());
     }
 
@@ -185,7 +187,7 @@ function mountComposition({ root, signal, request, showStatus }) {
 
     function clearContext() {
         scope = { channel: controls.channel.value, project: '', conversation: '', query: '', scenario: '' };
-        for (const name of ['project', 'conversation', 'query']) root.querySelector(`[data-instructions-field="${name}"]`).hidden = true;
+        for (const name of ['project', 'conversation', 'query', 'participant']) root.querySelector(`[data-instructions-field="${name}"]`).hidden = true;
         controls.query.value = '';
         updateScenario();
     }

@@ -1,0 +1,275 @@
+.specialist-fields,
+.specialist-fields ul,
+.specialist-body section,
+.specialist-work-list,
+.specialist-grid {
+    display: grid;
+    align-content: start;
+    min-width: 0;
+    gap: .8rem;
+}
+
+.specialist-fields ul {
+    padding: 0;
+    margin: 0;
+    list-style: none;
+    overflow-wrap: anywhere;
+}
+
+.specialist-fields { padding: clamp(.95rem, 1.65vw, 1.65rem); }
+.specialist-fields > label:not(.switch-field) { font-size: .925rem; font-weight: 620; }
+.specialist-fields .projects-workspace-controls { margin-block-start: -.45rem; }
+.specialist-fields [data-specialist-roots] span { min-width: 0; }
+
+.specialist-fields ul:empty,
+.specialist-body p:empty { display: none; }
+
+.specialist-fields [data-specialist-problems] { color: var(--warning); }
+
+.specialist-actions,
+.specialist-fields [data-specialist-roots] li,
+.specialist-check,
+.specialist-categories {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .55rem;
+}
+
+.specialist-fields [data-specialist-roots] li {
+    justify-content: space-between;
+    background: var(--field);
+    padding: .5rem .8rem;
+    border-radius: .55rem;
+}
+
+.specialist-dialog {
+    padding: 0;
+    width: min(54rem, calc(100vw - 1.5rem));
+    max-width: none;
+    max-height: min(48rem, calc(100dvh - 1.5rem));
+    overflow: hidden;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: .9rem;
+    box-shadow: 0 1rem 3rem var(--popover-shadow);
+}
+
+.specialist-dialog[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.specialist-dialog::backdrop { background: var(--dialog-backdrop); }
+.specialist-dialog .panel-header h2 { flex: 1; }
+.specialist-dialog .form-footer { margin: 0; padding: .85rem 1rem; }
+
+.specialist-body {
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: clamp(.8rem, 2vw, 1.5rem);
+    overflow-wrap: anywhere;
+}
+
+.specialist-body p,
+.specialist-body h3 { margin: 0; font-size: .92rem; }
+.specialist-body p { color: var(--muted); }
+.specialist-body .specialist-warning { margin-block-start: 1rem; color: var(--warning); }
+.specialist-check { cursor: pointer; font-size: .92rem; }
+.specialist-check input { margin: 0; accent-color: var(--primary); }
+.specialist-body > .specialist-check { margin-block-start: 1rem; }
+.specialist-filter { padding: .4rem .5rem .7rem; }
+.specialist-filter select { width: 100%; max-width: 100%; }
+.specialist-search { grid-template-columns: minmax(0, 1fr) minmax(8rem, 32%); }
+.specialist-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr)); }
+
+.specialist-card,
+.specialist-bio,
+.specialist-work,
+.specialist-categories button {
+    display: flex;
+    gap: .85rem;
+    align-items: flex-start;
+    padding: .9rem;
+    border: 1px solid var(--border-strong);
+    border-radius: .7rem;
+    background: var(--field);
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.specialist-categories button {
+    border-radius: 2rem;
+    padding: .35rem .75rem;
+    font-size: .84rem;
+}
+
+.specialist-bio { border: 0; background: none; padding: 0; cursor: auto; }
+.specialist-work { padding: .8rem 1rem; }
+.specialist-work, .specialist-detail { display: grid; gap: .3rem; min-width: 0; }
+
+.specialist-detail > span, .specialist-detail small, .specialist-work small {
+    color: var(--muted);
+    line-height: 1.4;
+    font-size: .86rem;
+}
+
+.specialist-card:hover,
+.specialist-work:hover,
+.specialist-categories button:hover { background: var(--surface-hover); }
+
+.specialist-dialog [aria-pressed="true"],
+.chat-icon-button[data-specialist-selected],
+.chat-icon-button[data-specialist-filtered] {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: var(--gold-deep);
+}
+
+.chat-icon-button[data-specialist-unavailable] {
+    border-color: var(--danger-border);
+    color: var(--danger-text);
+    background: var(--danger-subtle);
+}
+
+.specialist-body pre {
+    margin: .5rem 0;
+    padding: .8rem;
+    white-space: pre-wrap;
+    font-size: .88rem;
+    border-radius: .55rem;
+    background: var(--field);
+    color: var(--text);
+}
+
+.specialist-portrait {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 3.75rem;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    overflow: hidden;
+    font-size: .9rem;
+    font-weight: 680;
+    color: var(--primary);
+    background: var(--gold-deep);
+}
+
+.specialist-portrait img,
+.chat-message-avatar .specialist-portrait img {
+    display: block;
+    height: 100%;
+    width: 100%;
+    object-fit: cover;
+}
+
+.chat-message-avatar:has(.specialist-portrait) { border-radius: 50%; }
+.chat-message-avatar .specialist-portrait { width: 100%; }
+.chat-skill-suggestions [role='option'][data-chat-specialist-option] {
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+}
+
+[data-chat-specialist-option] .specialist-portrait { width: 2.65rem; }
+[data-chat-specialist-option] .specialist-detail { gap: .1rem; }
+[data-chat-specialist-option] .specialist-detail > span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.chat-thread-avatar, .specialist-header-icon, [data-specialist-open] { position: relative; }
+.specialist-header-icon { display: grid; color: var(--primary); }
+.specialist-header-icon svg { display: block; width: 2rem; height: 2rem; }
+
+[data-specialist-overlay] {
+    position: absolute;
+    inset: auto -.22rem -.1rem auto;
+    width: 1.4rem;
+    border: 2px solid var(--surface);
+    font-size: .63rem;
+}
+
+.chat-message-meta, .chat-activity-turn summary { overflow-wrap: anywhere; }
+.chat-message-actions:has(.specialist-continue) { max-width: calc(100% - 1.1rem); }
+.chat-message-actions:has(.specialist-continue) .chat-message-action { flex: none; }
+.chat-message-actions .specialist-continue {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: .8rem;
+}
+
+[data-specialist-open] {
+    display: flex;
+    justify-content: center;
+    gap: .45rem;
+    padding-inline: .55rem;
+    font-size: .85rem;
+}
+
+[data-specialist-icon] { display: grid; }
+[data-specialist-icon] .specialist-portrait { width: 1.7rem; font-size: .78rem; }
+[data-specialist-label] {
+    max-inline-size: min(21cqi, 14rem);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.specialist-destination {
+    display: none;
+    color: var(--gold);
+    font-size: .8rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.chat-composer:has([data-specialist-unavailable]) .specialist-destination { color: var(--danger-text); }
+.chat-composer-state:has(.chat-queued:not([hidden])) [data-specialist-running] { max-width: 45%; }
+[data-specialist-pinned]::after {
+    content: '';
+    position: absolute;
+    inset: -.2rem -.2rem auto auto;
+    width: .5rem;
+    height: .5rem;
+    background: var(--primary);
+    border: 2px solid var(--surface);
+    border-radius: 50%;
+}
+
+@container chat-actions (max-width: 37rem) {
+    [data-specialist-label] { display: none; }
+    [data-specialist-open] { padding-inline: .2rem; }
+}
+
+@container chat-canvas (max-width: 60rem) {
+    .specialist-destination:not(:empty) { display: block; }
+}
+
+@container chat-actions (max-width: 28rem) {
+    [data-chat-live] .chat-compose-row:has([data-specialist-open]:not([hidden])) .chat-compose-tools {
+        grid-column: 1 / -1;
+        flex-wrap: wrap;
+        gap: .3rem;
+    }
+    [data-chat-live] .chat-compose-row .chat-icon-button[data-specialist-open] { width: auto; }
+}
+
+@media (max-width: 31rem) {
+    .specialist-search { grid-template-columns: 1fr; }
+    .specialist-body .specialist-actions button { width: 100%; }
+    .specialist-dialog .form-footer { padding: .65rem; gap: .35rem; flex-wrap: wrap; }
+    .specialist-dialog .primary-button { padding-inline: .8rem; }
+    .specialist-fields .specialist-actions button { flex: 1 1 auto; }
+    .specialist-portrait:is(.specialist-card > *, .specialist-bio > *) { width: 2.8rem; }
+}

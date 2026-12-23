@@ -28,6 +28,7 @@ from onmyoji_daemon.web_conversations.repository import (
     DEFAULT_TITLE, MAX_ACTIVITY, MAX_AUTO_TITLE, MAX_PREVIEW, MAX_SEARCH, MAX_TEXT, MAX_TITLE, WebConversationError,
 )
 from onmyoji_daemon.web_conversations.service import _LocalServer, _ThreadLifecycleWorker
+from onmyoji_daemon.web_conversations.turn_control import resume_queue
 
 
 OWNER = "a" * 64
@@ -939,6 +940,208 @@ def test_fork_copies_web_projection_through_completed_assistant_turn(store, with
         with pytest.raises(WebConversationError) as archived:
             store.web.fork_source(OWNER, identifier, assistant["id"])
         assert archived.value.code == "project_archived"
+
+
+def specialist_metadata(identifier="writer", work="review"):
+    return {"specialist_id": identifier, "work_id": work, "name": "Revisor", "version": 1, "revision": "rev-1"}
+
+
+def finish_specialist_turn(store, conversation, turn, thread="thread"):
+    inbox, execution = reserve_message(store, conversation)
+    store.bind(execution, "epoch", thread, turn)
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    store.save_terminal_output(execution, "completed", "Resposta", "item", "text", False)
+    return store.web_history(OWNER, conversation)["messages"][-1]
+
+
+def test_specialist_receipt_is_stable_and_selectors_are_part_of_the_identity(store):
+    chat = store.web_create(OWNER)["id"]
+    request = (OWNER, chat, CLIENT_ID, "Revisar este texto")
+    choice = {"specialist_id": "writer", "work_id": "review"}
+    for invalid in ({"specialist_id": "writer"}, {"work_id": "review"}, {**choice, "work_id": "../review"},
+                    {"specialist_prompt": 1}):
+        with pytest.raises(WebConversationError) as error:
+            store.web_submit(*request, **invalid)
+        assert error.value.code == "invalid_specialist"
+    with pytest.raises(WebConversationError) as error:
+        store.web_submit(*request, **choice)
+    assert error.value.code == "specialist_unavailable"
+    message = store.web_submit(*request, **choice, resolve_specialist=lambda *_: {
+        **specialist_metadata(), "instructions": "privado", "path": "local"})
+    assert message["specialist"] == specialist_metadata()
+    assert store.web_submit(*request, **choice) == message
+    for other in ({}, {**choice, "work_id": "write"}, {**choice, "specialist_id": "artist"},
+                  {**choice, "specialist_prompt": True}):
+        with pytest.raises(WebConversationError) as error:
+            store.web_submit(*request, **other)
+        assert error.value.code == "idempotency_conflict"
+    assert store.web_history(OWNER, chat)["queued_count"] == 1
+
+
+def test_specialist_queue_keeps_sends_separate_and_steer_checks_work_and_identity(store):
+    chat = store.web_create(OWNER)["id"]
+    choice = {"specialist_id": "writer", "work_id": "review", "resolve_specialist": specialist_metadata}
+    store.web_submit(OWNER, chat, CLIENT_ID, "Solicitação", **choice)
+    inbox, execution = reserve_message(store, chat)
+    store.bind(execution, "epoch", "thread", "turn")
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    assert not store.web.mark_specialist_failure(execution)
+    for index, target in enumerate(({**choice, "specialist_id": "artist"}, {**choice, "work_id": "write"},
+                                    {"specialist_prompt": True}, {}, choice, choice)):
+        queued = store.web_submit(OWNER, chat, str(index) * 24, "Orientação", **target)
+        if index < 4:
+            with pytest.raises(WebConversationError) as error:
+                store.web.queue_action(OWNER, chat, queued["id"], "steer", revision=queued["queue_revision"])
+            assert error.value.code == "steer_specialist_conflict"
+    snapshot = store.web_history(OWNER, chat)
+    assert snapshot["queued_count"] == 6
+    assert snapshot["queued_messages"][2]["specialist_prompt"] is True
+    assert snapshot["turn_control"]["specialist"] == specialist_metadata()
+    assert snapshot["composer_status"]["specialist"] == specialist_metadata()
+    store.web.queue_action(OWNER, chat, queued["id"], "steer", revision=queued["queue_revision"])
+    assert store.next_web_steer_input("web:" + chat, 0)
+
+
+@pytest.mark.parametrize("action", ["retry", "discard", "edit"])
+def test_specialist_failure_keeps_head_for_retry_or_removal(store, action):
+    chat = store.web_create(OWNER)["id"]
+    first = store.web_submit(OWNER, chat, CLIENT_ID, "Primeiro", specialist_id="writer", work_id="review",
+                             resolve_specialist=specialist_metadata)
+    store.web_submit(OWNER, chat, "e" * 24, "Segundo")
+    inbox, execution = reserve_message(store, chat)
+    assert store.web.mark_specialist_failure(execution)
+    assert not store.web.mark_specialist_failure(execution)
+    assert store.next_input("web:" + chat, 0) is None
+    history = store.web_history(OWNER, chat)
+    assert history["queue_paused"]
+    paused = history["queued_message"]
+    assert paused["id"] == first["id"]
+    assert paused["specialist_error"] == "specialist_unavailable"
+    if action != "retry":
+        store.web.queue_action(OWNER, chat, first["id"], action, revision=paused["queue_revision"])
+    resume_queue(SimpleNamespace(store=store, _wake_worker=lambda *_: None), OWNER, chat, history["queue_revision"])
+    next_inbox, next_execution = reserve_message(store, chat)
+    if action == "retry":
+        assert next_inbox == inbox and execution != next_execution
+        store.web.update_specialist(next_execution, specialist_metadata())
+    else:
+        assert next_inbox != inbox
+
+
+@pytest.mark.parametrize("action", ["edit", "discard"])
+def test_specialist_interrupted_resume_can_only_be_removed_after_a_pre_dispatch_failure(store, action):
+    chat = store.web_create(OWNER)["id"]
+    message = store.web_submit(OWNER, chat, CLIENT_ID, "Revisão", specialist_id="writer", work_id="review",
+                               resolve_specialist=specialist_metadata)
+    inbox, execution = reserve_message(store, chat)
+    with store.db:
+        store.db.execute("UPDATE conversations SET codex_thread_id='thread' WHERE chat_id=?", ("web:" + chat,))
+    store.bind(execution, "epoch", "thread", "turn")
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    store.record_web_interrupt(execution, "gateway_stopped")
+    store.save_terminal_output(execution, "interrupted", None, "interruption", "text", False)
+    target = store.web.resume_target(OWNER, chat, message["id"], execution)
+    store.web.requeue_interrupted_turn(chat, message["id"], execution, target, "turn")
+    assert "queue_revision" not in store.web_history(OWNER, chat)["queued_message"]
+    _, retry = reserve_message(store, chat)
+    assert store.web.mark_specialist_failure(retry)
+    paused = store.web_history(OWNER, chat)["queued_message"]
+    assert paused["specialist_error"] == "specialist_unavailable"
+    store.web.queue_action(OWNER, chat, message["id"], action, revision=paused["queue_revision"])
+    assert not store.web_history(OWNER, chat)["queued_messages"]
+
+
+def test_specialist_response_records_actual_revision_and_filters_even_after_an_ordinary_turn(store):
+    chat = store.web_create(OWNER)["id"]
+    other = store.web_create(OWNER)["id"]
+    store.web_update_preferences(OWNER, chat, revision=1, show_activity=True)
+    message = store.web_submit(OWNER, chat, CLIENT_ID, "Primeiro", specialist_id="writer", work_id="review",
+                               resolve_specialist=specialist_metadata)
+    assert not store.web_catalog(OWNER, has_specialist=True)["conversations"]
+    inbox, execution = reserve_message(store, chat)
+    actual = {**specialist_metadata(), "revision": "rev-2", "version": 2}
+    with pytest.raises(WebConversationError):
+        store.web.update_specialist(execution, specialist_metadata(work="write"))
+    store.web.update_specialist(execution, actual)
+    store.bind(execution, "epoch", "thread", "turn")
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    assert store.web_record_activity(execution, "comment", kind="commentary", text="Revisando")
+    assert store.web_message(OWNER, chat, message["id"])["activity"][0]["specialist"] == actual
+    store.save_terminal_output(execution, "completed", "Revisado", "item", "text", False)
+    assert store.web_catalog(OWNER, specialist_id="writer")["conversations"][0]["last_specialist"] == actual
+    store.web_submit(OWNER, chat, "e" * 24, "Normal")
+    assert "specialist" not in finish_specialist_turn(store, chat, "turn-2")
+    assert store.web_history(OWNER, chat)["messages"][1]["specialist"] == actual
+    catalog = store.web_catalog(OWNER, has_specialist=True)
+    assert [item["id"] for item in catalog["conversations"]] == [chat]
+    assert "last_specialist" not in catalog["conversations"][0]
+    assert catalog["participants"] == [actual]
+    assert not store.web_catalog(OTHER)["participants"]
+    assert not store.web_catalog(OWNER, specialist_id="artist")["conversations"]
+    assert [item["id"] for item in store.web_catalog(OWNER, has_specialist=False)["conversations"]] == [other]
+    with pytest.raises(WebConversationError):
+        store.web_catalog(OWNER, specialist_id="writer", has_specialist=True)
+    cursor = store.web_catalog(OWNER, limit=1)["next_cursor"]
+    with pytest.raises(WebConversationError):
+        store.web_catalog(OWNER, cursor=cursor, specialist_id="writer")
+
+
+def test_specialist_continuation_and_block_reply_inherit_author_only_within_visible_context(store):
+    chat = store.web_create(OWNER)["id"]
+    store.web_submit(OWNER, chat, CLIENT_ID, "Primeira", specialist_id="writer", work_id="review",
+                     resolve_specialist=specialist_metadata)
+    reply = finish_specialist_turn(store, chat, "turn")
+    continuation = {"continue_from_message_id": reply["id"], "resolve_specialist": specialist_metadata}
+    with pytest.raises(WebConversationError) as error:
+        store.web_submit(OWNER, store.web_create(OWNER)["id"], CLIENT_ID, "Outra conversa", **continuation)
+    assert error.value.code == "continuation_unavailable"
+    with pytest.raises(WebConversationError) as error:
+        store.web_submit(OWNER, chat, "e" * 24, "Outra tarefa", specialist_id="writer", work_id="write", **continuation)
+    assert error.value.code == "invalid_specialist"
+    resumed = store.web_submit(OWNER, chat, "e" * 24, "Continuar", **continuation)
+    assert resumed["specialist"] == {**specialist_metadata(), "continue_from_message_id": reply["id"]}
+    final = finish_specialist_turn(store, chat, "next-turn")
+    with store.db:
+        store.db.execute("UPDATE web_messages SET blocks=? WHERE id=?", (json.dumps([{
+            "id": "x" * 20, "type": "question", "question": "Ok?", "options": [{"id": "yes", "label": "Sim"}],
+            "multiple": False, "free_text": False}]), reply["id"]))
+    block = {"message_id": reply["id"], "block_id": "x" * 20, "value": {"selected": ["yes"], "text": ""}}
+    answer = store.web_submit(OWNER, chat, "f" * 24, "", block_reply=block, resolve_specialist=specialist_metadata)
+    assert answer["specialist"] == resumed["specialist"]
+    assert store.web_submit(OWNER, chat, "f" * 24, "", block_reply=block) == answer
+    finish_specialist_turn(store, chat, "block-turn")
+    with store.db:
+        store.db.execute("INSERT INTO web_specialist_sessions(gateway_id,context_floor) VALUES (?,?)",
+                         ("web:" + chat, reply["sequence"]))
+        store.db.execute("UPDATE conversations SET codex_thread_id='thread' WHERE chat_id=?", ("web:" + chat,))
+    with pytest.raises(WebConversationError) as error:
+        store.web_submit(OWNER, chat, "g" * 24, "Contexto anterior", **continuation)
+    assert error.value.code == "continuation_unavailable"
+    child = store.web.create_fork(OWNER, chat, final["id"], "fork-thread")["id"]
+    inherited = store.web_history(OWNER, child)["messages"]
+    assert inherited[1]["specialist"] == reply["specialist"]
+    assert inherited[-1]["specialist"]["continue_from_message_id"] == inherited[1]["id"]
+    with pytest.raises(WebConversationError) as error:
+        store.web_submit(OWNER, child, "g" * 24, "Anterior", continue_from_message_id=inherited[1]["id"],
+                         resolve_specialist=specialist_metadata)
+    assert error.value.code == "continuation_unavailable"
+
+
+def test_specialist_migration_preserves_legacy_context_boundary(store):
+    chat = store.web_create(OWNER)["id"]
+    store.web_submit(OWNER, chat, CLIENT_ID, "Pergunta anterior")
+    old = finish_specialist_turn(store, chat, "old", "old-thread")
+    store.web_submit(OWNER, chat, "e" * 24, "Pergunta atual")
+    finish_specialist_turn(store, chat, "current", "current-thread")
+    unknown = store.web_create(OWNER)["id"]
+    pending = store.web_submit(OWNER, unknown, CLIENT_ID, "Sem evidências")
+    with store.db:
+        store.db.execute("UPDATE conversations SET codex_thread_id='current-thread' WHERE chat_id=?", ("web:" + chat,))
+        store.db.execute("DELETE FROM gateway_schema_migrations WHERE version=40")
+        store.db.execute("DROP TABLE web_specialist_sessions")
+    store.migrate()
+    assert dict(store.db.execute("SELECT gateway_id,context_floor FROM web_specialist_sessions")) == {
+        "web:" + chat: old["sequence"], "web:" + unknown: pending["sequence"]}
 
 
 def test_fork_boundary_migration_repairs_legacy_web_history_origin(store):

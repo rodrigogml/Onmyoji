@@ -138,6 +138,7 @@ $sections = [
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Geral', 'icon' => 'safe', 'menu' => 'settings'],
     'codex' => ['label' => 'Codex CLI', 'group' => 'Geral', 'icon' => 'agent', 'menu' => 'settings'],
     'execucao' => ['label' => 'Execução das conversas', 'group' => 'Geral', 'icon' => 'clock', 'menu' => 'settings'],
+    'especialistas' => ['label' => 'Especialistas', 'group' => 'Geral', 'icon' => 'agent', 'menu' => 'settings'],
     'developer-instructions' => ['label' => 'Developer Instructions', 'group' => 'Geral', 'icon' => 'file', 'menu' => 'settings'],
     'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Geral', 'icon' => 'cloudflare', 'menu' => 'settings'],
     'hosts' => ['label' => 'Hosts da aplicação', 'group' => 'Geral', 'icon' => 'globe', 'menu' => 'settings'],
@@ -812,6 +813,7 @@ switch ($section) {
         }
         break;
     case 'execucao':
+    case 'especialistas':
     case 'notas':
         $enabled = true;
         break;

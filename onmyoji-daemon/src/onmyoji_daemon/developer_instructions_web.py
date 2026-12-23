@@ -42,11 +42,34 @@ def _event(scenario: str) -> dict:
             "turn_access": "full" if scenario == "mail-full" else "restricted"}
 
 
+def _specialist_preview(root, params):
+    from .specialists import SpecialistCatalog, SpecialistError
+
+    catalog = SpecialistCatalog(root)
+    selection = params.get("participant", "")
+    try:
+        options = [{"id": row["specialist_id"] + "/" + work["work_id"],
+                    "title": row["name"] + " · " + work["description"]}
+                   for row in catalog.list()["specialists"] for work in row["works"]]
+        if selection and (not isinstance(selection, str) or selection.count("/") != 1):
+            raise RpcError("Seleção de especialista inválida.", "invalid_context")
+        invocation = catalog.resolve(*selection.split("/")) if selection else None
+        return invocation, options
+    except ImportError as error:
+        if selection:
+            raise RpcError("O runtime precisa das dependências do daemon para validar o catálogo.", "service_unavailable") from error
+        return None, []
+    except SpecialistError as error:
+        if selection:
+            raise RpcError(str(error), "invalid_context") from error
+        return None, []
+
+
 def gateway_preview(gateway, params: dict) -> dict:
     """Usa a configuração carregada pelo Gateway sem abrir thread ou gravar estado."""
     channel, project_id, conversation, query, scenario = _scope(params)
     if channel == "web":
-        return _gateway_web(gateway, project_id, conversation, query)
+        return _gateway_web(gateway, project_id, conversation, query, params)
     if channel != "telegram":
         return offline_preview(gateway.settings.root, params)
     channels = {row["id"]: row["name"] for row in gateway._channels_list()}
@@ -64,7 +87,7 @@ def gateway_preview(gateway, params: dict) -> dict:
             "notice": "Os metadados do turno Telegram são simulados. O modo de resposta vem da conversa selecionada, quando houver."}
 
 
-def _gateway_web(gateway, project_id: str, identifier: str, query: str) -> dict:
+def _gateway_web(gateway, project_id: str, identifier: str, query: str, params: dict) -> dict:
     from .agent_notification.monitor import web_recipient
     from .web_conversations.repository import WebConversationError
 
@@ -92,9 +115,11 @@ def _gateway_web(gateway, project_id: str, identifier: str, query: str) -> dict:
     conversations = [{"id": row["id"], "title": row["title"]} for row in catalog["conversations"]]
     if identifier and not any(row["id"] == identifier for row in conversations):
         conversations.insert(0, {"id": identifier, "title": conversation["title"]})
-    bundle = gateway._web_instruction_bundle(f"web:{identifier}" if identifier else "", project, instructions)
+    invocation, participants = _specialist_preview(gateway.settings.root, params)
+    bundle = gateway._web_instruction_bundle(f"web:{identifier}" if identifier else "", project, instructions,
+                                             **({"specialist": invocation} if invocation else {}))
     return {**bundle.preview(), "projects": projects, "conversations": conversations, "project": project_id,
-            "more": bool(catalog["next_cursor"])}
+            "more": bool(catalog["next_cursor"]), "participants": participants}
 
 
 def offline_preview(root: Path, params: dict) -> dict:
@@ -104,8 +129,10 @@ def offline_preview(root: Path, params: dict) -> dict:
     composer = InstructionComposer.from_instance(root)
     name, source = identity_with_source(root)
     common = {"identity": name, "identity_source": source}
+    participants = []
     if channel == "web":
-        bundle = compose_web(composer, **common)
+        invocation, participants = _specialist_preview(root, params)
+        bundle = compose_web(composer, **common, specialist=invocation)
         notice = "Prévia pela configuração em disco. Inicie o Gateway para selecionar projetos e conversas."
     elif channel == "telegram":
         from .codex_capabilities import CapabilitySet
@@ -128,7 +155,7 @@ def offline_preview(root: Path, params: dict) -> dict:
         if channel == "event":
             bundle = bundle.append(*event_blocks(_event(scenario)))
             notice = "Cenário simulado de evento do Gateway."
-    return {**bundle.preview(), "notice": notice}
+    return {**bundle.preview(), "notice": notice, "participants": participants}
 
 
 def _file_path(root: Path, key: object) -> Path:

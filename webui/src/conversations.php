@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/execution-settings|/options|/learning|/memory-sessions|/transcribe|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser|/stop|/resume-queue)?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|specialists(?:/[a-z0-9][a-z0-9_-]*(?:/profile)?)?|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/execution-settings|/options|/learning|/memory-sessions|/transcribe|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser|/stop|/resume-queue)?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 const WEB_TASKS_PATH = '~\A/api/tasks(?:/(?:settings|preview|dictation|tags|folders(?:/[a-f0-9]{32}|/inbox)?|[a-f0-9]{32}(?:/(?:run|postpone|complete|reopen|resolve))?))?\z~D';
@@ -187,7 +187,12 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $project = preg_match('~\A/api/projects/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1;
     $browserSettings = $path === '/api/browser/settings';
     $browser = $browserSettings || str_ends_with($path, '/browser');
+    $specialists = str_starts_with($path, '/api/specialists');
+    $portrait = $specialists && str_ends_with($path, '/profile');
     $methods = match (true) {
+        $path === '/api/specialists/settings' => ['GET', 'POST'],
+        in_array($path, ['/api/specialists/browse', '/api/specialists/validate', '/api/specialists/refresh'], true) => ['POST'],
+        $specialists => ['GET'],
         $executionSettings, $browser, $path === '/api/conversations/learning', $path === '/api/conversations/memory-sessions' => ['GET', 'POST'],
         $turnControl => ['POST'],
         $transcription => ['POST'],
@@ -222,7 +227,8 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $query = $queryOverride ?? ($_SERVER['QUERY_STRING'] ?? '');
     $goal = str_ends_with($path, '/messages') && $query === 'goal=1';
     $itemQuery = $method === 'GET' && (
-        ($file && in_array($query, ['view=image', 'view=thumbnail', 'view=audio', 'view=sticker'], true))
+        ($portrait && preg_match('/\Av=[a-zA-Z0-9_-]{1,128}\z/D', $query) === 1)
+        || ($file && in_array($query, ['view=image', 'view=thumbnail', 'view=audio', 'view=sticker'], true))
         || ($message && preg_match('/\A(?:(?:export=1&)?activity_before=[1-9][0-9]{0,15}|change=[A-Za-z0-9_-]{16,64})\z/D', $query) === 1)
         || ($path === '/api/conversations/options' && (in_array($query, ['refresh=1', 'attachments=1'], true)
             || preg_match('/\Aextensions=1(?:&refresh=1)?(?:&project=[A-Za-z0-9_-]{16,64})?\z/D', $query) === 1))
@@ -292,7 +298,9 @@ function handleWebConversations(string $root, string $path, string $method, bool
             $resume = true;
         }
     }
-    if (!$usage && !$executionSettings && !$codexSettings && !$codexLogin && !$tasks && !$browserSettings
+    $specialistAdmin = in_array($path, ['/api/specialists/settings', '/api/specialists/browse',
+        '/api/specialists/validate', '/api/specialists/refresh'], true);
+    if (!$specialistAdmin && !$usage && !$executionSettings && !$codexSettings && !$codexLogin && !$tasks && !$browserSettings
         && !in_array($path, ['/api/conversations/learning', '/api/conversations/memory-sessions'], true) && !webConversationsConfigured($root)) {
         webConversationsError(503, 'service_unavailable');
     }
@@ -315,10 +323,11 @@ function handleWebConversations(string $root, string $path, string $method, bool
         'header' => "Accept: application/json\r\nAuthorization: Bearer $token\r\nX-Onmyoji-Principal: $owner\r\nConnection: close\r\n",
         'timeout' => match (true) {
             $browserSettings => 36.0,
-            $executionSettings, $turnControl => 10.0,
+            $specialists, $executionSettings, $turnControl => 10.0,
             $browser => 8.0,
             $codexSettings, $usage && $method === 'POST' => 85.0,
             $file && $method === 'GET', $fork, $resume => 60.0,
+            $method === 'POST' && str_ends_with($path, '/messages') => 12.0,
             $goal, $path === '/api/conversations/options' && str_starts_with($query, 'extensions=1') => 12.0,
             default => 2.0,
         },
@@ -358,6 +367,9 @@ function handleWebConversations(string $root, string $path, string $method, bool
         webConversationsError(503, 'service_unavailable');
     }
     $status = (int) $statusMatch[1];
+    if ($portrait && $status === 200) {
+        webConversationsDownload($stream, webConversationsHeaderFields($responseHeaders), 'view=thumbnail', $status);
+    }
     if ($file && $method === 'GET') {
         $fields = webConversationsHeaderFields($responseHeaders);
         if ($status === 200 || ($status === 206 && $query === 'view=audio')) {

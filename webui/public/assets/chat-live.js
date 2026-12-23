@@ -7,6 +7,7 @@ import { bindExecutionTimers, executionClock } from './chat-execution-time.js';
 import { bindLearning } from './chat-learning.js';
 import { bindPlanningQuestions } from './chat-planning.js';
 import { bindChatSkills } from './chat-skills.js';
+import { afterSpecialistSend, bindChatSpecialists, specialistFields, updateSpecialistPrompt } from './chat-specialists.js';
 import { bindChatProjects } from './chat-projects.js';
 import { bindChatBrowser } from './browser-viewer.js';
 import { bindThreadSwipe } from './chat-swipe.js';
@@ -244,6 +245,7 @@ export function initializeChat(chat) {
     }
 
     function setDraft(thread, text) {
+        updateSpecialistPrompt(thread, text);
         thread.draft = text;
         void attachments.persistDraftText(thread).then((result) => {
             if (result === null && !thread.deleted && thread.draft === text) {
@@ -291,8 +293,26 @@ export function initializeChat(chat) {
     let extensionsKey;
     const extensionsLoading = new Map();
     let extensionsExpiry = 0;
+    const specialists = bindChatSpecialists(chat, {
+        input, request, activeThread:composerThread, changeFilter:changeProjectFilter,
+        preserveSkills: (thread, text) => skills.preserve(thread, text),
+        changed(thread) {
+            forgetAttempt(thread);
+            if (!thread.id) saveSelection(closedSelection);
+        },
+        profilesChanged() {
+            for (const thread of conversations.values()) specialists.threadIcon(thread);
+            if (!active) return;
+            for (const entry of active.messageNodes.values()) {
+                if (!entry.item?.specialist) continue;
+                specialists.author(entry, entry.item, active.record.archived);
+                if (entry.comments) specialists.activity(entry.comments.node, entry.item.specialist);
+            }
+        },
+        alert: (thread, text) => setSendFeedback(thread, text, 'specialist', 'warning'),
+    });
     const skills = bindChatSkills(chat, {
-        input, activeThread: composerThread,
+        input, activeThread: composerThread, specialists,
         async loadCatalogue() {
             const project = composerThread().record.project_id || '';
             const key = `${project}:${projects.revision(project)}`;
@@ -321,6 +341,13 @@ export function initializeChat(chat) {
     });
     const goals = bindChatGoals(chat, {
         input, request, endpoint,
+        specialistAccepted(thread, target) {
+            if (target !== thread.specialistDraft?.target) return;
+            const state = afterSpecialistSend(thread);
+            thread.specialistDraft = thread.specialistDraft?.block ? {...state, retained:true} : state;
+            setDraft(thread, thread.draft);
+            syncControls();
+        },
         async startConversation(draft, adopt, submit) {
             if (attachments.busy(draft)) throw new RequestError(409, 'recording_in_progress');
             draft.sending = true;
@@ -423,6 +450,7 @@ export function initializeChat(chat) {
     }
 
     function renderThreadPreview(thread) {
+        specialists.threadIcon(thread);
         const preview = thread.row.querySelector('[data-chat-thread-preview]');
         const snippet = preview.querySelector('[data-chat-thread-snippet]');
         // Uma mensagem na fila pode ser mais recente que o turno que está executando.
@@ -532,14 +560,14 @@ export function initializeChat(chat) {
         const pinned = archivedCatalogue ? [] : ordered.filter((thread) => thread.record.pinned);
         const recent = archivedCatalogue ? ordered : ordered.filter((thread) => !thread.record.pinned);
         recentTitle.hidden = archivedCatalogue;
-        const grouped = projects.render(ordered, { archived: archivedCatalogue, searching: Boolean(catalogueQuery) });
+        const grouped = projects.render(ordered, { archived: archivedCatalogue, searching: Boolean(catalogueQuery || specialists.filtering) });
         for (const [kind, items] of Object.entries({ pinned, recent })) {
             if (!grouped) placeChildren(lists[kind], items.map((thread) => thread.row));
             lists[kind].parentElement.hidden = grouped || items.length === 0;
         }
         if (loadedList) {
             listEmpty.hidden = ordered.length > 0;
-            const text = catalogueQuery ? 'Nenhuma conversa encontrada.'
+            const text = catalogueQuery || specialists.filtering ? 'Nenhuma conversa encontrada.'
                 : projects.eventTypeFilter ? 'Nenhum chat de evento nesta lista.'
                     : archivedCatalogue ? 'Nenhuma conversa arquivada.' : 'Nenhuma conversa ainda.';
             if (listEmpty.textContent !== text) listEmpty.textContent = text;
@@ -567,7 +595,7 @@ export function initializeChat(chat) {
         create.hidden = archivedCatalogue;
         create.disabled = Boolean(newDraft.sending);
         const destination = draftFor(projects.defaultProject());
-        const hasDraft = Boolean(destination.draft.trim() || destination.attachmentDraft.length);
+        const hasDraft = Boolean(destination.draft.trim() || destination.attachmentDraft.length || destination.specialistDraft?.target);
         const draftLabel = hasDraft ? 'Retomar rascunho' : 'Nova conversa';
         if (createLabel.textContent !== draftLabel) createLabel.textContent = draftLabel;
         sharing.sync();
@@ -586,6 +614,7 @@ export function initializeChat(chat) {
         syncHistoryControls();
         input.disabled = isArchived;
         input.readOnly = Boolean(draft.sending || draft.recoveringDraft || draft.attachmentDraftRestore || draft.queueAction || draft.committingTranscript);
+        specialists.sync(draft);
         const planning = planningSelected(draft);
         planningToggle.setAttribute('aria-pressed', String(planning));
         planningToggle.setAttribute('aria-disabled', String(isArchived || input.readOnly || (!planningAvailable && !planning)));
@@ -621,8 +650,9 @@ export function initializeChat(chat) {
         if (queued) {
             const [firstLine, ...remaining] = queued.text.split(/\r?\n/);
             const count = queued.attachments?.length ?? 0;
-            const preview = firstLine ? firstLine + (remaining.length ? '…' : '')
-                : count === 1 ? '1 anexo' : `${count} anexos`;
+            const recipient = queued.specialist ? 'Para ' + queued.specialist.name + ' · ' : '';
+            const preview = recipient + (firstLine ? firstLine + (remaining.length ? '…' : '')
+                : count === 1 ? '1 anexo' : `${count} anexos`);
             if (queuePreview.textContent !== preview) queuePreview.textContent = preview;
             queuePreview.title = preview;
             queue.dataset.state = queued.queue_routing ? 'routing' : 'pending';
@@ -630,10 +660,14 @@ export function initializeChat(chat) {
         }
 
         const last = thread?.composerStatus;
+        const currentRecipient = thread?.turnControl ? thread.turnControl.specialist : last?.specialist;
+        const sameRecipient = queued?.specialist?.specialist_id === currentRecipient?.specialist_id
+            && queued?.specialist?.work_id === currentRecipient?.work_id;
         const canRedirect = Boolean(queued) && !thread.queuePaused && !thread.turnRequest
-            && Boolean(queued.planning) === Boolean(last?.planning);
+            && sameRecipient && Boolean(queued.planning) === Boolean(last?.planning);
         redirectQueued.disabled = !canRedirect;
-        redirectQueued.title = canRedirect ? '' : thread?.queuePaused ? 'A fila está pausada.' : 'O turno atual está em outro modo.';
+        redirectQueued.title = canRedirect ? '' : thread?.queuePaused ? 'A fila está pausada.'
+            : !sameRecipient ? 'O turno atual tem outro destinatário ou trabalho.' : 'O turno atual está em outro modo.';
         const state = thread?.executionClock ? 'running' : last?.failure_code === 'cancelled' ? 'cancelled' : last?.state;
         const voice = thread?.composerVoiceState;
         const label = turnLabel || (state === 'failed' && last.failure_code === 'input_not_sent' ? 'Não enviada'
@@ -641,8 +675,10 @@ export function initializeChat(chat) {
                 : voice === 'unavailable' ? 'Áudio indisponível' : ''));
         composerStatus.hidden = !label;
         composerStatus.dataset.state = label ? (states[state] ? state : voice) : '';
-        if (composerStatusLabel.textContent !== label) composerStatusLabel.textContent = label;
         const executing = label === states.running;
+        const attributedLabel = executing && currentRecipient ? currentRecipient.name + ' · ' + label : label;
+        composerStatus.toggleAttribute('data-specialist-running', Boolean(executing && currentRecipient));
+        if (composerStatusLabel.textContent !== attributedLabel) composerStatusLabel.textContent = attributedLabel;
         composerStatusLabel.toggleAttribute('data-chat-context-active', executing);
         showElapsed(composerStatus, executing ? thread?.executionClock : null);
         syncPlanningQuestions(thread?.turnRequest === 'stop' || ['stopping', 'uncertain'].includes(thread?.turnControl?.state) ? null : thread);
@@ -1004,6 +1040,7 @@ export function initializeChat(chat) {
                 entry.item = item;
             }
             syncForkFeedback(thread, entry, item);
+            specialists.author(entry, item, thread.record.archived);
             if (entry.recover) entry.recover.hidden = !entry.canRecoverDraft || thread.record.archived;
             if (role === 'user') telemetry.renderPlan(entry, item, completed);
             const changeMessage = role === 'user' ? (hasFinalReply ? null : item)
@@ -1016,6 +1053,7 @@ export function initializeChat(chat) {
                     entry.turn.append(entry.comments.node);
                 }
                 entry.comments.update(item, hasFinalReply, visibleKinds);
+                specialists.activity(entry.comments.node, item.specialist);
             } else if (entry.comments) {
                 entry.comments.node.remove();
                 delete entry.comments;
@@ -1127,6 +1165,8 @@ export function initializeChat(chat) {
         if (previous?.sequence === message.sequence && previous?.created_at === message.created_at
             && previous?.state === message.state && previous?.text === message.text
             && previous?.planning === message.planning
+            && previous?.specialist?.revision === message.specialist?.revision
+            && previous?.specialist_error === message.specialist_error
             && previous?.failure_code === message.failure_code && previous?.voice_state === message.voice_state
             && previous?.queue_revision === message.queue_revision && previous?.queue_routing === message.queue_routing
             && previous?.intermediate === message.intermediate && previous?.media_final_id === message.media_final_id
@@ -1565,12 +1605,14 @@ export function initializeChat(chat) {
                 if (archivedCatalogue) params.set('archived', 'true');
                 if (query) params.set('q', query);
                 if (cursor) params.set('cursor', cursor);
+                specialists.addFilters(params);
                 if (eventType) params.set('event_type', eventType);
                 else if (filter === 'pinned') params.set('pinned', 'true');
                 else if (filter === 'archived-projects') params.set('project_archived', 'true');
                 else if (filter !== 'all') params.set('project', filter);
                 const page = await request(`/api/conversations?${params}`);
                 if (requestNumber !== catalogueRequest) return;
+                specialists.participants(page.participants);
                 if (typeof page.planning_available === 'boolean') planningAvailable = page.planning_available;
                 choices.push(...page.conversations);
                 if (page.next_cursor === cursor) break;
@@ -1704,7 +1746,7 @@ export function initializeChat(chat) {
         if (!archivedCatalogue) {
             if (catalogueQuery) catalogueIds = new Set();
             search.value = '';
-            if (['all', project || 'none'].includes(projects.filterValue)) catalogueIds.add(thread.id);
+            if (!specialists.filtering && ['all', project || 'none'].includes(projects.filterValue)) catalogueIds.add(thread.id);
             renderCatalogue();
         }
         if (shouldOpen) {
@@ -1970,11 +2012,12 @@ export function initializeChat(chat) {
         return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     }
 
-    async function messageId(thread, text, files, voiceNoteIds, replyMode, skillIds, planning) {
+    async function messageId(thread, text, files, voiceNoteIds, replyMode, skillIds, planning, destination) {
         let identity = files.length ? JSON.stringify([text, files]) : text;
         if (replyMode === 'audio' || voiceNoteIds.length) identity = JSON.stringify([text, files, voiceNoteIds, replyMode]);
         if (skillIds.length) identity = JSON.stringify([text, files, voiceNoteIds, replyMode, skillIds]);
         if (planning) identity = JSON.stringify([text, files, voiceNoteIds, replyMode, skillIds, true]);
+        if (Object.keys(destination).length) identity = JSON.stringify([identity, destination]);
         if (thread.attempt?.identity === identity) return thread.attempt.id;
         let fingerprint = '';
         if (crypto.subtle) {
@@ -2013,7 +2056,7 @@ export function initializeChat(chat) {
         forgetAttempt(thread);
         if (confirmedDraft) {
             selectPlanning(thread, false);
-            attachments.clearDraft(thread);
+            attachments.clearDraft(thread, afterSpecialistSend(thread));
             forgetDraftText(thread);
             skills.reset(thread);
             setSendFeedback(thread);
@@ -2025,6 +2068,11 @@ export function initializeChat(chat) {
     }
 
     function sendFailure(thread, error) {
+        if (/^(?:invalid_specialist|specialist_|continuation_unavailable)/.test(error.code || '')) {
+            void specialists.load(true);
+            setSendFeedback(thread, error.detail || 'Especialista ou trabalho indisponível. O rascunho foi preservado.', 'specialist', 'warning');
+            return;
+        }
         if (/^(?:invalid_project|project_)/.test(error.code || '')) {
             if (error.code === 'project_context_changed') skills.reset(thread);
             setSendFeedback(thread, connectionMessage(error), 'project', 'warning');
@@ -2143,7 +2191,9 @@ export function initializeChat(chat) {
             thread.uploadController = null;
             syncControls();
             setSendFeedback(thread, 'Enviando mensagem…', 'send', 'pending');
-            const payload = { client_message_id: await messageId(thread, text, attachmentIds, voiceNoteIds, replyMode, skillIds, planning), text };
+            const destination = specialistFields(thread);
+            const payload = { client_message_id: await messageId(thread, text, attachmentIds, voiceNoteIds, replyMode, skillIds, planning, destination),
+                text, ...destination };
             if (planning) payload.planning = true;
             if (replyMode === 'audio') payload.reply_mode = replyMode;
             if (attachmentIds.length) payload.attachment_ids = attachmentIds;
@@ -2153,7 +2203,7 @@ export function initializeChat(chat) {
             if (!validMessage(message)) throw new RequestError(0);
             sent = true;
             selectPlanning(thread, false);
-            learning.suggest(thread, text);
+            if (!Object.keys(destination).length) learning.suggest(thread, text);
             queued = isQueuedMessage(message);
             thread.historyRequest = null;
             thread.pendingHistoryEdge = null;
@@ -2164,7 +2214,7 @@ export function initializeChat(chat) {
             mergeMessage(thread, message);
             if (queued && thread.hasNewer) thread.messages.delete(message.id);
             else boundHistoryWindow(thread, 'newer');
-            await attachments.clearDraft(thread);
+            await attachments.clearDraft(thread, afterSpecialistSend(thread));
             forgetAttempt(thread);
             forgetDraftText(thread);
             skills.reset(thread);
@@ -2210,6 +2260,7 @@ export function initializeChat(chat) {
         }
         if (error.code === 'steer_unavailable') return 'O turno atual não aceita redirecionamento. A mensagem permanece na fila.';
         if (error.code === 'steer_mode_conflict') return 'O turno atual está em outro modo. A mensagem permanece na fila.';
+        if (error.code === 'steer_specialist_conflict') return 'O turno atual tem outro destinatário ou trabalho. A mensagem permanece na fila.';
         if (['revision_conflict', 'conversation_busy', 'not_found'].includes(error.code)) {
             return 'A mensagem mudou ou já saiu da fila. Confira o estado atual.';
         }
@@ -2251,7 +2302,8 @@ export function initializeChat(chat) {
         await attachments.restoreDraft(thread);
         if (thread.deleted || thread.record.archived || thread.sending || thread.recoveringDraft) return;
         if (attachments.transcribing(thread)) return;
-        if ((!queued || thread.queuePaused) && (thread.draft.trim() || thread.attachmentDraft.length || attachments.recorder.active(thread))) {
+        if ((!queued || thread.queuePaused || message.specialist || thread.specialistDraft)
+            && (thread.draft.trim() || thread.attachmentDraft.length || attachments.recorder.active(thread))) {
             setSendFeedback(thread, 'Conclua o rascunho atual antes de recuperar a mensagem.', 'send', 'warning');
             input.focus({ preventScroll: true });
             return;
@@ -2279,6 +2331,8 @@ export function initializeChat(chat) {
             if (queued) await actOnQueue(thread, message, 'edit');
             const skillsRestored = await skills.recover(thread, draftSkills, draftText);
             if (thread.deleted || (!queued && thread.record.archived)) return;
+            thread.specialistDraft = message.specialist ? {target:message.specialist, retained:true}
+                : message.specialist_prompt ? {retained:true} : null;
             setDraft(thread, draftText);
             if (thread === active) input.value = thread.draft;
             forgetAttempt(thread);
@@ -2665,11 +2719,13 @@ export function initializeChat(chat) {
             telemetry.dismissDiff(false);
             goals.close();
             projects.close();
+            specialists.close();
             skills.hide();
             extensionsExpiry = 0;
             return;
         }
         if (document.hidden) return;
+        void specialists.load(Boolean(event));
         markVisibleReplyRead();
         if (connected && !catalogueLoading && (event || Date.now() >= cataloguePollAfter)) {
             void loadConversations({ preserve: true });
@@ -2684,6 +2740,7 @@ export function initializeChat(chat) {
     window.addEventListener('online', refreshVisibleHistory);
     setInterval(refreshVisibleHistory, 2200);
     syncCatalogueMode(archivedCatalogue);
+    void specialists.load();
     input.value = newDraft.draft;
     void attachments.restoreDraft(newDraft);
     syncControls();

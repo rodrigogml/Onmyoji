@@ -77,7 +77,7 @@ class Sessions:
         return entry, sha256(token.encode()).hexdigest(), clean
 
     @staticmethod
-    def configure(params, entry):
+    def configure(params, entry, *, bundle=None):
         if not entry:
             return
         config = params.setdefault("config", {})
@@ -85,6 +85,9 @@ class Sessions:
         config.setdefault("mcp_servers", {})["onmyoji"] = entry
         config["thread_unload_delay_secs"] = 1
         if entry["env"]["ONMYOJI_MEMORY_SESSION"] == "isolated":
+            if bundle is not None:
+                params["developerInstructions"] = bundle.isolated_text()
+                return
             params["developerInstructions"] = "\n".join(line for line in params["developerInstructions"].splitlines()
                                                        if not line.startswith("- " + chr(96) + "memory-decision" + chr(96)))
 

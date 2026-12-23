@@ -59,6 +59,8 @@ PUBLIC_FAILURES = frozenset({
 OMITTED = object()
 ExecutionOptions = Callable[[str | None, str | None], tuple[str, str]]
 SkillSelection = Callable[[], list[dict[str, str]]]
+SpecialistResolver = Callable[[str, str], dict[str, Any]]
+_SPECIALIST_ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 
 
 class WebConversationError(RuntimeError):
@@ -254,7 +256,10 @@ def migrate_web_queue_receipts(database: sqlite3.Connection) -> None:
 _WEB_USER_INPUT = "m.role='user' AND i.origin='web' AND json_type(i.turn_context,'$.has_text') IN ('true','false')"
 _QUEUED_WEB_INPUT = f"{_WEB_USER_INPUT} AND m.state='pending' AND i.state='pending'"
 _STEERING_WEB_INPUT = f"{_WEB_USER_INPUT} AND m.state='pending' AND i.state IN ('pending','running') AND i.route='steer'"
-_MUTABLE_WEB_INPUT = """i.execution_id IS NULL AND json_type(i.turn_context,'$.web_resume') IS NULL
+_MUTABLE_WEB_INPUT = """i.execution_id IS NULL
+    AND (json_type(i.turn_context,'$.web_resume') IS NULL OR (
+        json_type(i.turn_context,'$.specialist_error')='text'
+        AND EXISTS (SELECT 1 FROM web_queue_pauses p WHERE p.gateway_id=i.chat_id AND p.generation=i.generation)))
     AND NOT EXISTS (SELECT 1 FROM input_operations op
     WHERE op.inbox_id=i.id AND op.state IN ('dispatching','accepted','uncertain'))"""
 _QUEUE_STATUS = f"""CASE WHEN m.role='user' AND m.state='pending'
@@ -287,6 +292,41 @@ def migrate_web_event_origins(database: sqlite3.Connection) -> None:
         ON web_conversations(owner,archived,event_type,pinned DESC,updated_at DESC,id DESC) WHERE event_type IS NOT NULL""")
 
 
+def migrate_web_specialists(database: sqlite3.Connection) -> None:
+    """Registra o autor de cada entrega, mesmo se uma retomada atualizar a entrada de origem."""
+    database.execute("""CREATE TABLE IF NOT EXISTS web_specialist_sessions(
+        gateway_id TEXT PRIMARY KEY REFERENCES web_conversations(gateway_id) ON DELETE CASCADE,
+        context_floor INTEGER NOT NULL DEFAULT 0, goal_owner TEXT)""")
+    # Na migração, só transferir histórico quando houver prova da sessão corrente.
+    columns = {row[1] for row in database.execute("PRAGMA table_info(conversations)")}
+    thread = "c.codex_thread_id" if "codex_thread_id" in columns else "NULL"
+    database.execute(f"""INSERT OR IGNORE INTO web_specialist_sessions(gateway_id,context_floor)
+        SELECT w.gateway_id,
+            CASE WHEN {thread} IS NULL OR b.clean=1 THEN MAX(m.sequence)
+                 ELSE COALESCE(MAX(CASE WHEN COALESCE(m.inherited_thread_id,e.thread_id)={thread} THEN 0
+                                        WHEN COALESCE(m.inherited_thread_id,e.thread_id) IS NOT NULL THEN m.sequence END),
+                               MAX(m.sequence)) END
+        FROM web_conversations w JOIN conversations c ON c.chat_id=w.gateway_id
+        JOIN web_messages m ON m.conversation_id=w.id JOIN inbox_items i ON i.id=m.inbox_id
+        LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
+        LEFT JOIN learning_boundaries b ON b.chat=c.chat_id AND b.generation=c.generation
+        GROUP BY w.gateway_id""")
+    database.execute("""CREATE TABLE IF NOT EXISTS web_specialist_replies(
+        message_id TEXT PRIMARY KEY REFERENCES web_messages(id) ON DELETE CASCADE,
+        conversation_id TEXT NOT NULL REFERENCES web_conversations(id) ON DELETE CASCADE,
+        specialist_id TEXT NOT NULL, author TEXT NOT NULL)""")
+    database.execute("""CREATE INDEX IF NOT EXISTS web_specialist_participants
+        ON web_specialist_replies(conversation_id,specialist_id)""")
+    database.execute("""CREATE TRIGGER IF NOT EXISTS web_specialist_reply_author
+        AFTER INSERT ON web_messages WHEN NEW.role='assistant'
+        BEGIN
+            INSERT INTO web_specialist_replies(message_id,conversation_id,specialist_id,author)
+            SELECT NEW.id, NEW.conversation_id, json_extract(turn_context,'$.specialist.specialist_id'),
+                   json_extract(turn_context,'$.specialist')
+            FROM inbox_items WHERE id=NEW.inbox_id AND origin='web' AND json_type(turn_context,'$.specialist')='object';
+        END""")
+
+
 def migrate_web_read_state(database: sqlite3.Connection) -> None:
     """Registra o cursor de leitura e permite remarcar a conversa com um cursor nulo."""
     columns = {row[1] for row in database.execute("PRAGMA table_info(web_conversations)")}
@@ -310,7 +350,9 @@ _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision
 _MESSAGE_PUBLIC_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id"""
 _MESSAGE_COLUMN_PATTERN = _MESSAGE_PUBLIC_COLUMNS + """,
-    m.voice_state,i.turn_context,
+    m.voice_state,CASE WHEN m.role='assistant' THEN
+        json_set(i.turn_context,'$.specialist',json((SELECT a.author FROM web_specialist_replies a WHERE a.message_id=m.id)))
+        ELSE i.turn_context END,
     {activity_inbox},
     d.inbox_id,d.plan,d.updated_at,m.blocks,m.intermediate,
     CASE WHEN m.role='user' THEN (SELECT final.id FROM web_messages final
@@ -338,6 +380,24 @@ _FORK_TURN = """CASE WHEN m.role='assistant' AND m.intermediate=0 AND m.state='c
 def _validate_owner(owner: str) -> None:
     if not isinstance(owner, str) or PRINCIPAL.fullmatch(owner) is None:
         raise WebConversationError("invalid_request", "Identidade Web inválida.")
+
+
+def _specialist_pair(specialist: dict | None) -> tuple[str, str] | None:
+    if specialist is None:
+        return None
+    return specialist["specialist_id"], specialist["work_id"]
+
+
+def _specialist_metadata(pair: tuple[str, str], metadata: dict, source: str | None) -> dict:
+    """Filtra a projeção persistida para não expor arquivos nem instruções do pacote."""
+    fields = ("specialist_id", "work_id", "name", "version", "revision")
+    if (not isinstance(metadata, dict) or any(key not in metadata for key in fields)
+            or _specialist_pair(metadata) != pair):
+        raise WebConversationError("specialist_unavailable", "O catálogo não confirmou o especialista e o trabalho.")
+    public = {field: metadata[field] for field in fields}
+    if source:
+        public["continue_from_message_id"] = source
+    return public
 
 
 def _validate_id(identifier: str) -> None:
@@ -543,8 +603,13 @@ class WebConversationRepository:
                 WHERE m.conversation_id=? AND m.role='user' AND m.state!='removed' ORDER BY m.sequence DESC LIMIT 1""",
                 (result["id"],)).fetchone()
             result["last_message_state"] = _public_message(latest)["state"] if latest else None
-            result["last_reply_sequence"] = self.db.execute("""SELECT COALESCE(MAX(sequence),0)
-                FROM web_messages WHERE conversation_id=? AND role='assistant' AND log_only=0""", (result["id"],)).fetchone()[0]
+            reply = self.db.execute("""SELECT m.sequence,a.author FROM web_messages m
+                LEFT JOIN web_specialist_replies a ON a.message_id=m.id
+                WHERE m.conversation_id=? AND m.role='assistant' AND m.log_only=0
+                ORDER BY m.sequence DESC LIMIT 1""", (result["id"],)).fetchone()
+            result["last_reply_sequence"] = reply[0] if reply else 0
+            if reply and reply[1]:
+                result["last_specialist"] = json.loads(reply[1])
             # A reserva pertence ao turno, mesmo quando outra mensagem está na fila ou foi redirecionada.
             # O JOIN segue o índice parcial execution_conversation_active, com uma única reserva por conversa.
             execution = self.db.execute("""SELECT c.initial_model,c.initial_effort,COALESCE(c.initial_service_tier,''),
@@ -924,11 +989,19 @@ class WebConversationRepository:
                 SELECT ?,?,?,?,?,?,?,0,1,0,model,reasoning_effort,show_activity,0,service_tier,reasoning_summary,show_execution,project_id,instructions
                 FROM web_conversations WHERE id=?""",
                 (new_id, owner, gateway_id, title, _search_key(title), now, now, source))
+            self.db.execute("""INSERT INTO web_specialist_sessions(gateway_id,context_floor)
+                SELECT ?,CASE WHEN b.clean=1 THEN ? ELSE MIN(?,s.context_floor) END
+                FROM conversations c LEFT JOIN web_specialist_sessions s ON s.gateway_id=c.chat_id
+                LEFT JOIN learning_boundaries b ON b.chat=c.chat_id AND b.generation=c.generation
+                WHERE c.chat_id=? AND (b.clean=1 OR s.context_floor>0)""",
+                            (gateway_id, target[0], target[0], source_gateway))
             rows = self.db.execute(f"""SELECT m.inbox_id,m.role,m.client_message_id,m.payload_hash,m.text,m.text_search,
-                m.state,m.failure_code,m.created_at,m.updated_at,i.text,{_FORK_TURN},m.sequence,m.blocks,m.intermediate
+                m.state,m.failure_code,m.created_at,m.updated_at,i.text,{_FORK_TURN},m.sequence,m.blocks,m.intermediate,
+                m.id,json_extract(i.turn_context,'$.specialist'),json_extract(i.turn_context,'$.specialist_prompt'),a.author
                 FROM web_messages m JOIN inbox_items i ON i.id=m.inbox_id
                 JOIN web_messages prompt ON prompt.inbox_id=m.inbox_id AND prompt.role='user'
                 LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
+                LEFT JOIN web_specialist_replies a ON a.message_id=m.id
                 WHERE m.conversation_id=:source AND m.log_only=0 AND m.state!='removed'
                   AND m.sequence<=:reply AND prompt.sequence<=:prompt ORDER BY m.sequence""",
                 {"source": source, "reply": target[0], "prompt": target[1], "thread": source_thread}).fetchall()
@@ -936,16 +1009,31 @@ class WebConversationRepository:
             if previous["mode"]:
                 self.store.learning.update("chat:" + gateway_id, {"mode": previous["mode"]}, 0)
             inbox_map: dict[str, str] = {}
-            for old_inbox, role, client_id, payload_hash, text, search, state, failure, created, updated, inbox_text, turn_id, sequence, blocks, intermediate in rows:
+            message_map = {row[-4]: secrets.token_urlsafe(18) for row in rows}
+
+            def inherited_specialist(data):
+                metadata = json.loads(data)
+                parent = metadata.pop("continue_from_message_id", None)
+                if parent in message_map:
+                    metadata["continue_from_message_id"] = message_map[parent]
+                return metadata
+
+            for (old_inbox, role, client_id, payload_hash, text, search, state, failure, created, updated, inbox_text,
+                 turn_id, sequence, blocks, intermediate, old_message, specialist, specialist_prompt, author) in rows:
                 new_inbox = inbox_map.get(old_inbox)
                 if new_inbox is None:
                     new_inbox = secrets.token_urlsafe(18)
                     inbox_map[old_inbox] = new_inbox
+                    context = {}
+                    if specialist:
+                        context["specialist"] = inherited_specialist(specialist)
+                    if specialist_prompt:
+                        context["specialist_prompt"] = True
                     self.db.execute("""INSERT INTO inbox_items(id,chat_id,generation,text,attachment_ids,turn_context,
-                        structured_content,state,created_at,origin) VALUES (?,?,0,?,'[]','{}','{}','done',?,'web')""",
-                        (new_inbox, gateway_id, inbox_text, created))
+                        structured_content,state,created_at,origin) VALUES (?,?,0,?,'[]',?,'{}','done',?,'web')""",
+                        (new_inbox, gateway_id, inbox_text, json.dumps(context, ensure_ascii=False), created))
                     self._copy_turn_details(old_inbox, new_inbox)
-                new_message = secrets.token_urlsafe(18)
+                new_message = message_map[old_message]
                 self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,
                     payload_hash,text,text_search,state,failure_code,created_at,updated_at,inherited_thread_id,inherited_turn_id,
                     blocks,intermediate)
@@ -953,6 +1041,9 @@ class WebConversationRepository:
                     (new_id, sequence, new_message, new_inbox, role, client_id, payload_hash,
                      text, search, state, failure, created, updated, thread if turn_id else None, turn_id,
                      blocks, intermediate))
+                if author and author != specialist:
+                    self.db.execute("UPDATE web_specialist_replies SET author=? WHERE message_id=?",
+                                    (json.dumps(inherited_specialist(author), ensure_ascii=False), new_message))
                 if blocks is not None:
                     copy_composition(self, files, cleanup, owner, source, new_id, new_message, blocks, now)
             for sequence, text, created in self.db.execute("""SELECT sequence,text,created_at FROM web_model_changes
@@ -973,13 +1064,18 @@ class WebConversationRepository:
 
     def catalog(self, owner: str, *, q: str, cursor: str | None, limit: int, archived: bool,
                 project: str | None = None, pinned: bool = False, project_archived: bool = False,
-                event_type: str | None = None) -> dict[str, Any]:
+                event_type: str | None = None, specialist_id: str | None = None,
+                has_specialist: bool | None = None) -> dict[str, Any]:
         _validate_owner(owner)
         _validate_page(0, limit)
         if not isinstance(q, str) or len(q) > MAX_SEARCH or type(archived) is not bool:
             raise WebConversationError("invalid_request", "Busca do catálogo inválida.")
         if event_type not in (None, "all", EMAIL_RECEIVED):
             raise WebConversationError("invalid_request", "Tipo de evento inválido.")
+        if (has_specialist is not None and type(has_specialist) is not bool) or (
+                specialist_id is not None and (has_specialist is not None or not isinstance(specialist_id, str)
+                                                or not _SPECIALIST_ID.fullmatch(specialist_id))):
+            raise WebConversationError("invalid_request", "Filtro de especialista inválido.")
         trimmed = q.strip()
         if trimmed:
             _validate_text(q, MAX_SEARCH, "Busca")
@@ -989,6 +1085,8 @@ class WebConversationRepository:
             cursor_scope += f"\0{project or ''}\0{int(pinned)}\0{int(project_archived)}"
         if event_type is not None:
             cursor_scope += f"\0event_type\0{event_type}"
+        if specialist_id is not None or has_specialist is not None:
+            cursor_scope += f"\0specialist\0{specialist_id or ''}\0{has_specialist}"
         query_key = hashlib.sha256(cursor_scope.encode("utf-8")).hexdigest()[:16]
         clauses, values = ["w.owner=?", "w.archived=?"], [owner, archived]
         if project == "none":
@@ -1006,6 +1104,14 @@ class WebConversationRepository:
         elif event_type is not None:
             clauses.append("w.event_type=?")
             values.append(event_type)
+        if specialist_id is not None or has_specialist is not None:
+            author_filter = ""
+            if specialist_id is not None:
+                author_filter = " AND a.specialist_id=?"
+                values.append(specialist_id)
+            clauses.append(("NOT " if has_specialist is False else "") + f"""EXISTS (
+                SELECT 1 FROM web_specialist_replies a JOIN web_messages m ON m.id=a.message_id
+                WHERE a.conversation_id=w.id AND m.log_only=0{author_filter})""")
         if cursor is not None:
             clauses.append("(w.pinned,w.updated_at,w.id)<(?,?,?)")
             values.extend(_catalog_boundary(cursor, query_key))
@@ -1016,7 +1122,13 @@ class WebConversationRepository:
         with self.store.lock:
             rows = self.db.execute(f"""SELECT {_CATALOG_COLUMNS} FROM web_conversations w WHERE {' AND '.join(clauses)}
                 ORDER BY w.pinned DESC,w.updated_at DESC,w.id DESC LIMIT ?""", (*values, limit + 1)).fetchall()
+            participants = self.db.execute("""SELECT author FROM (
+                SELECT a.author,ROW_NUMBER() OVER (PARTITION BY a.specialist_id ORDER BY m.created_at DESC,m.id DESC) position
+                FROM web_specialist_replies a JOIN web_conversations w ON w.id=a.conversation_id
+                JOIN web_messages m ON m.id=a.message_id WHERE w.owner=? AND m.log_only=0)
+                WHERE position=1 ORDER BY json_extract(author,'$.name') COLLATE NOCASE""", (owner,)).fetchall()
         return {"conversations": [self._conversation(row) for row in rows[:limit]],
+                "participants": [json.loads(row[0]) for row in participants],
                 "next_cursor": _catalog_cursor(rows[limit - 1], query_key) if len(rows) > limit else None}
 
     def set_read_state(self, owner: str, conversation: str, *, sequence: int | None = None,
@@ -1192,9 +1304,15 @@ class WebConversationRepository:
                 ).fetchone():
                     block.pop("answered")
                     block.pop("accepted_changes", None)
-        context = json.loads(turn_context) if message["role"] == "user" else {}
+        context = json.loads(turn_context) if turn_context else {}
         if not isinstance(context, dict):
             context = {}
+        if context.get("specialist"):
+            message["specialist"] = context["specialist"]
+        if context.get("specialist_prompt") is True:
+            message["specialist_prompt"] = True
+        if queue and context.get("specialist_error"):
+            message["specialist_error"] = context["specialist_error"]
         stored_skills = context.get("web_skills")
         skill_ids = [skill["id"] for skill in stored_skills if isinstance(skill, dict)
                      and isinstance(skill.get("id"), str) and PUBLIC_ID.fullmatch(skill["id"])] if isinstance(stored_skills, list) else []
@@ -1271,6 +1389,8 @@ class WebConversationRepository:
         remaining = ACTIVITY_PAGE_BYTES
         for sequence, text, at, kind, details in rows:
             entry = {"id": sequence, "kind": kind, "text": text, "updated_at": at}
+            if "specialist" in message:
+                entry["specialist"] = message["specialist"]
             if details:
                 entry["details"] = json.loads(details)
             remaining -= len(json.dumps(entry, ensure_ascii=False).encode("utf-8")) + 1
@@ -1323,6 +1443,50 @@ class WebConversationRepository:
                               (gateway_id, generation)).fetchone()
         return row[0] if row else ""
 
+    def update_specialist(self, execution: str, specialist: dict) -> None:
+        """Registra o contrato efetivo antes da chamada, sem alterar a seleção admitida."""
+        with self._write():
+            row = self.db.execute("""SELECT id,turn_context FROM inbox_items
+                WHERE execution_id=? AND origin='web' AND route!='steer' AND state='running'""",
+                                  (execution,)).fetchone()
+            if not row:
+                raise WebConversationError("specialist_unavailable", "Execução indisponível.")
+            context = json.loads(row[1])
+            selected = context.get("specialist")
+            if not selected:
+                raise WebConversationError("specialist_unavailable", "A solicitação não possui um especialista.")
+            context["specialist"] = _specialist_metadata(_specialist_pair(selected), specialist,
+                                                        selected.get("continue_from_message_id"))
+            context.pop("specialist_error", None)
+            self.db.execute("UPDATE inbox_items SET turn_context=? WHERE id=?",
+                            (json.dumps(context, ensure_ascii=False), row[0]))
+            self.db.execute("UPDATE web_messages SET updated_at=? WHERE inbox_id=? AND role='user'", (time.time(), row[0]))
+
+    def mark_specialist_failure(self, execution: str, reason: str = "specialist_unavailable") -> bool:
+        """Retém a entrada e pausa a fila apenas se a tentativa ainda não enviou qualquer RPC de input."""
+        with self._write():
+            row = self.db.execute("""SELECT i.id,i.chat_id,i.generation FROM inbox_items i
+                JOIN conversations c ON c.chat_id=i.chat_id AND c.generation=i.generation
+                JOIN execution_turns e ON e.execution_id=i.execution_id AND e.generation=i.generation
+                WHERE i.execution_id=? AND i.state='running' AND i.origin='web' AND i.route='queue'
+                  AND e.state='starting' AND e.turn_id IS NULL AND e.user_cancelled=0 AND e.web_stop_requested=0
+                  AND (json_type(i.turn_context,'$.specialist')='object' OR ?='specialist_session_failure')
+                  AND json_type(i.turn_context,'$.web_goal') IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM input_operations o WHERE o.execution_id=e.execution_id)""",
+                                  (execution, reason)).fetchone()
+            if not row:
+                return False
+            inbox, gateway_id, generation = row
+            now = time.time()
+            self.db.execute("""UPDATE execution_turns SET state='terminal',result='not_sent',delivery_state='suppressed',
+                completed_at=? WHERE execution_id=?""", (now, execution))
+            self.db.execute("""UPDATE inbox_items SET state='pending',execution_id=NULL,turn_context=
+                json_set(turn_context,'$.specialist_error',?) WHERE id=?""", (reason, inbox))
+            self.db.execute("""INSERT OR REPLACE INTO web_queue_pauses(gateway_id,generation,revision,execution_id)
+                VALUES (?,?,?,?)""", (gateway_id, generation, secrets.token_urlsafe(18), execution))
+            self.store._touch_web_queue_revision(inbox)
+            return True
+
     def turn_control(self, gateway_id: str, generation: int) -> dict:
         """Projeta a execução da geração corrente sem expor a thread ou a época do Codex."""
         revision = self.queue_revision(gateway_id, generation)
@@ -1331,14 +1495,15 @@ class WebConversationRepository:
                 EXISTS (SELECT 1 FROM gateway_checkpoints g WHERE g.key='web_goal:'||e.conversation_id
                     AND e.process_epoch=?
                     AND json_extract(g.value,'$.thread')=e.thread_id AND json_extract(g.value,'$.epoch')=e.process_epoch
-                    AND json_extract(g.value,'$.generation')=e.generation)
+                    AND json_extract(g.value,'$.generation')=e.generation),
+                json_extract(i.turn_context,'$.specialist')
             FROM execution_turns e JOIN inbox_items i ON i.execution_id=e.execution_id
             WHERE e.conversation_id=? AND e.generation=? AND i.origin='web' AND i.route!='steer'
             AND i.chat_id=e.conversation_id AND i.generation=e.generation
             ORDER BY e.rowid DESC LIMIT 1""", (self._native_goal_epoch, gateway_id, generation)).fetchone()
         control = None
         if row:
-            execution, state, interrupt, goal, goal_reserved = row
+            execution, state, interrupt, goal, goal_reserved, specialist = row
             # Uma meta nativa conserva a vaga também entre dois turnos automáticos.
             if state != "terminal" or (goal and goal_reserved):
                 if state in ("uncertain", "reconciling"):
@@ -1348,6 +1513,8 @@ class WebConversationRepository:
                 else:
                     status = "running"
                 control = {"token": execution, "state": status, "kind": "goal" if goal else "turn"}
+                if specialist:
+                    control["specialist"] = json.loads(specialist)
                 if status == "uncertain":
                     control["interrupt_requested"] = bool(interrupt)
         return {"queue_paused": bool(revision), "queue_revision": revision, "turn_control": control}
@@ -1356,7 +1523,7 @@ class WebConversationRepository:
         pending = self.db.execute(f"""SELECT {_MESSAGE_COLUMNS},COUNT(*) OVER () {_MESSAGE_FROM}
             WHERE m.conversation_id=? AND i.generation=?
             AND (({_QUEUED_WEB_INPUT} AND i.route='queue') OR ({_STEERING_WEB_INPUT}))
-            ORDER BY (i.route='steer'),m.sequence""", (conversation, generation))
+            ORDER BY (i.route='steer'),i.global_sequence""", (conversation, generation))
         queued, count, remaining = [], 0, MAX_HISTORY_BYTES
         for row in pending:
             count = row[-1]
@@ -1365,20 +1532,23 @@ class WebConversationRepository:
             if queued and remaining < 0:
                 break
             queued.append(message)
-        latest = self.db.execute(f"""SELECT {_MESSAGE_PUBLIC_COLUMNS},json_extract(i.turn_context,'$.web_planning') {_MESSAGE_FROM}
+        latest = self.db.execute(f"""SELECT {_MESSAGE_PUBLIC_COLUMNS},json_extract(i.turn_context,'$.web_planning'),
+            json_extract(i.turn_context,'$.specialist') {_MESSAGE_FROM}
             WHERE m.conversation_id=? AND i.generation=? AND {_WEB_USER_INPUT} AND m.state!='removed'
             ORDER BY CASE WHEN m.state NOT IN ('completed','failed')
                 AND (i.state IN ('running','accepted','uncertain','uncertain_legacy')
                     OR e.state IN ('uncertain','reconciling')) THEN 0 ELSE 1 END,m.sequence DESC LIMIT 1""",
             (conversation, generation)).fetchone()
-        status = _public_message(latest[:-1]) if latest else None
-        if status is not None and latest[-1] == 1:
+        status = _public_message(latest[:-2]) if latest else None
+        if status is not None and latest[-2] == 1:
             status["planning"] = True
+        if status is not None and latest[-1]:
+            status["specialist"] = json.loads(latest[-1])
         return {
             **self.turn_control(gateway_id, generation),
             "queued_message": queued[0] if queued else None,
             "queued_messages": queued, "queued_count": count,
-            "composer_status": {key: status[key] for key in ("id", "sequence", "state", "failure_code", "planning") if key in status}
+            "composer_status": {key: status[key] for key in ("id", "sequence", "state", "failure_code", "planning", "specialist") if key in status}
             if status else None,
         }
 
@@ -1497,7 +1667,7 @@ class WebConversationRepository:
             return None
         message, updated, inbox, old_text, old_attachments, raw_context, _ = queued
         context = json.loads(raw_context)
-        if context.get("web_separate") or not self.store.learning.can_append(
+        if context.get("web_separate") or context.get("specialist") or context.get("specialist_prompt") or not self.store.learning.can_append(
                 inbox, "web:" + conversation, generation, submitted):
             return None
         if any(context.get(key) != submitted.get(key) for key in ("web_execution", "web_project", "web_instructions", "web_planning")):
@@ -1555,7 +1725,7 @@ class WebConversationRepository:
             if action == "steer":
                 if self.queue_revision(owned[-2], owned[-1]):
                     raise WebConversationError("steer_unavailable", "A fila desta conversa está pausada.")
-                target = self.db.execute(f"""SELECT e.execution_id, (SELECT COALESCE(json_extract(i.turn_context,'$.web_planning'),0)
+                target = self.db.execute(f"""SELECT e.execution_id, (SELECT i.turn_context
                     FROM inbox_items i JOIN web_messages m ON m.inbox_id=i.id
                     WHERE i.execution_id=e.execution_id AND i.generation=e.generation AND {_WEB_USER_INPUT}
                     ORDER BY m.sequence LIMIT 1) FROM execution_turns e
@@ -1565,7 +1735,10 @@ class WebConversationRepository:
                 if target is None or target[1] is None:
                     raise WebConversationError("steer_unavailable", "A conversa não tem um turno ativo para orientar.")
                 context = json.loads(raw_context)
-                if (context.get("web_planning") is True) != (target[1] == 1):
+                target_context = json.loads(target[1])
+                if _specialist_pair(context.get("specialist")) != _specialist_pair(target_context.get("specialist")):
+                    raise WebConversationError("steer_specialist_conflict", "O turno atual tem outro destinatário ou trabalho.")
+                if (context.get("web_planning") is True) != (target_context.get("web_planning") is True):
                     raise WebConversationError("steer_mode_conflict", "A mensagem está em outro modo e será mantida na fila.")
                 context["web_steer_execution"] = target[0]
                 self.db.execute("UPDATE inbox_items SET route='steer',turn_context=? WHERE id=?",
@@ -1580,13 +1753,31 @@ class WebConversationRepository:
             self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
             return self._message(conversation, message)
 
+    def _specialist_origin(self, conversation: str, message: str, *, required: bool) -> tuple[str, str] | None:
+        """Uma continuação pertence à resposta pública do mesmo chat e à sua janela de contexto."""
+        row = self.db.execute("""SELECT a.author, m.sequence, COALESCE(s.context_floor,0), b.clean
+            FROM web_messages m JOIN web_conversations w ON w.id=m.conversation_id
+            JOIN conversations c ON c.chat_id=w.gateway_id
+            LEFT JOIN web_specialist_replies a ON a.message_id=m.id
+            LEFT JOIN web_specialist_sessions s ON s.gateway_id=w.gateway_id
+            LEFT JOIN learning_boundaries b ON b.chat=w.gateway_id AND b.generation=c.generation
+            WHERE m.conversation_id=? AND m.id=? AND m.role='assistant' AND m.state='completed'
+            AND m.intermediate=0 AND m.log_only=0""", (conversation, message)).fetchone()
+        if row and row[0] and row[1] > row[2] and not row[3]:
+            return _specialist_pair(json.loads(row[0]))
+        if required or (row and row[0]):
+            raise WebConversationError("continuation_unavailable", "A resposta não permite continuar com o especialista.")
+        return None
+
     def submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int,
                global_limit: int, resolve_options: ExecutionOptions | None, attachment_ids: list[str] | None,
                attachment_batch_limit: int, reply_mode: str = "text", voice_note_ids: list[str] | None = None,
                skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
                suggest_title: bool = False, block_reply: dict | None = None,
                attachment_count_limit: int | None = None, planning: bool = False,
-               planning_available: bool = True) -> dict[str, Any]:
+               planning_available: bool = True, specialist_id: str | None = None,
+               work_id: str | None = None, continue_from_message_id: str | None = None,
+               specialist_prompt: bool = False, resolve_specialist: SpecialistResolver | None = None) -> dict[str, Any]:
         from ..telegram_persistence import GatewayPersistenceError
         from .attachments import MAX_MESSAGE_ATTACHMENTS
         from .skills import validate_skill_ids
@@ -1631,16 +1822,42 @@ class WebConversationRepository:
             payload = b"\0block\0" + encoded_reply + b"\0" + payload
         if planning:
             payload = b"\0planning\0" + payload
+        pair = None
+        if specialist_id is not None or work_id is not None:
+            if not all(isinstance(key, str) and _SPECIALIST_ID.fullmatch(key) for key in (specialist_id, work_id)):
+                raise WebConversationError("invalid_specialist", "Informe o especialista e o trabalho.")
+            pair = specialist_id, work_id
+        if type(specialist_prompt) is not bool:
+            raise WebConversationError("invalid_specialist", "Origem de prompt inválida.")
+        if continue_from_message_id is not None:
+            _validate_id(continue_from_message_id)
+            if block_reply is not None and block_reply["message_id"] != continue_from_message_id:
+                raise WebConversationError("invalid_specialist", "A continuação deve apontar para a mensagem do bloco.")
+        if pair or continue_from_message_id or specialist_prompt:
+            identity = json.dumps([pair, continue_from_message_id, specialist_prompt], separators=(",", ":")).encode("ascii")
+            payload = b"\0specialist\0" + identity + b"\0" + payload
         fingerprint = hashlib.sha256(payload).hexdigest()
         selected_skills = []
+        specialist = None
+        source = continue_from_message_id or (block_reply["message_id"] if block_reply else None)
         selection_error = None
-        if resolve_skills is not None:
+        if resolve_skills is not None or pair or source:
             with self.store.lock:
                 self._owned(owner, conversation)
                 if prior := self._existing_receipt(conversation, client_message_id, fingerprint):
                     return prior
+                if source:
+                    inherited = self._specialist_origin(conversation, source, required=continue_from_message_id is not None)
+                    if pair and pair != inherited:
+                        raise WebConversationError("invalid_specialist", "O destinatário diverge da resposta de origem.")
+                    pair = inherited
             try:
-                selected_skills = resolve_skills()
+                if pair:
+                    if resolve_specialist is None:
+                        raise WebConversationError("specialist_unavailable", "Catálogo de especialistas indisponível.")
+                    specialist = _specialist_metadata(pair, resolve_specialist(*pair), source)
+                if resolve_skills is not None:
+                    selected_skills = resolve_skills()
             except WebConversationError as error:
                 # Outra requisição pode obter a mesma seleção e concluir enquanto a consulta falha.
                 selection_error = error
@@ -1659,6 +1876,8 @@ class WebConversationRepository:
                 raise WebConversationError("skills_unavailable", "O catálogo de skills do Codex está indisponível.")
             if selection_error is not None:
                 raise selection_error
+            if specialist and source:
+                self._specialist_origin(conversation, source, required=True)
             project = self._project_snapshot(owner, preferences)
             if resolve_skills is not None and getattr(resolve_skills, "project", project) != project:
                 raise WebConversationError("project_context_changed", "O projeto foi alterado. Confira a seleção de skills e reenvie.")
@@ -1666,6 +1885,10 @@ class WebConversationRepository:
             model, effort, speed = (preferences[key] for key in ("model", "reasoning_effort", "service_tier"))
             context: dict[str, Any] = {"source_trust": "AUTHORIZED_USER", "has_text": bool(text),
                                        **self._execution_context(project, preferences)}
+            if specialist:
+                context["specialist"] = specialist
+            if specialist_prompt:
+                context["specialist_prompt"] = True
             if planning:
                 context["web_planning"] = True
             if block_reply is not None:
@@ -1690,7 +1913,7 @@ class WebConversationRepository:
                     context["web_execution"]["reasoning_summary"] = preferences["reasoning_summary"]
             elif model is not None or effort is not None or speed is not None:
                 raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
-            if self.queue_revision(gateway_id, generation):
+            if specialist or specialist_prompt or self.queue_revision(gateway_id, generation):
                 context["web_separate"] = True
             elif block_reply is None:
                 if appended := self._append_to_queue(conversation, generation, client_message_id, fingerprint, text, identifiers,
@@ -1739,7 +1962,7 @@ class WebConversationRepository:
         from .attachments import RASTER_FORMATS
 
         row = self.db.execute("""SELECT blocks FROM web_messages WHERE conversation_id=? AND id=?
-            AND role='assistant' AND state='completed' AND intermediate=0""", (conversation, reply["message_id"])).fetchone()
+            AND role='assistant' AND state='completed' AND intermediate=0 AND log_only=0""", (conversation, reply["message_id"])).fetchone()
         blocks = json.loads(row[0]) if row and row[0] else []
         block = next((value for value in blocks if value.get("id") == reply["block_id"]), None)
         if block is None:
@@ -1810,6 +2033,9 @@ class WebConversationRepository:
             project = self._project_snapshot(owner, preferences)
             context = {"source_trust": "AUTHORIZED_USER", "web_goal": {**request, "owner": owner},
                        **self._execution_context(project, preferences)}
+            specialist = context["web_goal"].pop("specialist", None)
+            if specialist:
+                context["specialist"] = specialist
             resolve = self._resolve_with_defaults(resolve_options, preferences, project)
             if resolve is not None:
                 model, effort, speed = (preferences[key] for key in ("model", "reasoning_effort", "service_tier"))

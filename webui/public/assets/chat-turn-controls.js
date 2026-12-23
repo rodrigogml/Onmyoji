@@ -62,7 +62,8 @@ export function bindTurnControls(chat, { active, request, conversationEndpoint, 
         const options = picker.options;
         for (const [index, message] of items.entries()) {
             const text = message.text.trim() || (message.attachments?.length === 1 ? '1 anexo' : message.attachments?.length + ' anexos');
-            const label = (index + 1) + '. ' + text.slice(0, 120).replace(/\s+/g, ' ') + (text.length > 120 ? '…' : '');
+            const recipient = message.specialist ? 'Para ' + message.specialist.name + ' · ' : '';
+            const label = (index + 1) + '. ' + recipient + text.slice(0, 120).replace(/\s+/g, ' ') + (text.length > 120 ? '…' : '');
             if (options[index]?.value !== message.id || options[index]?.label !== label) {
                 options[index] = new Option(label, message.id);
             }
@@ -83,7 +84,13 @@ export function bindTurnControls(chat, { active, request, conversationEndpoint, 
         stop.disabled = Boolean(busy) || control?.state !== 'running';
         stop.setAttribute('aria-busy', String(stopping));
         paused.hidden = !writable || !thread.queuePaused;
-        const notice = busy === 'resume-queue' ? 'Retomando fila…' : 'Fila pausada';
+        const unavailable = thread?.queuedItems?.find(item => item.specialist_error) ?? (thread?.queuedMessage?.specialist_error && thread.queuedMessage);
+        const notice = busy === 'resume-queue' ? 'Retomando fila…'
+            : unavailable?.specialist_error === 'specialist_session_failure'
+            ? 'Falha ao preparar a sessão. A mensagem continua na fila.' : unavailable
+            ? (unavailable.specialist?.name || 'Especialista') + ' indisponível. Edite ou descarte a mensagem.' : 'Fila pausada';
+        const resumeText = unavailable ? 'Tentar novamente' : 'Retomar fila';
+        if (resume.textContent !== resumeText) resume.textContent = resumeText;
         if (pauseStatus.textContent !== notice) pauseStatus.textContent = notice;
         resume.disabled = Boolean(busy || stopping || uncertain || thread?.sending || thread?.queueAction || thread?.recoveringDraft);
         if (restoreFocus && document.activeElement === document.body && writable) input.focus({ preventScroll: true });

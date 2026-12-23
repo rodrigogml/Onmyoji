@@ -7,13 +7,22 @@ import time
 
 from ..codex_app_server import CodexProtocolError
 from ..telegram_delivery import DeliverySuppressed
-from ..web_conversations.goals import goal_revision
+from ..web_conversations.goals import goal_binding, goal_revision, save_goal_binding
+from ..web_conversations.participant_history import scope, transfer
 from ..web_conversations.repository import WebConversationError
 from .runtime_limits import TurnDeadline, begin_turn
 
 
 _NATIVE_GOAL_METHODS = frozenset({"thread/goal/updated", "thread/goal/cleared"})
 _GOAL_STATUSES = ("active", "paused", "blocked", "usageLimited", "budgetLimited", "complete")
+
+
+def _goal_cursor(web, gateway_id, ceiling):
+    # Uma mensagem enfileirada antes da resposta final pode ter sequência menor que a dela.
+    queued = web.db.execute("""SELECT m.sequence FROM web_messages m JOIN web_conversations w
+        ON w.id=m.conversation_id WHERE w.gateway_id=? AND m.sequence<=? AND m.state IN ('pending','uncertain')""",
+        (gateway_id, ceiling)).fetchall()
+    return {"cursor": ceiling, "queued": [row[0] for row in queued]}
 
 
 @dataclass
@@ -94,7 +103,7 @@ class WebGoalExecution:
                 errors[conversation] = {"code": failure.code, "message": str(failure)}
 
     def web_goal_admit(self, owner: str, conversation: str, action: str, objective: str | None,
-                       expected_revision: str | None, confirm: bool, *, resolve_options=None) -> dict:
+                       expected_revision: str | None, confirm: bool, *, resolve_options=None, specialist=None) -> dict:
         if action not in ("start", "edit", "pause", "resume", "clear"):
             raise WebConversationError("invalid_request", "Ação de meta inválida.")
         if action in ("start", "edit"):
@@ -106,15 +115,25 @@ class WebGoalExecution:
             owned = repository._owned(owner, conversation)
             repository._check_writable(repository._conversation(owned))
             gateway_id, generation = owned[-2:]
-            thread = repository._thread(gateway_id)
-            if thread and repository._shared_thread(gateway_id, thread):
+            current = repository._thread(gateway_id)
+            binding = goal_binding(repository, gateway_id, generation)
+            thread = binding["thread"] if binding else current
+            if any(value and repository._shared_thread(gateway_id, value) for value in {thread, current}):
                 raise WebConversationError("goal_unavailable", "A thread do Codex pertence a mais de uma conversa.")
             with self.app_server_lock:
                 run = self._goal_runs().get(gateway_id)
             if self.web_goal_pending(conversation):
                 raise WebConversationError("goal_busy", "Já há uma alteração de meta aguardando execução.")
-            if (action in ("start", "resume")) and run is None:
+            if action in ("start", "resume"):
+                if run is not None:
+                    raise WebConversationError("goal_busy", "Aguarde a pausa da meta e o encerramento do turno atual.")
+                if action == "resume" and binding and binding.get("syncing"):
+                    raise WebConversationError("goal_specialist_changed", "Recrie a meta após uma sincronização sem confirmação.")
                 request = {"action": action, "objective": objective, "expected": expected_revision, "confirm": confirm}
+                if action == "resume":
+                    specialist = binding and binding.get("specialist")
+                if specialist:
+                    request["specialist"] = specialist
                 repository.enqueue_goal(owner, conversation, request, resolve_options, limit=self.settings.max_pending_items)
                 self._record_goal_error(conversation, None)
                 queued = True
@@ -125,7 +144,10 @@ class WebGoalExecution:
             return {"pending": True}
         if not thread:
             raise WebConversationError("goal_missing", "Esta conversa ainda não tem uma meta.")
-        return self._change_web_goal(gateway_id, generation, thread, action, objective, expected_revision, confirm, run)
+        result = self._change_web_goal(gateway_id, generation, thread, action, objective, expected_revision, confirm, run)
+        if binding and binding.get("specialist") and result["goal"]:
+            result["specialist"] = binding["specialist"]
+        return result
 
     def _change_web_goal(self, gateway_id: str, generation: int, thread: str, action: str, objective: str | None,
                          expected: str | None, confirm: bool, run: _GoalRun | None) -> dict:
@@ -142,8 +164,6 @@ class WebGoalExecution:
                     with self.app_server_lock:
                         if run.closing or self._goal_runs().get(gateway_id) is not run:
                             raise WebConversationError("goal_conflict", "A execução da meta mudou. Atualize a conversa.")
-                        if action == "resume" and (run.project_changed.is_set() or run.resume_project or run.slot.cancel_requested):
-                            raise WebConversationError("goal_busy", "A meta está atualizando o contexto do projeto.")
                 goal = _read_goal(client, epoch, thread)
                 fields = _mutation_fields(action, objective, goal, expected, confirm)
                 if action == "edit" and run is None and goal["status"] == "active":
@@ -151,10 +171,16 @@ class WebGoalExecution:
                 if action == "edit" and run is None:
                     fields["status"] = "paused"
                 with self.store.lock:
-                    if self._generation(gateway_id) != generation or self.store.web._thread(gateway_id) != thread:
+                    binding = goal_binding(self.store.web, gateway_id, generation)
+                    target = binding["thread"] if binding else self.store.web._thread(gateway_id)
+                    if (self._generation(gateway_id) != generation or target != thread
+                            or binding and binding.get("syncing") and action == "edit"):
                         raise WebConversationError("goal_conflict", "A conversa mudou antes da alteração da meta.")
                 if action == "clear":
                     client.request("thread/goal/clear", {"threadId": thread, "origin": "user"}, timeout=8, process_epoch=epoch)
+                    with self.store.web._write():
+                        if binding and binding == goal_binding(self.store.web, gateway_id, generation):
+                            save_goal_binding(self.store.web, gateway_id, None)
                     updated = None
                 else:
                     response = client.request("thread/goal/set", {"threadId": thread, "origin": "user", **fields}, timeout=8, process_epoch=epoch)
@@ -178,7 +204,12 @@ class WebGoalExecution:
 
     def _pause_saved_web_goal(self, client, conversation: str, generation: int, thread: str) -> None:
         """Impede que uma retomada comum reative uma meta de um processo anterior."""
-        if not self.store.web.has_native_goal_history(conversation, generation):
+        web = self.store.web
+        with self.store.lock:
+            binding = goal_binding(web, conversation, generation)
+        if binding and binding["thread"] != thread:
+            return
+        if not binding and not web.has_native_goal_history(conversation, generation):
             return
         epoch = client.process_epoch
         try:
@@ -192,7 +223,50 @@ class WebGoalExecution:
                                     timeout=8, process_epoch=epoch)
             if result.get("goal", {}).get("status") != "paused":
                 raise CodexProtocolError("A pausa da meta anterior não foi confirmada.")
-        self.store.web.release_native_goal(conversation, thread)
+        if goal:
+            with web._write():
+                current = web.db.execute("""SELECT c.instruction_baseline_hash,b.clean FROM conversations c
+                    LEFT JOIN learning_boundaries b ON b.chat=c.chat_id AND b.generation=c.generation
+                    WHERE c.chat_id=? AND c.generation=? AND c.codex_thread_id=?""",
+                    (conversation, generation, thread)).fetchone()
+                if current and binding == goal_binding(web, conversation, generation):
+                    floor, last = scope(web.db, conversation)
+                    # A primeira troca de participante também protege metas anteriores à migração.
+                    binding = binding or {"generation": generation, "thread": thread, "contract": None if current[1] else current[0],
+                                          "floor": floor, "specialist": None}
+                    save_goal_binding(web, conversation, {**binding, **_goal_cursor(web, conversation, last)})
+        web.release_native_goal(conversation, thread)
+
+    def _catch_up_goal(self, client, conversation, binding, ceiling):
+        """Entrega o intervalo público ausente uma vez. Uma RPC incerta impede nova injeção."""
+        web = self.store.web
+        generation = binding["generation"]
+        with web._write():
+            if (goal_binding(web, conversation, generation) != binding or binding.get("syncing")
+                    or scope(web.db, conversation)[0] != binding["floor"]):
+                raise WebConversationError("goal_specialist_changed", "O contexto da meta mudou. Recrie a meta para continuar.")
+            items = transfer(web, conversation, after=binding["cursor"], queued=binding.get("queued", ()))
+            advanced = {**binding, **_goal_cursor(web, conversation, ceiling)}
+            if not items:
+                save_goal_binding(web, conversation, advanced)
+                return
+            pending = {**binding, "syncing": True}
+            save_goal_binding(web, conversation, pending)
+        try:
+            client.request("thread/inject_items", {"threadId": binding["thread"], "items": items},
+                           process_epoch=client.process_epoch)
+        except CodexProtocolError as error:
+            if error.kind not in ("rejected", "not_sent"):
+                raise WebConversationError("goal_specialist_changed",
+                                           "A sincronização da meta ficou sem confirmação. Recrie a meta para continuar.") from error
+            with web._write():
+                if goal_binding(web, conversation, generation) == pending:
+                    save_goal_binding(web, conversation, binding)
+            raise
+        with web._write():
+            if goal_binding(web, conversation, generation) != pending:
+                raise WebConversationError("goal_conflict", "A meta mudou durante a sincronização.")
+            save_goal_binding(web, conversation, advanced)
 
     def _prepare_web_goal_mode(self, client, conversation: str, generation: int, thread: str, enabled: bool) -> None:
         """Muda a configuração apenas após a descarga confirmada da thread afetada."""
@@ -336,20 +410,33 @@ class WebGoalExecution:
             if not epoch:
                 raise CodexProtocolError("O Codex não confirmou a identidade do processo.", kind="not_sent")
             gateway_id = slot.conversation_id
+            web = self.store.web
+            resuming = request["action"] == "resume"
             with self.store.lock:
-                self.store.web._owned(request["owner"], conversation)
-                previous = self.store.web._thread(gateway_id)
+                web._owned(request["owner"], conversation)
+                binding = goal_binding(web, gateway_id, slot.generation)
+                previous = binding["thread"] if binding else web._thread(gateway_id)
             old_goal = _read_goal(client, epoch, previous) if previous else None
             fields = _mutation_fields(request["action"], request["objective"], old_goal, request["expected"], request["confirm"])
+            if old_goal and old_goal["status"] == "active":
+                raise WebConversationError("goal_busy", "Pause a meta anterior antes de substituí-la.")
+            if resuming and (binding and binding.get("specialist")) != context.get("specialist"):
+                raise WebConversationError("goal_specialist_changed", "O especialista mudou. Recrie a meta para usar a versão atual.")
             options = context.get("web_execution", {})
-            web_context = {key: context[key] for key in ("web_project", "web_instructions") if key in context}
+            web_context = {key: context[key] for key in ("web_project", "web_instructions", "specialist") if key in context}
             project = web_context.get("web_project")
             context_args = {"project": project, "instructions": web_context.get("web_instructions"),
                             "execution_id": slot.identifier} if web_context else {}
+            if "specialist" in web_context:
+                context_args["specialist"] = context["specialist_invocation"]
+            if resuming and binding:
+                context_args["goal_binding"] = binding
             thread = self._app_web_thread(gateway_id, client, slot.generation, options.get("model", self.settings.model),
                                           goal_options=options, **context_args)
-            if previous and previous != thread:
+            if resuming and previous != thread:
                 raise WebConversationError("goal_conflict", "A thread da meta mudou. Atualize a conversa e tente de novo.")
+            if getattr(self._execution_local, "history_ceiling", None) is not None:
+                web_context["history_ceiling"] = self._execution_local.history_ceiling
             mode = self._web_collaboration(thread, False, options.get("model", self.settings.model),
                                            options.get("reasoning_effort", self.settings.effort))
             if mode is not None:
@@ -370,6 +457,14 @@ class WebGoalExecution:
                 self.app_turns[thread] = active
             if slot.cancel_requested or self.stop_event.is_set() or slot.generation != self._generation(gateway_id):
                 raise CodexProtocolError("A conversa mudou antes da ativação.", kind="not_sent")
+            with web._write():
+                prior_binding = goal_binding(web, gateway_id, slot.generation)
+                floor, last = scope(web.db, gateway_id)
+                target = {"generation": slot.generation, "thread": thread, "specialist": web_context.get("specialist"),
+                          "contract": self._execution_local.thread_contract, "floor": floor, **_goal_cursor(web, gateway_id, last)}
+                if old_goal and previous != thread and prior_binding:
+                    target["replaces"] = {key: value for key, value in prior_binding.items() if key != "replaces"}
+                save_goal_binding(web, gateway_id, target)
             try:
                 pending_rpc = True
                 response = client.request("thread/goal/set", {"threadId": thread, "origin": "user", **fields}, timeout=8, process_epoch=epoch)
@@ -383,8 +478,23 @@ class WebGoalExecution:
             except CodexProtocolError as error:
                 pending_rpc = error.kind not in ("rejected", "not_sent")
                 if not pending_rpc:
+                    with web._write():
+                        if goal_binding(web, gateway_id, slot.generation) == target:
+                            save_goal_binding(web, gateway_id, prior_binding)
                     raise
                 self._record_goal_error(conversation, WebConversationError("goal_uncertain", "A ativação da meta não foi confirmada."))
+            else:
+                if old_goal and previous != thread:
+                    # A substituição é explícita e a meta antiga já estava inativa.
+                    with web._write():
+                        if goal_binding(web, gateway_id, slot.generation) == target:
+                            target.pop("replaces", None)
+                            save_goal_binding(web, gateway_id, target)
+                    try:
+                        client.request("thread/goal/clear", {"threadId": previous, "origin": "user"}, timeout=8, process_epoch=epoch)
+                    except CodexProtocolError:
+                        self._record_goal_error(conversation, WebConversationError(
+                            "goal_uncertain", "A nova meta está registrada. A remoção da anterior, inativa, ficou sem confirmação."))
             self._wait_for_web_goal(run, pause_now=pending_rpc and run.status == "starting")
         except (WebConversationError, CodexProtocolError, DeliverySuppressed) as error:
             failure = error if isinstance(error, WebConversationError) else WebConversationError("goal_unavailable", "Não foi possível iniciar a meta no Codex.")

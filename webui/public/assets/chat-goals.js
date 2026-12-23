@@ -13,11 +13,13 @@ const resumable = new Set(['paused', 'blocked', 'usageLimited']);
 const validCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const owns = (object, key) => Object.hasOwn(object, key);
 
-export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, startConversation }) {
+export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, startConversation, specialistAccepted }) {
     const button = chat.querySelector('[data-chat-goal-open]');
     const popup = chat.querySelector('[data-chat-goal-panel]');
     const closeButton = chat.querySelector('[data-chat-goal-close]');
     const status = chat.querySelector('[data-chat-goal-feedback]');
+    const specialist = chat.querySelector('[data-chat-goal-specialist]');
+    const recreate = chat.querySelector('[data-chat-goal-recreate]');
     const retry = chat.querySelector('[data-chat-goal-retry]');
     const summary = chat.querySelector('[data-chat-goal-summary]');
     const summaryStatus = chat.querySelector('[data-chat-goal-status]');
@@ -110,6 +112,12 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
             : pending ? 'Aguardando o Codex aplicar a alteração…' : state.message
             || (snapshot && !available ? 'O Codex configurado não disponibilizou metas para esta conversa.' : ''));
         retry.hidden = !state.retry;
+        const participant = panel.proposal?.action === 'set' ? panel.proposal.target
+            : goal ? goal.specialist ?? snapshot.specialist : panel.thread.specialistDraft?.target;
+        specialist.hidden = !participant;
+        specialist.textContent = participant ? 'Responsável · ' + participant.name + ' · ' + participant.work_id : '';
+        recreate.hidden = !goal || !state.recreate || panel.mode === 'confirm';
+        recreate.disabled = !editable;
         summary.hidden = panel.mode === 'confirm' || !goal;
         summaryStatus.textContent = owns(statuses, goal?.status) ? statuses[goal.status] : 'Estado desconhecido';
         const progress = [];
@@ -138,7 +146,8 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
         confirmBack.disabled = Boolean(mutation);
         if (panel.proposal) {
             const { action, objective: proposed } = panel.proposal;
-            confirmationLabel.textContent = action === 'set' && goal ? 'Substituir a meta atual?' : labels[action] + '?';
+            confirmationLabel.textContent = action === 'set' && goal
+                ? 'Substituir a meta atual e reiniciar os contadores de tempo e tokens?' : labels[action] + '?';
             confirmationObjective.textContent = proposed ?? (action === 'clear' ? goal?.objective ?? '' : '');
             confirmationObjective.hidden = !confirmationObjective.textContent;
         }
@@ -154,7 +163,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
         objectiveInput.focus({ preventScroll: true });
     }
 
-    function propose(state, action, text = undefined) {
+    function propose(state, action, text = undefined, target = panel?.thread.specialistDraft?.target) {
         if (!panel || panel.state !== state) return;
         if (state.snapshot?.available !== true || state.snapshot.pending || state.mutation || !canEdit(panel.thread)) return;
         if (!panel.thread.id && action !== 'set') {
@@ -181,7 +190,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
             panel.dirty = true;
             if (!panel.thread.id) state.draftObjective = text;
         }
-        panel.proposal = { action, objective: text, expectedRevision: goal?.revision, from: panel.mode };
+        panel.proposal = { action, objective: text, expectedRevision: goal?.revision, from: panel.mode, target };
         if (action === 'pause' || action === 'resume') {
             void mutate();
             return;
@@ -217,6 +226,11 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
         state.retry = false;
         state.error = typeof response.error?.message === 'string' ? response.error.message
             : response.error ? 'O Codex não conseguiu aplicar a alteração.' : '';
+        if (response.error?.code === 'goal_specialist_changed') state.recreate = true;
+        if (!response.pending && state.pendingSpecialist) {
+            if (response.available && !state.error) specialistAccepted(owner, state.pendingSpecialist);
+            state.pendingSpecialist = null;
+        }
         if (owner.id && !response.pending && response.available && !state.error) delete state.draftObjective;
         if (!response.pending && state.pendingCommand) {
             if (!state.error && response.available) consumeCommand(owner, state.pendingCommand);
@@ -295,6 +309,10 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
         if (state.mutation || state.snapshot?.pending || !proposal || !canEdit(owner)) return;
         const { action, objective: text, expectedRevision } = proposal;
         const payload = { action, confirm: true };
+        if (action === 'set' && proposal.target) {
+            payload.specialist_id = proposal.target.specialist_id;
+            payload.work_id = proposal.target.work_id;
+        }
         if (typeof text === 'string') payload.objective = text;
         if (typeof expectedRevision === 'string' && /^[0-9a-f]{64}$/.test(expectedRevision)) {
             payload.expected_revision = expectedRevision;
@@ -311,6 +329,8 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
                 states.set(created, state);
             }, submit);
             state.pendingCommand = current.command;
+            state.recreate = false;
+            if (action === 'set') state.pendingSpecialist = proposal.target;
             if (panel === current) {
                 panel.proposal = undefined;
                 panel.intent = undefined;
@@ -320,7 +340,10 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
             applySnapshot(owner, state, result);
             if (!result.pending && !state.error && result.available) state.message = action === 'clear' ? 'Meta removida.' : 'Meta atualizada.';
         } catch (error) {
+            if (error.code === 'goal_specialist_changed') state.recreate = true;
             state.error = error.code === 'recording_in_progress' ? 'Conclua ou descarte a gravação antes de iniciar a meta.'
+                : error.code === 'goal_specialist_changed' ? 'As instruções mudaram. Recrie a meta para usar a versão atual.'
+                : error.code === 'specialist_unavailable' ? 'O trabalho selecionado está indisponível. Revise o catálogo.'
                 : error.code === 'goal_conflict' || error.code === 'goal_confirmation_required'
                 ? 'A meta mudou. Confira o estado atual e confirme a ação novamente.'
                 : error.code === 'goal_unavailable' ? 'O Codex não disponibilizou metas neste momento.'
@@ -346,6 +369,10 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
         else open(thread, button);
     });
     closeButton.addEventListener('click', () => close(true));
+    recreate.addEventListener('click', () => {
+        const snapshot = panel?.state.snapshot;
+        if (snapshot?.goal) propose(panel.state, 'set', snapshot.goal.objective, snapshot.goal.specialist ?? snapshot.specialist ?? null);
+    });
     retry.addEventListener('click', () => {
         if (panel) void read(panel.thread, panel.state);
     });

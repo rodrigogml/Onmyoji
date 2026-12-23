@@ -1,6 +1,8 @@
 # Especialistas nas conversas Web · escolha fixa por conversa
 
-**Proposta para avaliação · 23 de dezembro de 2026**
+**Alternativa arquivada · 23 de dezembro de 2026**
+
+A implementação adotou [especialistas por mensagem](../../onmyoji-daemon/docs/especialistas-web.md).
 
 Esta é a alternativa A. A [comparação com a escolha por mensagem](especialistas-por-mensagem.md) examina as duas opções, a separação entre identidade e papel e os limites observados no App Server.
 

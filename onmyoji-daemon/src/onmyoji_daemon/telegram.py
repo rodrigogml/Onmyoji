@@ -1368,18 +1368,30 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             raise CodexProtocolError("O destino do diretório admitido para este trabalho mudou.", kind="not_sent")
         return workspace
 
-    def _web_instruction_bundle(self, conversation: str, project: dict | None, instructions: str | None):
+    def _resolve_web_specialist(self, selection):
+        from .specialists import SpecialistCatalog
+
+        server = getattr(getattr(self, "_web_conversations", None), "server", None)
+        catalog = getattr(server, "specialists", None) or SpecialistCatalog(self.settings.root)
+        return catalog.resolve(selection["specialist_id"], selection["work_id"])
+
+    def _web_instruction_bundle(self, conversation: str, project: dict | None, instructions: str | None, *, specialist=None):
         tasks = getattr(getattr(getattr(self, "_web_conversations", None), "server", None), "tasks", None)
         task = tasks.instruction_block(conversation) if tasks is not None else None
         return compose_web(self.instructions, identity=self.identity, identity_source=self.identity_source,
-                           project=(project or {}).get("instructions"), conversation=instructions, task=task)
+                           project=(project or {}).get("instructions"), conversation=instructions, task=task, specialist=specialist)
 
     def _app_web_thread(self, conversation: str, client: CodexAppServer, generation: int, model: str,
                         *, goal_options: dict | None = None, project: dict | None = None,
                         instructions: str | None = None, execution_id: str | None = None,
-                        resume_thread: str | None = None) -> str:
-        """Retoma o vínculo Web ou cria outro se o App Server confirmar que foi removido."""
-        bundle = self._web_instruction_bundle(conversation, project, instructions)
+                        resume_thread: str | None = None, specialist=None, continuation=None, goal_binding=None) -> str:
+        """Só reutiliza uma sessão profissional quando os blocos efetivos continuam compatíveis."""
+        from .web_conversations.participant_history import scope, transfer
+        from .web_conversations.repository import WebConversationError
+
+        started_at = time.monotonic()
+        self._execution_local.history_ceiling = None
+        bundle = self._web_instruction_bundle(conversation, project, instructions, specialist=specialist)
         from .web_conversations.outbound import recent_conversation_items, web_outbound_tools
         from .agent_notification.monitor import WEB_NOTIFICATION_THREAD
 
@@ -1411,7 +1423,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if browser_config is not None:
             params["config"]["mcp_servers"] = {"onmyoji_browser": browser_config}
         if sessions:
-            sessions.configure(params, memory)
+            sessions.configure(params, memory, bundle=bundle)
         if project is not None:
             sandbox_execution = f"goal-{execution_id}" if goal_options is not None and execution_id is not None else execution_id
             policy = self._app_sandbox_policy(workspace, execution_id=sandbox_execution)
@@ -1432,16 +1444,46 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         if row is None:
             raise DeliverySuppressed("A conversa Web não pertence mais à geração selecionada.")
         previous, previous_contract = row
+        live_thread = previous
+        if goal_binding:
+            previous, previous_contract = goal_binding["thread"], goal_binding["contract"]
+        suffix = ":web-specialists-v1"
+        managed = specialist is not None or (previous_contract or "").endswith(suffix)
+        with self.database_lock:
+            if not managed and previous and not previous_contract:
+                # Um fork nativo pode ter conservado a identidade antiga.
+                managed = self.database.execute("""SELECT 1 FROM web_specialist_replies r
+                    JOIN web_conversations w ON w.id=r.conversation_id WHERE w.gateway_id=? LIMIT 1""",
+                    (conversation,)).fetchone() is not None
+            if managed or goal_binding:
+                floor, ceiling = scope(self.database, conversation)
+                self._execution_local.history_ceiling = ceiling
+        if managed:
+            # O App Server pode manter developerInstructions antigas mesmo depois de unload + resume.
+            # Não reutilizar uma revisão diferente nem incluir no hash IDs efêmeros da execução.
+            tool_revision = suffix
+            settings = [params["developerInstructions"], str(workspace), self.settings.approval, self.settings.sandbox,
+                        browser_revision, memory_revision, floor, specialist.metadata() if specialist else None,
+                        (model, goal_options.get("reasoning_effort"), goal_options.get("service_tier"))
+                        if goal_options is not None else None]
+            contract = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest() + suffix
+            self._execution_local.thread_contract = contract
+        if goal_binding and (clean or not (previous_contract or "").endswith((suffix, tool_revision))
+                             or goal_binding.get("syncing") or goal_binding.get("floor", 0) != floor
+                             or managed and previous_contract != contract):
+            raise WebConversationError("goal_specialist_changed",
+                                       "O contexto da meta mudou. Confirme a recriação para reiniciar os contadores.")
         if clean and resume_thread:
             raise DeliverySuppressed("O isolamento exige uma nova thread.")
         if resume_thread and previous != resume_thread:
             raise CodexProtocolError("A thread da execução interrompida mudou.", kind="not_sent")
         previous_contextual = bool(previous_contract and previous_contract.count(":") == 2)
         notification_thread = previous_contract == WEB_NOTIFICATION_THREAD
-        verify_context = contextual or previous_contextual
+        verify_context = managed or contextual or previous_contextual
         has_current_tools = (previous_contract or "").endswith(tool_revision)
-        migrate_tools = bool(previous and (not has_current_tools or clean))
-        if previous and (resume_thread or not migrate_tools):
+        rotate = managed and previous_contract != contract
+        migrate_tools = bool(previous and (not has_current_tools or clean or rotate))
+        if previous and ((resume_thread and not rotate) or not migrate_tools):
             try:
                 self._pause_saved_web_goal(client, conversation, generation, previous)
                 if notification_thread or verify_context and previous_contract != contract:
@@ -1451,19 +1493,25 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 if verify_context:
                     self._check_web_thread_workspace(resumed, workspace)
             except CodexProtocolError as error:
-                if resume_thread or not self._thread_is_missing(error):
+                if goal_binding or resume_thread or not self._thread_is_missing(error):
                     raise
                 self._diagnostic("thread.reset", conversation=conversation, reason="resume_missing")
             else:
-                self._bind_web_thread(conversation, generation, previous, previous_contract if migrate_tools else contract)
+                if goal_binding and previous != live_thread:
+                    self._catch_up_goal(client, conversation, goal_binding, ceiling)
+                self._bind_web_thread(conversation, generation, previous, previous_contract if migrate_tools else contract,
+                                      predecessor=live_thread if live_thread != previous else None)
                 self._remember_web_goal_mode(client, previous, goal_options is not None)
                 self._remember_web_collaboration(previous, resumed)
+                if managed:
+                    self._diagnostic("specialist.session.reused", conversation=conversation,
+                                     duration_ms=int((time.monotonic() - started_at) * 1000))
                 return previous
 
         if migrate_tools:
             self._pause_saved_web_goal(client, conversation, generation, previous)
         started = client.request("thread/start", {**params, "serviceName": "onmyoji_web",
-                                                 "dynamicTools": web_outbound_tools()})
+                                                 "dynamicTools": web_outbound_tools(history=managed)})
         if verify_context:
             self._check_web_thread_workspace(started, workspace)
         thread = started.get("thread", started)
@@ -1472,14 +1520,28 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             raise CodexProtocolError("Codex App Server não retornou uma thread Web.")
         with self.database_lock:
             seed = self.database.execute("SELECT notification FROM web_conversations WHERE gateway_id=?", (conversation,)).fetchone()
-        if not clean and (migrate_tools or seed and seed[0]):
-            items = recent_conversation_items(self.store.web, conversation)
-            if items:
-                client.request("thread/inject_items", {"threadId": identifier, "items": items})
+        items = []
+        if not clean and (managed or migrate_tools or seed and seed[0]):
+            try:
+                items = (transfer(self.store.web, conversation, origin=continuation) if managed
+                         else recent_conversation_items(self.store.web, conversation))
+                if items:
+                    client.request("thread/inject_items", {"threadId": identifier, "items": items})
+            except Exception:
+                # A sessão incompleta nunca é retomada. O descarte acompanha o ciclo da conversa.
+                with self.database_lock, self.database:
+                    self.database.execute("""INSERT OR IGNORE INTO web_tool_predecessors
+                        SELECT chat_id,? FROM conversations WHERE chat_id=? AND generation=?""",
+                        (identifier, conversation, generation))
+                raise
         self._bind_web_thread(conversation, generation, identifier, contract,
                               predecessor=previous if migrate_tools else None)
         self._remember_web_goal_mode(client, identifier, goal_options is not None)
         self._remember_web_collaboration(identifier, started)
+        if managed:
+            self._diagnostic("specialist.session.started", conversation=conversation, count=len(items),
+                             size=len(json.dumps(items, ensure_ascii=False).encode()),
+                             duration_ms=int((time.monotonic() - started_at) * 1000))
         return identifier
 
     @staticmethod
@@ -1500,6 +1562,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                 raise DeliverySuppressed("A conversa Web mudou durante a associação da thread.")
             self.database.execute("DELETE FROM learning_boundaries WHERE chat=? AND generation=?", (conversation, generation))
             if predecessor:
+                self.database.execute("DELETE FROM web_tool_predecessors WHERE gateway_id=? AND thread_id=?",
+                                      (conversation, identifier))
                 self.database.execute("INSERT OR IGNORE INTO web_tool_predecessors VALUES (?,?)",
                                       (conversation, predecessor))
 

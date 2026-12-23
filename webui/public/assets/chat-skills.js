@@ -91,7 +91,7 @@ function updateSelection(thread, text) {
     return thread.skillDraft;
 }
 
-export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
+export function bindChatSkills(chat, { input, activeThread, loadCatalogue, specialists }) {
     const panel = chat.querySelector('[data-chat-skill-panel]');
     const feedback = chat.querySelector('[data-chat-skill-feedback]');
     const options = chat.querySelector('[data-chat-skill-options]');
@@ -134,6 +134,13 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
         const item = choices[index];
         const owner = activeThread();
         if (!item || !context || context.thread !== owner || context.text !== input.value) return;
+        if (context.specialists) {
+            const mention = context;
+            dismissed = context.key;
+            hide();
+            specialists.select(mention, item);
+            return;
+        }
         const { start, end, commands: commandChoices } = context;
         const marker = commandChoices ? item.draft ?? item.name : '$' + item.name;
         const openParameters = Boolean(item.parameters && !input.value.slice(end).trim());
@@ -150,15 +157,19 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
         input.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
-    function renderChoices(items, command = false) {
+    function renderChoices(items, command = false, specialist = false) {
         choices = items;
         feedback.textContent = items.length ? '' : 'Nenhuma skill encontrada.';
         options.replaceChildren(...items.map((item, index) => {
             const option = document.createElement('div');
-            option.id = (command ? 'chat-command-option-' : 'chat-skill-option-') + index;
-            option.dataset[command ? 'chatCommandOption' : 'chatSkillOption'] = index;
+            option.id = (specialist ? 'chat-specialist-option-' : command ? 'chat-command-option-' : 'chat-skill-option-') + index;
+            option.dataset[specialist ? 'chatSpecialistOption' : command ? 'chatCommandOption' : 'chatSkillOption'] = index;
             option.setAttribute('role', 'option');
             option.setAttribute('aria-selected', 'false');
+            if (specialist) {
+                specialists.suggestion(option, item);
+                return option;
+            }
             const name = document.createElement('strong');
             name.textContent = command ? item.name : '$' + item.name;
             option.append(name);
@@ -180,6 +191,13 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
     async function show(current) {
         options.setAttribute('aria-label', current.commands ? 'Sugestões de comandos' : 'Sugestões de skills');
         panel.hidden = false;
+        if (current.specialists) {
+            options.setAttribute('aria-label', 'Sugestões de especialistas');
+            feedback.textContent = 'Consultando especialistas…';
+            const items = await specialists.suggestions(current.query);
+            if (context === current) renderChoices(items, false, true);
+            return;
+        }
         if (current.commands) {
             renderChoices(current.commands, true);
             return;
@@ -214,7 +232,8 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
             return;
         }
         const command = commandAt(input.value, input.selectionStart, chat.hasAttribute('data-chat-memory-enabled'));
-        const token = command ?? (/^\s*\/goal(?:\s|$)/iu.test(input.value) ? null : tokenAt(input.value, input.selectionStart));
+        const token = command ?? specialists?.mention(input.value, input.selectionStart)
+            ?? (/^\s*\/goal(?:\s|$)/iu.test(input.value) ? null : tokenAt(input.value, input.selectionStart));
         if (!token || (!command && updateSelection(thread, input.value).picks.some((item) => item.start === token.start && item.end === token.end))) {
             hide();
             return;
@@ -234,8 +253,8 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
     input.addEventListener('compositionend', () => { composing = false; refresh(); });
     options.addEventListener('pointerdown', (event) => event.preventDefault());
     options.addEventListener('click', (event) => {
-        const option = event.target.closest('[data-chat-skill-option], [data-chat-command-option]');
-        if (option) select(Number(option.dataset.chatSkillOption ?? option.dataset.chatCommandOption));
+        const option = event.target.closest('[data-chat-skill-option], [data-chat-command-option], [data-chat-specialist-option]');
+        if (option) select(Number(option.dataset.chatSkillOption ?? option.dataset.chatCommandOption ?? option.dataset.chatSpecialistOption));
     });
 
     function keydown(event) {
@@ -247,6 +266,8 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
         } else if (choices.length && (key === 'ArrowDown' || key === 'ArrowUp')) {
             setHighlight((selected < 0 ? (key === 'ArrowDown' ? 0 : choices.length - 1)
                 : selected + choices.length + (key === 'ArrowDown' ? 1 : -1)) % choices.length);
+        } else if (key === 'Enter' && selected < 0 && context.specialists && choices.length) {
+            select(0);
         } else if (key === 'Enter' && selected < 0 && context.rootQuery) {
             const exact = choices.findIndex((item) => item.name === context.rootQuery);
             if (exact < 0 && choices.length !== 1) return false;
@@ -270,6 +291,7 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue }) {
 
     return {
         sync, hide, keydown,
+        preserve: updateSelection,
         update(owner) {
             if (dismissed !== draftKey(owner)) dismissed = undefined;
             if (argumentPrefix && !input.value.startsWith(argumentPrefix)) argumentPrefix = undefined;

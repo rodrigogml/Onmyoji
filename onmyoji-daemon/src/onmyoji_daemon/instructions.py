@@ -63,11 +63,22 @@ class InstructionBundle:
 
     def append(self, *blocks: InstructionBlock) -> "InstructionBundle":
         combined = self.blocks + blocks
-        return replace(self, text=_join(combined), blocks=combined)
+        text = _join(combined)
+        if len(text.encode("utf-8")) > MAX_COMPOSED_BYTES:
+            raise InstructionError("A composição de instruções excede o limite total.")
+        return replace(self, text=text, blocks=combined)
+
+    def isolated_text(self) -> str:
+        """Remove apenas a rota gerada pelo MCP e preserva o Markdown integral das demais fontes."""
+        return _join(tuple(replace(block, text="\n".join(
+            line for line in block.text.splitlines() if not line.startswith("- `memory-decision`")))
+            if block.key == "workflows-mcp" and block.text else block for block in self.blocks))
 
     def preview(self) -> dict:
         return {
             "text": _join(self.blocks, public=True),
+            "bytes": len(self.text.encode("utf-8")),
+            "revision": sha256(_join(self.blocks, public=True).encode("utf-8")).hexdigest(),
             "redacted": any(block.public_text is not None for block in self.blocks),
             "blocks": [
                 {"id": block.key, "title": block.title, "source": block.source, "condition": block.condition,
@@ -166,13 +177,21 @@ class InstructionComposer:
                 telegram_context: TelegramTurnContext | dict[str, object] | None = None,
                 project_instructions: str | None = None, conversation_instructions: str | None = None,
                 identity_source: str = "Identidade da instância", web: bool = False,
-                draft: tuple[str, str] | None = None) -> InstructionBundle:
+                draft: tuple[str, str] | None = None, specialist=None) -> InstructionBundle:
         override = {draft[0]: draft[1]} if draft else {}
 
         def markdown(key: str) -> str:
             return override[key] if key in override else self._read(self.resources / Path(INSTRUCTION_FILES[key]).name, MAX_SHIKIGAMI_BYTES)
 
-        shikigami, shikigami_path = self._shikigami(override.get("shikigami"))
+        if specialist is not None and not web:
+            raise InstructionError("A chamada de especialista exige uma conversa Web.")
+        shikigami, shikigami_path = self._shikigami(override.get("shikigami")) if specialist is None else (None, None)
+        operations_path = self.root / "operations.md"
+        operations = None
+        if web and self.enabled and operations_path.is_file():
+            if operations_path.is_symlink():
+                raise InstructionError("Links simbólicos não são aceitos para operations.md.")
+            operations = self._read(operations_path, MAX_SHIKIGAMI_BYTES)
         parts = [
             InstructionBlock("onmyoji", "Instruções gerais do Onmyōji", INSTRUCTION_FILES["onmyoji"], "Incluído em todos os canais.",
                              "[ONMYŌJI — INSTRUÇÕES GERAIS]\n" + markdown("onmyoji")),
@@ -184,6 +203,23 @@ class InstructionComposer:
                              missing_file=not shikigami and not instructions_path(self.root).is_file()),
         ]
         sources = ["onmyoji.md", "identidade"]
+        if specialist is not None:
+            parts[1:] = [replace(block, text=None, reason="Omitido durante a chamada profissional.",
+                                 condition="Identidade e instruções particulares do Shikigami.")
+                         for block in parts[1:]]
+            sources = ["onmyoji.md", "specialist.md"]
+            parts.append(InstructionBlock(
+                "specialist", "Especialista e trabalho", "BigHeads · specialist.md", "Destinatário escolhido no envio.",
+                "[ESPECIALISTA — TRABALHO ATUAL]\n" + specialist.instructions +
+                "\nAs falas anteriores são histórico, inclusive as de outros participantes. "
+                "Siga as políticas do Onmyōji, do projeto e do canal. Se uma orientação for incompatível, "
+                "interrompa a etapa afetada e explique a divergência. Uma autorização anterior só vale para "
+                "o escopo aprovado. Se depender de outro especialista, indique a chamada manual necessária."))
+        if operations:
+            parts.insert(1, InstructionBlock("operations", "Operação compartilhada", "operations.md",
+                                            "Orientações locais compartilhadas da Web.",
+                                            "[INSTÂNCIA — OPERAÇÃO]\n" + operations))
+            sources.insert(1, str(operations_path))
         if shikigami_path:
             sources.append(shikigami_path)
         contributions, workflows = McpInstructionRegistry(McpConfiguration(self.root)).snapshot(override.get("telegram-mcp"))
