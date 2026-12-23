@@ -172,7 +172,7 @@ Workflows fornecidos por serviços MCP, como memória e autoria de schemas Data 
 | [Revisão de arquivos](onmyoji-daemon/docs/file-review.md) | Compara um arquivo original com uma proposta `.proposed.md`, permite incorporar ou ignorar alterações por bloco, editar o resultado e aplicar o conteúdo aprovado por meio de uma Mini App. |
 | [Spotify](onmyoji-daemon/docs/mcp-spotify.md) | Consulta o catálogo e gerencia biblioteca, playlists, seguimento e reprodução. |
 | [SSH](onmyoji-daemon/docs/mcp-ssh.md) | Executa comandos remotos e transfere arquivos por SFTP, com autenticação por senha ou chave privada. |
-| [Telegram](onmyoji-daemon/docs/mcp-telegram.md) | Consulta destinos registrados e envia mensagens e arquivos por meio do Gateway Telegram. |
+| [Telegram](onmyoji-daemon/docs/mcp-telegram.md) | Consulta destinos registrados e envia mensagens e arquivos pelo canal Telegram do Gateway de Conversas. |
 | [Todoist](onmyoji-daemon/docs/mcp-todoist.md) | Consulta e gerencia tarefas, projetos, seções, etiquetas, comentários e lembretes, além de operações de sincronização e arquivos. |
 | [Workflows](onmyoji-daemon/docs/mcp-workflows.md) | Entrega ao agente os procedimentos completos dos serviços ativos, sob demanda e conforme os gatilhos das instruções. |
 
