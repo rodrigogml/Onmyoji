@@ -281,9 +281,9 @@ Em **Configurações › Geral › Especialistas**, abra **Catálogo de Especial
 
 Em um chat novo ou existente, clique no ícone de **Especialistas** ao lado de Projeto ou digite `@` e parte do nome. Escolha o cartão, confira o trabalho e o prompt e use **Usar trabalho**. O retrato no compositor indica quem receberá o próximo pedido. A caixa continua editável.
 
-Depois do envio, a seleção volta ao Shikigami. Marque **Manter selecionado** para uma sequência de mensagens ou use **Continuar com…** em uma resposta para retomar uma decisão específica. Ambas as ações dispensam a reinserção automática do prompt.
+O especialista e o trabalho continuam selecionados para os próximos envios naquela conversa. O prompt padrão aparece uma vez. Clique no retrato para trocar o especialista, mudar o trabalho, inserir o prompt de novo ou escolher **Remover especialista** e voltar ao Shikigami.
 
-O retrato sobre o ícone da conversa identifica quem deu a última resposta. O filtro de participantes considera todas as respostas da conversa, inclusive as de pacotes removidos.
+Cada resposta mostra o retrato de quem a produziu. O título e a lista preservam a identidade da conversa e do projeto. O filtro de participantes considera todas as respostas da conversa, inclusive as de pacotes removidos.
 
 ## Usar skills e metas em Conversas
 

@@ -2,7 +2,7 @@
 
 **Estudo de viabilidade · 23 de dezembro de 2026 · Decisão adotada · [Especialista por mensagem](../../onmyoji-daemon/docs/especialistas-web.md)**
 
-Recomendo escolher o destinatário **por envio**. Um chat pode reunir o pedido, a produção, a revisão e a decisão final. Para um trabalho longo, a pessoa pode manter o especialista selecionado no compositor ou continuar a partir de uma resposta dele. A escolha permanece visível e reversível.
+Recomendo escolher o destinatário **por envio**. Um chat pode reunir o pedido, a produção, a revisão e a decisão final. O compositor mantém a escolha até a pessoa trocar ou remover o especialista. A escolha permanece visível e reversível.
 
 A [proposta de especialista fixo](especialistas-web.md) continua útil para entrevistas, diagnósticos e projetos que exigem um interlocutor exclusivo. As duas alternativas compartilham o catálogo BigHeads, o projeto e a atualização das instruções a partir das pastas configuradas.
 
@@ -18,7 +18,7 @@ Imagine a documentação da API de uma loja. A pessoa já discutiu as operaçõe
 | Delimitar o pedido | Akuma | Decisão de começar pelas rotas de pedidos. |
 | Conferir o YAML | Documentador de APIs REST · `review-openapi` | Parecer, divergências e pedido de autorização para corrigir. |
 | Analisar uma consequência | SDD Implementation Analyze · `change-impact` | Avaliação de impacto em leitura, com o recorte e os insumos pertinentes. |
-| Voltar ao parecer | **Continuar com Documentador de APIs REST** no parecer original | Resposta à solicitação específica, com autorização limitada às correções indicadas. |
+| Voltar ao parecer | Selecionar novamente Documentador de APIs REST · `review-openapi` e indicar o parecer | Resposta à solicitação específica, com autorização limitada às correções indicadas. |
 | Resumir as pendências | Akuma | Síntese do que foi analisado, aprovado e efetivamente alterado. |
 
 No modelo fixo, seriam necessárias outras conversas e a transferência dos resultados entre elas. A separação favorece uma revisão independente se o revisor receber apenas as evidências necessárias. No modelo por mensagem, a sequência fica no mesmo histórico. A exposição dos argumentos anteriores pode influenciar o revisor. Para uma segunda opinião independente, iniciar outro chat e selecionar os insumos.
@@ -29,7 +29,7 @@ No modelo fixo, seriam necessárias outras conversas e a transferência dos resu
 | --- | --- | --- |
 | Unidade de escolha | Uma conversa, com ou sem especialista. | Uma chamada inicial ou uma continuação identificada. |
 | Uso em conversas existentes | Exige abrir outro chat para chamar alguém diferente. | Aceita chamadas em qualquer conversa Web que permita enviar mensagens. |
-| Trabalho longo | Mantém o interlocutor com pouco esforço. | Precisa de uma ação de continuidade ou seleção persistente visível. |
+| Trabalho longo | Mantém o interlocutor com pouco esforço. | Mantém o especialista e o trabalho selecionados até a troca ou remoção. |
 | Trabalho multidisciplinar | Requer compartilhar decisões e arquivos entre chats. | Reúne entregas e decisões em sequência, com autoria por resposta. |
 | Continuidade técnica | Reaproveita a sessão enquanto o contrato for compatível. | Alternar papéis pode exigir reconstruir contexto, com custo de tempo e tokens. |
 | Risco de instruções residuais | Aparece quando mudam instruções ou referências. | Também aparece em cada troca de interlocutor, inclusive ao voltar ao Akuma. |
@@ -39,7 +39,7 @@ No modelo fixo, seriam necessárias outras conversas e a transferência dos resu
 | Complexidade | Menor na interface, fila e retomada. | Maior na fila, respostas vinculadas, histórico, memória e troca de sessão. |
 | Evolução | Boa para canais dedicados. | Boa para colaboração sequencial e futuras chamadas entre especialistas. |
 
-**Critério de escolha.** Se a prioridade for preservar sempre o mesmo interlocutor e trabalhar por muitas rodadas seguidas, A é a opção mais simples. Para usar especialistas dentro de conversas já abertas e alternar produção, crítica e síntese, B atende diretamente ao objetivo. Não há necessidade de manter dois sistemas de execução. Em B, **Manter selecionado** reproduz a conveniência de A, mas continua permitindo a troca. Um bloqueio irrevogável teria de ser uma política adicional se houver demanda real.
+**Critério de escolha.** Se a prioridade for preservar sempre o mesmo interlocutor e trabalhar por muitas rodadas seguidas, A é a opção mais simples. Para usar especialistas dentro de conversas já abertas e alternar produção, crítica e síntese, B atende diretamente ao objetivo. Não há necessidade de manter dois sistemas de execução. Em B, a seleção permanece ativa por padrão, com possibilidade de troca. Um bloqueio irrevogável teria de ser uma política adicional se houver demanda real.
 
 ## O que o App Server efetivamente entregou
 
@@ -71,9 +71,9 @@ Em Windows com `codex-cli 0.179.0`, o estudo utilizou o App Server local real, o
 
 1. O botão **Especialistas** fica à direita de Projeto no compositor novo e permanece disponível em conversas abertas. Digitar `@` no início de uma palavra abre os mesmos cartões filtrados por nome ou ID, com acesso às categorias e tipos de trabalho. Integrar ao [controle de comandos e skills](../../webui/public/assets/chat-skills.js), respeitando teclado, toque, acentos, Escape, endereços de e-mail e trechos de código.
 2. Escolher o cartão abre os trabalhos e a prévia do prompt. A confirmação remove apenas o trecho de busca `@...` que continua válido e acrescenta o prompt ao fim do texto, com quebra de linha quando necessária. Cancelar preserva texto e seleção. Digitar, colar ou receber uma menção não autoriza uma chamada.
-3. O botão recebe o retrato. Nome e trabalho ficam visíveis e acessíveis. Um envio admite um único destinatário. Outra escolha oferece trocar. Remover volta ao Akuma. Preservar texto manual, anexos, voz e skills. Oferecer substituir ou retirar o trecho gerado se ainda estiver intacto. Quando editado, conservar o trecho e avisar para evitar pedidos contraditórios.
-4. Por padrão a seleção vale para o próximo envio confirmado. Se falhar, restaurar o mesmo destino. **Manter selecionado** vale para o compositor daquela conversa até remover ou trocar. Nunca inserir o prompt automaticamente a cada mensagem. Guardar a escolha junto ao rascunho, separada por conta e conversa ou projeto.
-5. **Continuar com…** em uma resposta seleciona o mesmo especialista e trabalho, aponta para a resposta de origem e dispensa novo prompt padrão. Se outra sessão assumir, reapresentar a solicitação original, as entradas relevantes e a resposta da pessoa, como prevê o BigHeads para `needs_creator`. Um “sim” solto não deve ser interpretado como aprovação de uma proposta anterior de outro agente.
+3. O botão recebe o retrato. A dica do botão e o nome acessível identificam o especialista e o trabalho. Um envio admite um único destinatário. Outra escolha oferece trocar. Remover volta ao Akuma. Preservar texto manual, anexos, voz e skills. Oferecer substituir ou retirar o trecho gerado se ainda estiver intacto. Quando editado, conservar o trecho e avisar para evitar pedidos contraditórios.
+4. Manter o especialista e o trabalho daquela conversa até a pessoa remover ou trocar. Nunca inserir o prompt automaticamente a cada mensagem. Guardar a escolha junto ao rascunho, separada por conta e conversa ou projeto.
+5. Para retomar uma decisão, indicar a proposta e os insumos pertinentes. Se outra sessão assumir, reapresentar a solicitação original, as entradas relevantes e a resposta da pessoa, como prevê o BigHeads para `needs_creator`. Um “sim” solto não deve ser interpretado como aprovação de uma proposta anterior de outro agente.
 
 Para formulários e perguntas interativas, o servidor obtém o destinatário da mensagem de origem. Se o trabalho tiver mudado desde o pedido de aprovação, revalidar a proposta e o alcance da autorização antes de agir. Uma alteração que muda os efeitos exige nova decisão.
 
@@ -81,7 +81,7 @@ Para formulários e perguntas interativas, o servidor obtém o destinatário da 
 
 - Acrescentar ao envio de mensagem o par opcional `specialist_id` e `work_id`. Uma continuação informa o ID da resposta de origem, validado na mesma conversa e conta. O servidor resolve o par e rejeita divergências. Ausência de seleção em envio comum chama o Shikigami. Incluir o destino e a continuação na identidade de cada tentativa de envio.
 - Gravar a escolha no contexto de entrada e o autor efetivo na execução. Projetar nome usado, ID, trabalho e versão informativa nas mensagens. Usar o retrato atual pelo ID, com iniciais se indisponível. Não guardar cópias executáveis antigas. Manter `role=assistant` e diferenciar as autorias em parciais, resposta final, log, mídia, exportação e ramificação. Uma falha de infraestrutura deve ser identificada como tal.
-- Exibir **Para [especialista]** no pedido e na fila. Na resposta, substituir o nome e retrato do Akuma pelos do especialista. Na lista, filtrar por quem participou com consulta antes da paginação. Manter o ícone do projeto ou da conversa. Um eventual sobreícone indica somente a última resposta, sem definir o próximo destinatário.
+- Exibir **Para [especialista]** no pedido e na fila. Na resposta, substituir o nome e retrato do Akuma pelos do especialista. Na lista, filtrar por quem participou com consulta antes da paginação. Manter o ícone do projeto ou da conversa. O retrato aparece no compositor e nas respostas do respectivo autor.
 - O [Gateway agrupa envios compatíveis](../../onmyoji-daemon/src/onmyoji_daemon/web_conversations/repository.py). Separar cada chamada especializada, inclusive duas consecutivas para o mesmo trabalho. Ao editar a fila, preservar o rascunho de outro destinatário separadamente. **Direcionar** só pode acrescentar dados ao mesmo turno e trabalho, após nova verificação no despacho. Troca de papel inicia outra execução.
 - Se o pacote desaparecer ou ficar ambíguo, manter o pedido e mostrar o motivo. Pausar a fila afetada para preservar a ordem e oferecer **Tentar novamente**, **Editar** e **Descartar**. Nenhum outro agente assume silenciosamente. Desativar o recurso impede chamadas especializadas futuras e conserva o histórico.
 - A meta possui destinatário próprio, confirmado ao iniciá-la. As continuações automáticas e os direcionamentos mantêm o papel da ativação. Uma retomada pelo Gateway revalida os arquivos. Para trocar de agente, pausar a meta e iniciar outra chamada. Manter o controle de pausa e o cancelamento disponíveis mesmo se o pacote falhar.

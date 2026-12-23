@@ -13,7 +13,7 @@ const resumable = new Set(['paused', 'blocked', 'usageLimited']);
 const validCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const owns = (object, key) => Object.hasOwn(object, key);
 
-export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, startConversation, specialistAccepted }) {
+export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, startConversation }) {
     const button = chat.querySelector('[data-chat-goal-open]');
     const popup = chat.querySelector('[data-chat-goal-panel]');
     const closeButton = chat.querySelector('[data-chat-goal-close]');
@@ -227,10 +227,6 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
         state.error = typeof response.error?.message === 'string' ? response.error.message
             : response.error ? 'O Codex não conseguiu aplicar a alteração.' : '';
         if (response.error?.code === 'goal_specialist_changed') state.recreate = true;
-        if (!response.pending && state.pendingSpecialist) {
-            if (response.available && !state.error) specialistAccepted(owner, state.pendingSpecialist);
-            state.pendingSpecialist = null;
-        }
         if (owner.id && !response.pending && response.available && !state.error) delete state.draftObjective;
         if (!response.pending && state.pendingCommand) {
             if (!state.error && response.available) consumeCommand(owner, state.pendingCommand);
@@ -330,7 +326,6 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
             }, submit);
             state.pendingCommand = current.command;
             state.recreate = false;
-            if (action === 'set') state.pendingSpecialist = proposal.target;
             if (panel === current) {
                 panel.proposal = undefined;
                 panel.intent = undefined;

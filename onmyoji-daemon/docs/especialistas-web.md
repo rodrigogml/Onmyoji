@@ -1,6 +1,6 @@
 # Especialistas do BigHeads nas conversas Web
 
-O operador escolhe um especialista e um trabalho por envio. A conversa reúne as contribuições de vários participantes. O projeto continua definindo o diretório de trabalho e suas convenções. A decisão de produto está no [estudo das alternativas](../../docs/draft/especialistas-por-mensagem.md).
+O operador escolhe um especialista e um trabalho no compositor. Cada envio usa a seleção atual daquela conversa. A conversa reúne as contribuições de vários participantes. O projeto continua definindo o diretório de trabalho e suas convenções. A decisão de produto está no [estudo das alternativas](../../docs/draft/especialistas-por-mensagem.md).
 
 ## Habilitar o catálogo
 
@@ -20,11 +20,13 @@ As preferências ficam em [specialists.toml](../../docs/state-layout.md) no dire
 1. Selecione o projeto, se necessário. Abra **Especialistas** ou digite `@api` na caixa de mensagem.
 2. Escolha o especialista, filtre os trabalhos e confira a prévia. A confirmação acrescenta o prompt ao fim do rascunho, com uma quebra de linha quando necessária. A pesquisa por menção remove somente o trecho correspondente.
 3. Edite as entradas e envie. `workflow.project_root` sugere `.` no diretório efetivo e os outros parâmetros sem valor recebem `NULL`. Uma entrada obrigatória pode ser esclarecida em linguagem natural.
-4. Para responder a um parecer, escolha **Continuar com…** na resposta correspondente. Para uma entrevista, use **Manter selecionado**. Ao trocar ou remover um especialista, confira o trecho gerado. Um trecho editado permanece no rascunho.
+4. Continue escrevendo para o mesmo especialista. O prompt inicial só volta a aparecer se você escolher outro trabalho ou solicitar a reinserção. Clique no retrato para trocar de especialista ou trabalho. Escolha **Remover especialista** para voltar ao Shikigami. Um trecho editado permanece no rascunho.
 
 A lista de conversas sinaliza a ativação antes da leitura completa do catálogo. O botão e o `@` ficam disponíveis enquanto os cartões carregam. Se a consulta falhar, use **Tentar novamente** na galeria ou nas sugestões sem descartar o rascunho.
 
-O participante selecionado aparece no compositor e na fila. Após o aceite, a seleção volta ao Shikigami por padrão. Cada resposta guarda nome, identificação, trabalho, versão e revisão usados na execução. O retrato acompanha o pacote atual. As iniciais identificam autores indisponíveis. A lista de chats filtra pela participação histórica antes de paginar.
+O navegador guarda a seleção junto ao rascunho de cada conta e conversa, mesmo após um envio que limpa o texto. Alternar entre conversas ou recarregar a página recupera a escolha local. Uma conversa nova começa sem especialista. O histórico de autoria nunca seleciona um destinatário automaticamente.
+
+A fila mantém o destino de cada pedido. Recuperar uma mensagem de outro destinatário exige confirmar a troca antes de alterar o rascunho ou retirar a mensagem da fila. O título e a lista mantêm os ícones originais. Cada resposta guarda nome, identificação, trabalho, versão e revisão usados na execução. O retrato acompanha o pacote atual. As iniciais identificam autores indisponíveis. A lista de chats filtra pela participação histórica antes de paginar.
 
 Uma chamada representa um único turno. **Direcionar** exige destinatário, trabalho e configuração compatíveis com a atividade corrente. Uma resposta a formulário herda o autor de origem. Uma aprovação vale para a ação e o escopo discutidos. Mudanças de efeito requerem nova decisão.
 
@@ -62,7 +64,7 @@ Ao entrar ou sair do modo Isolado, o Gateway registra uma fronteira durável. As
 | `GET /api/specialists`, `/{id}` e `/{id}/profile` | Galeria, trabalhos e imagem de perfil |
 | `POST /api/conversations/{id}/messages` | Par opcional `specialist_id` e `work_id`, ou `continue_from_message_id` |
 | `POST /api/conversations/{id}/messages?goal=1` | A ação `set` aceita o par de IDs |
-| `GET /api/conversations` | Filtros alternativos `specialist_id` e `has_specialist`, participantes e último autor |
+| `GET /api/conversations` | Filtros alternativos `specialist_id` e `has_specialist`, participantes e ativação do catálogo |
 
 O Gateway valida a identidade e o escopo antes da resolução. O registro de entrada conserva o destino escolhido. O esquema 40 do SQLite acrescenta autoria por resposta e estado de continuidade por conversa. A identificação da tentativa considera o destino e a continuação. Reenviar a mesma tentativa depois de editar o catálogo recupera o recibo original. Instruções profissionais, caminhos e permissões são determinados no servidor.
 

@@ -185,28 +185,7 @@
     text-overflow: ellipsis;
 }
 
-.chat-thread-avatar, .specialist-header-icon, [data-specialist-open] { position: relative; }
-.specialist-header-icon { display: grid; color: var(--primary); }
-.specialist-header-icon svg { display: block; width: 2rem; height: 2rem; }
-
-[data-specialist-overlay] {
-    position: absolute;
-    inset: auto -.22rem -.1rem auto;
-    width: 1.4rem;
-    border: 2px solid var(--surface);
-    font-size: .63rem;
-}
-
 .chat-message-meta, .chat-activity-turn summary { overflow-wrap: anywhere; }
-.chat-message-actions:has(.specialist-continue) { max-width: calc(100% - 1.1rem); }
-.chat-message-actions:has(.specialist-continue) .chat-message-action { flex: none; }
-.chat-message-actions .specialist-continue {
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: .8rem;
-}
 
 [data-specialist-icon] { display: grid; }
 [data-specialist-icon] .specialist-portrait { width: 1.7rem; font-size: .78rem; }
@@ -222,16 +201,6 @@
 
 .chat-composer:has([data-specialist-unavailable]) .specialist-destination { color: var(--danger-text); }
 .chat-composer-state:has(.chat-queued:not([hidden])) [data-specialist-running] { max-width: 45%; }
-[data-specialist-pinned]::after {
-    content: '';
-    position: absolute;
-    inset: -.2rem -.2rem auto auto;
-    width: .5rem;
-    height: .5rem;
-    background: var(--primary);
-    border: 2px solid var(--surface);
-    border-radius: 50%;
-}
 
 @container chat-canvas (max-width: 60rem) {
     .specialist-destination:not(:empty) { display: block; }

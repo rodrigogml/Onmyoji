@@ -243,9 +243,6 @@ if ($chatLive ?? false) :
                 <?= $chatIcon('back') ?>
                 <span class="chat-new-conversation-menu-icon"><?= $chatIcon('menu') ?></span>
             </button>
-            <span class="specialist-header-icon" data-specialist-header hidden>
-                <span data-specialist-conversation-icon><?= $chatIcon('chat') ?></span>
-            </span>
             <div class="chat-conversation-title">
                 <h1 id="chat-current-title" data-chat-title>Conversas</h1>
                 <p class="chat-project-context" data-chat-project-context hidden>

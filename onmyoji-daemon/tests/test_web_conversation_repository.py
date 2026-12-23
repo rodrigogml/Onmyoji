@@ -1088,7 +1088,12 @@ def test_specialist_response_records_actual_revision_and_filters_even_after_an_o
     assert store.web_record_activity(execution, "comment", kind="commentary", text="Revisando")
     assert store.web_message(OWNER, chat, message["id"])["activity"][0]["specialist"] == actual
     store.save_terminal_output(execution, "completed", "Revisado", "item", "text", False)
-    assert store.web_catalog(OWNER, specialist_id="writer")["conversations"][0]["last_specialist"] == actual
+    filtered = store.web_catalog(OWNER, specialist_id="writer")["conversations"]
+    assert [item["id"] for item in filtered] == [chat]
+    history = store.web_history(OWNER, chat)
+    assert "last_specialist" not in filtered[0] and "last_specialist" not in history["conversation"]
+    assert filtered[0]["last_reply_sequence"] == history["messages"][-1]["sequence"]
+    assert history["messages"][-1]["specialist"] == actual
     store.web_submit(OWNER, chat, "e" * 24, "Normal")
     assert "specialist" not in finish_specialist_turn(store, chat, "turn-2")
     assert store.web_history(OWNER, chat)["messages"][1]["specialist"] == actual

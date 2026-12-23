@@ -11,7 +11,6 @@ declare(strict_types=1);
         <section data-specialist-current hidden>
             <div class="specialist-bio" data-specialist-bio></div>
             <p data-specialist-current-work></p>
-            <label class="specialist-check"><input type="checkbox" data-specialist-keep>Manter selecionado nesta conversa</label>
             <div class="specialist-actions">
                 <button type="button" class="primary-button secondary-button" data-specialist-switch>Trocar especialista</button>
                 <button type="button" class="primary-button secondary-button" data-specialist-switch-work>Escolher outro trabalho</button>
@@ -38,6 +37,9 @@ declare(strict_types=1);
                 <pre tabindex="0" data-specialist-prompt></pre>
                 <p data-specialist-missing></p>
             </div>
+        </section>
+        <section data-specialist-recover hidden>
+            <p data-specialist-recover-description></p>
         </section>
         <section data-specialist-confirm-remove hidden>
             <p>O próximo envio será feito para <?= $escape($brandName) ?>.</p>

@@ -29,9 +29,9 @@ export function specialistFields(thread) {
 
 export function afterSpecialistSend(thread) {
     const state = thread.specialistDraft;
-    if (!state?.keep || !state.target) return null;
+    if (!state?.target) return null;
     const {specialist_id, work_id, name} = state.target;
-    return {keep: true, target: {specialist_id, work_id, name}};
+    return {target: {specialist_id, work_id, name}};
 }
 
 export function specialistMention(text, caret) {
@@ -48,7 +48,7 @@ export function updateSpecialistPrompt(thread, text) {
     const state = thread.specialistDraft;
     if (!state || thread.draft === text) return;
     if (!text) {
-        thread.specialistDraft = state.target ? {target: state.target, keep: state.keep} : null;
+        thread.specialistDraft = state.target ? {target: state.target} : null;
         return;
     }
     if (!state.block || state.edited) return;
@@ -62,7 +62,7 @@ export function updateSpecialistPrompt(thread, text) {
     }
 }
 
-export function bindChatSpecialists(chat, {input, request, activeThread, changeFilter, changed, profilesChanged, preserveSkills, refreshMention, alert}) {
+export function bindChatSpecialists(chat, {input, request, activeThread, changeFilter, changed, profilesChanged, preserveSkills, refreshMention}) {
     const find = key => chat.querySelector('[data-specialist-' + key + ']');
     const button = find('open');
     const dialog = find('dialog');
@@ -72,15 +72,13 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
     destination.setAttribute('role', 'status');
     input.before(destination);
     const filter = find('filter');
-    const header = find('header');
     const search = find('search');
     const type = find('type');
     const cards = find('cards');
-    const keep = find('keep');
     const clean = find('clean');
     const apply = find('apply');
     const warning = find('warning');
-    const sections = ['current', 'gallery', 'works', 'confirm-remove'];
+    const sections = ['current', 'gallery', 'works', 'confirm-remove', 'recover'];
     let people = [];
     let enabled = false;
     let loaded = false;
@@ -119,20 +117,6 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         return person ? [person.specialist_id, person.name, lookup(person)?.profile_revision, loaded].join('|') : '';
     }
 
-    function overlay(container, person) {
-        const prev = container.querySelector('[data-specialist-overlay]');
-        if (prev?.dataset.specialistOverlay === key(person)) return;
-        prev?.remove();
-        if (!person) return;
-        const badge = portrait(person);
-        badge.dataset.specialistOverlay = key(person);
-        badge.title = 'Última resposta de ' + person.name;
-        badge.removeAttribute('aria-hidden');
-        badge.setAttribute('aria-label', badge.title);
-        badge.setAttribute('role', 'img');
-        container.append(badge);
-    }
-
     function sync(thread) {
         if (panel && panel.owner !== thread) dialog.close();
         const state = thread.specialistDraft;
@@ -145,22 +129,13 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         const label = target ? (unavailable ? 'Indisponível · ' : '') + name + ' · ' + target.work_id : 'Especialistas';
         const notification = target ? (target.continue_from_message_id ? 'Continuar com ' : 'Para ') + label : '';
         if (destination.textContent !== notification) destination.textContent = notification;
-        button.title = label + (target?.continue_from_message_id ? ' · Continuação' : '') + (state?.keep ? ' · Manter selecionado' : '');
+        button.title = label + (target?.continue_from_message_id ? ' · Continuação' : '');
         button.setAttribute('aria-label', button.title);
         button.toggleAttribute('data-specialist-unavailable', Boolean(unavailable));
         button.toggleAttribute('data-specialist-selected', Boolean(target));
-        button.toggleAttribute('data-specialist-pinned', Boolean(state?.keep));
         if (icon.dataset.key !== key(target)) {
             icon.dataset.key = key(target);
             icon.replaceChildren(target ? portrait(target) : defaultIcon);
-        }
-        const last = thread.record.last_specialist;
-        header.hidden = !last;
-        if (last) {
-            const source = thread.control.querySelector('[data-chat-thread-project-icon]:not([hidden]) svg, [data-chat-thread-email-icon]:not([hidden]) svg, [data-chat-thread-default-icon]:not([hidden]) svg');
-            const holder = find('conversation-icon');
-            if (source && !source.isEqualNode(holder.firstElementChild)) holder.replaceChildren(source.cloneNode(true));
-            overlay(header, last);
         }
         find('filter-label').hidden = !enabled && !filter.value && filter.options.length === 3;
     }
@@ -246,7 +221,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         panel.stage = name;
         find('heading').textContent = label;
         sections.forEach(section => { find(section).hidden = section !== name; });
-        find('back').hidden = name === 'current' || (name === 'gallery' && !panel.manage);
+        find('back').hidden = name === 'current' || name === 'recover' || (name === 'gallery' && !panel.manage);
         find('clean-option').hidden = true;
         apply.hidden = !confirm;
         apply.disabled = false;
@@ -279,7 +254,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
     }
 
     function current() {
-        stage('current', 'Especialista selecionado', 'Concluir');
+        stage('current', 'Especialista selecionado');
         const {target} = panel.owner.specialistDraft;
         const person = lookup(target);
         const work = person?.works.find(item => item.work_id === target.work_id);
@@ -289,7 +264,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         find('switch-work').disabled = !person;
         find('reinsert').disabled = !work;
         if (!work || !enabled) warn('O trabalho está indisponível. Troque ou remova a seleção para enviar a outro destinatário.');
-        keep.focus();
+        find(enabled ? 'switch' : 'remove').focus();
     }
 
     function showWorks(person, works) {
@@ -325,7 +300,6 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         const owner = activeThread();
         const context = {owner, text: input.value, mention, manage: !mention && Boolean(owner.specialistDraft?.target)};
         panel = context;
-        keep.checked = Boolean(owner.specialistDraft?.keep);
         stage('gallery', 'Especialistas');
         cards.replaceChildren();
         find('categories').replaceChildren();
@@ -357,14 +331,14 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
 
     function confirm() {
         const {owner, text, mention, stage: mode, work, person} = panel;
-        if (owner !== activeThread() || text !== input.value || input.readOnly) {
+        if (owner !== activeThread() || text !== input.value || (input.readOnly && mode !== 'recover')) {
             warn('O rascunho mudou. Cancele e abra os especialistas de novo.');
             return;
         }
         const state = owner.specialistDraft;
-        if (mode === 'current') {
+        if (mode === 'recover') {
+            panel.confirmed = true;
             dialog.close();
-            setSelection(owner, {...state, keep:keep.checked});
             return;
         }
         const remove = mode === 'confirm-remove';
@@ -387,19 +361,24 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         }
         for (const step of changes) preserveSkills(owner, step);
         const target = remove ? null : {specialist_id: person.specialist_id, name: person.name, work_id: work.work_id};
-        const next = target ? {target, keep: keep.checked, block, start:value.length, retained} : retained ? {retained:true} : null;
+        const next = target ? {target, block, start:value.length, retained} : retained ? {retained:true} : null;
         dialog.close();
         setSelection(owner, next, value + block);
     }
 
-    function resume(item) {
-        const owner = activeThread();
-        if (input.disabled || input.readOnly || owner.record.archived) return;
-        const state = owner.specialistDraft;
-        const target = {...item.specialist, continue_from_message_id:item.id};
-        if (state?.block) alert(owner, 'O texto do rascunho foi mantido. Revise o pedido antes de continuar com ' + target.name + '.');
-        setSelection(owner, {target, keep: Boolean(state?.keep), retained: Boolean(state?.block || state?.retained)});
-        void load(true);
+    function confirmRecovery(owner, target) {
+        const selected = owner.specialistDraft?.target;
+        if (selected?.specialist_id === target?.specialist_id && selected?.work_id === target?.work_id) return true;
+        if (owner !== activeThread() || dialog.open) return false;
+        const context = {owner, text: input.value, confirmed: false};
+        panel = context;
+        stage('recover', 'Trocar destinatário?', 'Trocar e recuperar');
+        const name = target ? target.name + ' · ' + target.work_id : chat.dataset.chatAgent;
+        find('recover-description').textContent = 'Ao recuperar esta mensagem, você seleciona ' + name
+            + ' para os próximos envios nesta conversa.';
+        dialog.showModal();
+        find('close').focus();
+        return new Promise(resolve => dialog.addEventListener('close', () => resolve(context.confirmed), {once:true}));
     }
 
     button.onclick = () => void open();
@@ -440,7 +419,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
     };
 
     return {
-        sync, load, activate,
+        sync, load, activate, confirmRecovery,
         close() { if (dialog.open) dialog.close(); },
         get filtering() { return Boolean(filter.value); },
         addFilters(params) {
@@ -469,8 +448,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
             else option.append(...bio(item, item.works.length));
         },
         select(mention, item) { void open(mention, item.gallery ? null : item); },
-        threadIcon(thread) { overlay(thread.row.querySelector('.chat-thread-avatar'), thread.record.last_specialist); },
-        author(entry, item, archived) {
+        author(entry, item) {
             const person = item.specialist;
             if (!person) return;
             const assistant = item.role === 'assistant';
@@ -482,12 +460,6 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
             const byline = entry.node.querySelector('.chat-message-meta strong');
             const text = (assistant ? '' : 'Você → ') + person.name + ' · ' + person.work_id;
             if (byline.textContent !== text) byline.textContent = text;
-            if (!assistant || item.intermediate || item.state !== 'completed') return;
-            if (!entry.continueWith) {
-                entry.continueWith = action('Continuar com ' + person.name, () => resume(entry.item), 'chat-message-retry specialist-continue');
-                entry.node.querySelector('.chat-message-actions').append(entry.continueWith);
-            }
-            entry.continueWith.hidden = Boolean(archived);
         },
         activity(node, person) {
             if (!person) return;

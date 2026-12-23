@@ -302,15 +302,13 @@ export function initializeChat(chat) {
             if (!thread.id) saveSelection(closedSelection);
         },
         profilesChanged() {
-            for (const thread of conversations.values()) specialists.threadIcon(thread);
             if (!active) return;
             for (const entry of active.messageNodes.values()) {
                 if (!entry.item?.specialist) continue;
-                specialists.author(entry, entry.item, active.record.archived);
+                specialists.author(entry, entry.item);
                 if (entry.comments) specialists.activity(entry.comments.node, entry.item.specialist);
             }
         },
-        alert: (thread, text) => setSendFeedback(thread, text, 'specialist', 'warning'),
     });
     const skills = bindChatSkills(chat, {
         input, activeThread: composerThread, specialists,
@@ -342,13 +340,6 @@ export function initializeChat(chat) {
     });
     const goals = bindChatGoals(chat, {
         input, request, endpoint,
-        specialistAccepted(thread, target) {
-            if (target !== thread.specialistDraft?.target) return;
-            const state = afterSpecialistSend(thread);
-            thread.specialistDraft = thread.specialistDraft?.block ? {...state, retained:true} : state;
-            setDraft(thread, thread.draft);
-            syncControls();
-        },
         async startConversation(draft, adopt, submit) {
             if (attachments.busy(draft)) throw new RequestError(409, 'recording_in_progress');
             draft.sending = true;
@@ -451,7 +442,6 @@ export function initializeChat(chat) {
     }
 
     function renderThreadPreview(thread) {
-        specialists.threadIcon(thread);
         const preview = thread.row.querySelector('[data-chat-thread-preview]');
         const snippet = preview.querySelector('[data-chat-thread-snippet]');
         // Uma mensagem na fila pode ser mais recente que o turno que está executando.
@@ -622,11 +612,12 @@ export function initializeChat(chat) {
         planningToggle.title = planning ? 'Desativar planejamento'
             : planningAvailable ? 'Ativar planejamento' : 'Modo de planejamento indisponível no Codex';
         planningToggle.setAttribute('aria-description', planningToggle.title);
-        send.setAttribute('aria-busy', String(Boolean(draft.sending || draft.attachmentDraftRestore || attachments.transcribing(draft))));
+        const openingHistory = draft.id && !draft.loaded && !draft.historyFailure;
+        send.setAttribute('aria-busy', String(Boolean(draft.sending || openingHistory || draft.attachmentDraftRestore || attachments.transcribing(draft))));
         cancelUpload.hidden = !active?.uploadController;
         cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
         attachments.syncDraftControls();
-        send.disabled = Boolean(draft.queueAction || draft.attachmentDraftRestore || attachments.transcribing(draft));
+        send.disabled = Boolean(openingHistory || draft.queueAction || draft.attachmentDraftRestore || attachments.transcribing(draft));
         syncComposerState();
         syncRegions();
         markVisibleReplyRead();
@@ -1041,7 +1032,7 @@ export function initializeChat(chat) {
                 entry.item = item;
             }
             syncForkFeedback(thread, entry, item);
-            specialists.author(entry, item, thread.record.archived);
+            specialists.author(entry, item);
             if (entry.recover) entry.recover.hidden = !entry.canRecoverDraft || thread.record.archived;
             if (role === 'user') telemetry.renderPlan(entry, item, completed);
             const changeMessage = role === 'user' ? (hasFinalReply ? null : item)
@@ -1502,7 +1493,7 @@ export function initializeChat(chat) {
         const selectedId = hasLinkedId ? linkedId : readSelection();
         const keepUnselected = () => !hasLinkedId && (chat.hasAttribute('data-chat-landing') || readSelection() === closedSelection
             || newDraft.sending || attachments.recorder.active(newDraft)
-            || (!selectedId && (newDraft.draft || newDraft.attachmentDraft.length)));
+            || (!selectedId && (newDraft.draft || newDraft.attachmentDraft.length || newDraft.specialistDraft?.target)));
         if (keepUnselected()) return;
         let selected = conversations.get(selectedId);
         if (!selected && /^[A-Za-z0-9_-]{16,64}$/.test(selectedId ?? '')) {
@@ -2324,6 +2315,8 @@ export function initializeChat(chat) {
         }
         syncControls();
         try {
+            if (!await specialists.confirmRecovery(thread, message.specialist)) return;
+            if (thread.deleted || thread.record.archived || thread !== active) return;
             if (queued || message.attachments?.length) {
                 setSendFeedback(thread, queued ? 'Preparando a edição da mensagem…' : 'Recuperando os anexos da mensagem…',
                     queued ? 'queue' : 'send', 'pending');

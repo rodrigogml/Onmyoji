@@ -603,13 +603,9 @@ class WebConversationRepository:
                 WHERE m.conversation_id=? AND m.role='user' AND m.state!='removed' ORDER BY m.sequence DESC LIMIT 1""",
                 (result["id"],)).fetchone()
             result["last_message_state"] = _public_message(latest)["state"] if latest else None
-            reply = self.db.execute("""SELECT m.sequence,a.author FROM web_messages m
-                LEFT JOIN web_specialist_replies a ON a.message_id=m.id
-                WHERE m.conversation_id=? AND m.role='assistant' AND m.log_only=0
-                ORDER BY m.sequence DESC LIMIT 1""", (result["id"],)).fetchone()
-            result["last_reply_sequence"] = reply[0] if reply else 0
-            if reply and reply[1]:
-                result["last_specialist"] = json.loads(reply[1])
+            result["last_reply_sequence"] = self.db.execute("""SELECT COALESCE(MAX(sequence),0)
+                FROM web_messages WHERE conversation_id=? AND role='assistant' AND log_only=0""",
+                (result["id"],)).fetchone()[0]
             # A reserva pertence ao turno, mesmo quando outra mensagem está na fila ou foi redirecionada.
             # O JOIN segue o índice parcial execution_conversation_active, com uma única reserva por conversa.
             execution = self.db.execute("""SELECT c.initial_model,c.initial_effort,COALESCE(c.initial_service_tier,''),
