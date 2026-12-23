@@ -55,6 +55,10 @@ class SpecialistCatalog:
         return {"enabled": enabled, "roots": roots, "revision": revision, "diagnostics": diagnostics,
                 "specialist_count": len(packages), "work_count": sum(len(p.card["works"]) for p in packages.values())}
 
+    def enabled(self) -> bool:
+        """Informa a ativação sem percorrer as pastas nem ler os pacotes."""
+        return self._read()[0]
+
     def settings(self) -> dict:
         return self._report(*self._read())
 

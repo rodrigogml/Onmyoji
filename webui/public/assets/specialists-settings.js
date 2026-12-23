@@ -91,8 +91,14 @@ function mount(form, signal) {
                 row.textContent = [item.path, item.message].filter(Boolean).join(' · ');
                 return row;
             }));
-            status.textContent = checking ? 'Verificação concluída. As alterações ainda não foram salvas.'
-                : data.enabled ? 'Catálogo habilitado.' : 'Especialistas desabilitados.';
+            if (checking && !enabled.checked) {
+                status.textContent = 'Verificação concluída. Para usar o botão Especialistas e o @, habilite o recurso e salve.';
+            } else if (checking && !snapshot.enabled) {
+                status.textContent = 'Verificação concluída. Salve as configurações para ativar o botão Especialistas e o @.';
+            } else {
+                status.textContent = checking ? 'Verificação concluída. As alterações ainda não foram salvas.'
+                    : data.enabled ? 'Catálogo habilitado.' : 'Especialistas desabilitados.';
+            }
             if (operation === 'save') showPortalNotification({ kind: 'success', text: 'Configurações dos especialistas salvas.' });
         } catch (error) {
             if (signal.aborted) return;

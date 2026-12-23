@@ -295,6 +295,7 @@ export function initializeChat(chat) {
     let extensionsExpiry = 0;
     const specialists = bindChatSpecialists(chat, {
         input, request, activeThread:composerThread, changeFilter:changeProjectFilter,
+        refreshMention: () => skills.refresh(),
         preserveSkills: (thread, text) => skills.preserve(thread, text),
         changed(thread) {
             forgetAttempt(thread);
@@ -1612,6 +1613,7 @@ export function initializeChat(chat) {
                 else if (filter !== 'all') params.set('project', filter);
                 const page = await request(`/api/conversations?${params}`);
                 if (requestNumber !== catalogueRequest) return;
+                if (page.specialists_enabled === true) specialists.activate();
                 specialists.participants(page.participants);
                 if (typeof page.planning_available === 'boolean') planningAvailable = page.planning_available;
                 choices.push(...page.conversations);

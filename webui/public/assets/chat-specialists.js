@@ -62,7 +62,7 @@ export function updateSpecialistPrompt(thread, text) {
     }
 }
 
-export function bindChatSpecialists(chat, {input, request, activeThread, changeFilter, changed, profilesChanged, preserveSkills, alert}) {
+export function bindChatSpecialists(chat, {input, request, activeThread, changeFilter, changed, profilesChanged, preserveSkills, refreshMention, alert}) {
     const find = key => chat.querySelector('[data-specialist-' + key + ']');
     const button = find('open');
     const dialog = find('dialog');
@@ -166,17 +166,28 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         find('filter-label').hidden = !enabled && !filter.value && filter.options.length === 3;
     }
 
+    function activate() {
+        if (enabled) return;
+        enabled = true;
+        expires = 0;
+        sync(activeThread());
+        refreshMention();
+    }
+
     function load(force = false) {
         if (pending) return pending;
         if (!force && Date.now() < expires) return Promise.resolve();
         pending = request('/api/specialists', undefined, 'GET', {timeoutMs: 20000, priority: 'low'})
             .then(data => {
-                people = data.specialists ?? [];
-                enabled = data.enabled === true;
+                if (typeof data.enabled !== 'boolean' || !Array.isArray(data.specialists)) throw new Error('invalid_catalogue');
+                const changed = enabled !== data.enabled;
+                people = data.specialists;
+                enabled = data.enabled;
                 loaded = true;
                 failed = false;
                 expires = Date.now() + 30000;
                 sync(activeThread());
+                if (changed) refreshMention();
                 const revisions = JSON.stringify(people.map(person => [person.specialist_id, person.profile_revision]));
                 if (profiles !== revisions) profilesChanged();
                 profiles = revisions;
@@ -323,7 +334,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         find('retry').hidden = true;
         search.disabled = type.disabled = true;
         dialog.showModal();
-        await load(!mention);
+        await load(!mention || failed);
         if (context !== panel || !dialog.open) return;
         search.disabled = type.disabled = false;
         if (context.manage) return current();
@@ -430,7 +441,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
     };
 
     return {
-        sync, load,
+        sync, load, activate,
         close() { if (dialog.open) dialog.close(); },
         get filtering() { return Boolean(filter.value); },
         addFilters(params) {
@@ -450,7 +461,8 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         },
         mention(text, caret) { return enabled ? specialistMention(text, caret) : null; },
         async suggestions(query) {
-            await load();
+            await load(failed);
+            if (failed) return [{gallery:true, name:'Não foi possível carregar os especialistas. Tentar novamente'}];
             return [...people.filter(person => matches(person, query)), {gallery:true, name:'Ver galeria e categorias'}];
         },
         suggestion(option, item) {

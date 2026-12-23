@@ -4,7 +4,7 @@ O operador escolhe um especialista e um trabalho por envio. A conversa reúne as
 
 ## Habilitar o catálogo
 
-Em **Configurações › Geral › Especialistas**, adicione uma pasta de catálogo, como `C:\x\bigheads\catalog`. Use **Verificar** para inspecionar os pacotes antes de salvar. A configuração inicial fica desabilitada e sem origens. **Atualizar catálogo** refaz a consulta. O Gateway valida as fontes novamente no despacho de cada chamada, inclusive quando o pedido aguardou na fila.
+Em **Configurações › Geral › Especialistas**, marque **Habilitar especialistas nas conversas Web**. Informe a pasta do catálogo, como `C:\x\bigheads\catalog`, e clique em **Adicionar pasta**. Use **Verificar** para inspecionar os pacotes e **Salvar configurações** para ativar o recurso. A configuração inicial fica desabilitada e sem origens. **Atualizar catálogo** refaz a consulta. O Gateway valida as fontes novamente no despacho de cada chamada, inclusive quando o pedido aguardou na fila.
 
 > [!CAUTION]
 > Quem controla uma pasta cadastrada pode fornecer instruções de desenvolvedor. Escolha apenas fontes locais confiáveis. Verifique a leitura das referências pelo ambiente de execução. A configuração mantém as permissões, o sandbox e o diretório de trabalho do projeto.
@@ -21,6 +21,8 @@ As preferências ficam em [specialists.toml](../../docs/state-layout.md) no dire
 2. Escolha o especialista, filtre os trabalhos e confira a prévia. A confirmação acrescenta o prompt ao fim do rascunho, com uma quebra de linha quando necessária. A pesquisa por menção remove somente o trecho correspondente.
 3. Edite as entradas e envie. `workflow.project_root` sugere `.` no diretório efetivo e os outros parâmetros sem valor recebem `NULL`. Uma entrada obrigatória pode ser esclarecida em linguagem natural.
 4. Para responder a um parecer, escolha **Continuar com…** na resposta correspondente. Para uma entrevista, use **Manter selecionado**. Ao trocar ou remover um especialista, confira o trecho gerado. Um trecho editado permanece no rascunho.
+
+A lista de conversas sinaliza a ativação antes da leitura completa do catálogo. O botão e o `@` ficam disponíveis enquanto os cartões carregam. Se a consulta falhar, use **Tentar novamente** na galeria ou nas sugestões sem descartar o rascunho.
 
 O participante selecionado aparece no compositor e na fila. Após o aceite, a seleção volta ao Shikigami por padrão. Cada resposta guarda nome, identificação, trabalho, versão e revisão usados na execução. O retrato acompanha o pacote atual. As iniciais identificam autores indisponíveis. A lista de chats filtra pela participação histórica antes de paginar.
 

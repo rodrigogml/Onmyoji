@@ -49,8 +49,14 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
     const set = (target, value) => evaluate('(() => { const e = ' + target + '; e.focus(); e.value=' + JSON.stringify(value)
         + '; e.dispatchEvent(new Event("input", {bubbles:true})); })()');
     await command('Emulation.setDeviceMetricsOverride', {width:320, height:680, deviceScaleFactor:1, mobile:false});
-    await command('Page.navigate', {url: base + '/?section=especialistas'});
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+    await waitFor(node('[data-chat-new]') + '?.matches(":enabled") && ' + spec('open') + '.hidden',
+        'Especialistas apareceu antes da ativação.');
+    await evaluate('window.originalChat = document.querySelector("[data-chat]"); true');
+    await click(node('[data-settings-drawer] a[href="?section=especialistas"]'));
     await waitFor(spec('status') + '?.textContent.includes("desabilitados")', 'Falha ao consultar a configuração inicial.');
+    if (!await evaluate(node('[data-specialists-settings]') + '.textContent.includes("Catálogo de Especialistas")'))
+        throw Error('Título do catálogo incorreto.');
     await click(node('[name=enabled]'));
     await set(node('#specialist-source'), __ROOT__);
     await click(spec('browse'));
@@ -59,11 +65,14 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
     await click(spec('add'));
     await click(spec('validate'));
     await waitFor(spec('totals') + '.textContent.startsWith("1 especialista")', 'A verificação perdeu a categoria.');
+    await waitFor(spec('status') + '.textContent.includes("Salve as configurações")', 'A verificação sugeriu uma ativação ainda pendente.');
     await click(node('[data-specialists-settings] button[type=submit]'));
     await waitFor(spec('status') + '.textContent.includes("habilitado")', 'Não foi possível salvar.');
-    await command('Page.navigate', {url: base + '/?section=conversas'});
+    await click(node('[data-settings-drawer] a[href="?section=conversas"]'));
     const input = node('[data-chat-input]');
     await waitFor(spec('open') + '?.matches(":enabled:not([hidden])") && !' + input + '.readOnly', 'Botão indisponível.');
+    if (!await evaluate('window.originalChat === document.querySelector("[data-chat]")'))
+        throw Error('A navegação deveria reutilizar a conversa.');
     await click(node('[data-chat-new]'));
     await waitFor(`(() => {
         const project = document.querySelector('[data-chat-project-open]').getBoundingClientRect();
@@ -145,6 +154,57 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
         assert ordinary["text"] == "Revisar o relatório de hoje."
         assert ordinary["specialist_prompt"] is True and not ordinary.get("specialist")
         assert kept["specialist"]["work_id"] == "audit"
+
+
+def test_catalogue_unavailable_then_recovers_in_existing_and_new_conversations(tmp_path, monkeypatch):
+    source = _catalog(tmp_path)
+    root = tmp_path / "instancia"
+    with execution_panel(root, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
+        owner = json.loads((root / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+        catalog = SpecialistCatalog(root)
+        catalog.save({"roots": [str(source)], "enabled": True, "revision": catalog.settings()["revision"]})
+        gateway.store.web_create(owner, "Existente")
+        run_browser_check(tmp_path, url, cookies, r"""
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        const original = window.fetch;
+        window.fetch = async (path, options) => {
+            if (path === '/api/specialists' && !window.recovered) {
+                if (!window.releaseCatalogue) await new Promise(resolve => { window.releaseCatalogue = resolve; });
+                return new Response('{}', {status:503});
+            }
+            return original(path, options);
+        };
+    })()`});
+    const field = name => "document.querySelector('[data-" + name + "]')";
+    const button = field('specialist-open');
+    const input = field('chat-input');
+    const option = field('chat-specialist-option');
+    const type = async () => {
+        await evaluate(input + '.focus(); ' + input + '.select()');
+        await command('Input.insertText', {text:'@rev'});
+    };
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+    await waitFor('typeof window.releaseCatalogue === "function"', 'A consulta ao catálogo não foi interceptada.');
+    await waitFor(field('chat-title') + '.textContent === "Existente"', 'O chat existente não abriu.');
+    await waitFor(button + '.matches(":enabled:not([hidden])")', 'Uma falha no catálogo escondeu o botão.');
+    await type();
+    await waitFor(field('chat-skill-feedback') + '.textContent.includes("Consultando especialistas")',
+        'O @ digitado antes da chegada do catálogo foi ignorado.');
+    await evaluate('window.releaseCatalogue()');
+    await waitFor(option + '?.textContent.includes("Tentar novamente")', 'A menção não explicou a falha.');
+    await evaluate(button + '.click()');
+    await waitFor(field('specialist-retry') + '?.getClientRects().length', 'A galeria não ofereceu nova consulta.');
+    await evaluate('window.recovered = true; ' + field('specialist-retry') + '.click()');
+    await waitFor(field('specialist-card') + '?.textContent.includes("Revisão técnica")', 'A consulta não se recuperou.');
+    await evaluate(field('specialist-cancel') + '.click()');
+    await type();
+    await waitFor(option + '?.textContent.includes("Revisão técnica")', 'Menção indisponível na conversa existente.');
+    await evaluate(field('chat-new') + '.click()');
+    await waitFor(button + '.matches(":enabled:not([hidden])") && !' + input + '.value', 'Conversa nova indisponível.');
+    await type();
+    await waitFor(option + '?.textContent.includes("Revisão técnica")', 'Menção indisponível na conversa nova.');
+""")
 
 
 def test_participant_filter_avatar_and_continuation(tmp_path, monkeypatch):

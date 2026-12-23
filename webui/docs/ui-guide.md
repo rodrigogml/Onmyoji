@@ -275,7 +275,7 @@ Para extrair sugestões em segundo plano, use **Fila de aprendizado → Analisar
 
 ## Chamar um especialista
 
-Em **Configurações › Geral › Especialistas**, adicione uma ou mais raízes locais, verifique os pacotes e ative a seleção. A [integração com o BigHeads](../../onmyoji-daemon/docs/especialistas-web.md) explica as permissões, os contratos e a atualização das instruções.
+Em **Configurações › Geral › Especialistas**, abra **Catálogo de Especialistas** e marque **Habilitar especialistas nas conversas Web**. Selecione a pasta, use **Adicionar pasta** e **Salvar configurações**. **Verificar** mostra os pacotes encontrados sem salvar a ativação. A [integração com o BigHeads](../../onmyoji-daemon/docs/especialistas-web.md) explica as permissões, os contratos e a atualização das instruções.
 
 Em um chat novo ou existente, abra **Especialistas** ao lado de Projeto ou digite `@` e parte do nome. Escolha o cartão, confira o trabalho e o prompt e use **Usar trabalho**. O retrato no compositor indica quem receberá o próximo pedido. A caixa continua editável.
 

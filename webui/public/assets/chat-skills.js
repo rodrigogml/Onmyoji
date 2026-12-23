@@ -290,7 +290,7 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue, speci
     }
 
     return {
-        sync, hide, keydown,
+        sync, hide, keydown, refresh,
         preserve: updateSelection,
         update(owner) {
             if (dismissed !== draftKey(owner)) dismissed = undefined;

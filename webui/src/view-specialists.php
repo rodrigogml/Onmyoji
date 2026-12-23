@@ -3,7 +3,7 @@ declare(strict_types=1);
 ?>
 <form class="execution-settings" data-specialists-settings data-csrf="<?= $escape($csrf) ?>" method="post">
     <fieldset class="execution-panels" disabled>
-        <?php $renderContentPanel('specialist-sources', 'folder', 'Catálogo BigHeads', static function () use ($icon): void { ?>
+        <?php $renderContentPanel('specialist-sources', 'folder', 'Catálogo de Especialistas', static function () use ($icon): void { ?>
             <div class="specialist-fields">
                 <label class="switch-field">
                     <span>Habilitar especialistas nas conversas Web</span>

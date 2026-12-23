@@ -782,6 +782,13 @@ class _Handler(BaseHTTPRequestHandler):
                                               has_specialist=query["has_specialist"] == "true" if "has_specialist" in query else None)
                 if not catalog.get("participants") and not {"specialist_id", "has_specialist"}.intersection(query):
                     catalog.pop("participants", None)
+                # O compositor pode oferecer a busca antes de terminar a descoberta dos pacotes.
+                try:
+                    if self.server.specialists.enabled():
+                        catalog["specialists_enabled"] = True
+                except SpecialistError:
+                    # A consulta do catálogo apresenta a falha sem impedir a abertura de conversas.
+                    pass
                 return 200, {**catalog, "planning_available": gateway.web_planning_available()}
             if query:
                 raise ValueError
