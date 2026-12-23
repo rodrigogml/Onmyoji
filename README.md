@@ -77,7 +77,7 @@ Onmyōji/
 ├── onmyoji-daemon/         # Daemon e servidor MCP interno
 │   └── src/onmyoji_daemon/
 │       └── mcp/            # Módulos das integrações MCP
-├── setupOnmyoji.py         # Assistente de instalação e configuração
+├── setupOnmyoji.py         # Instalador de console deprecado
 └── tests/                  # Testes automatizados da base
 ```
 
@@ -91,7 +91,7 @@ Onmyōji/
 | [`webui/`](webui/README.md) | O desenvolvimento da interface Web deve seguir as definições do README da Web UI. |
 | `etc/` | Armazena documentos e elementos adicionais diversos relacionados ao projeto, incluindo seus recursos de identidade visual. |
 | `onmyoji-daemon/` | Contém o daemon, o servidor MCP interno e os módulos das integrações disponíveis para uma instância. |
-| `setupOnmyoji.py` | Executa o setup inicial e administra a configuração do Codex CLI, do MCP, do cofre e dos serviços locais. |
+| `setupOnmyoji.py` | Mantém o instalador de console deprecado e os comandos de compatibilidade. A administração usa o painel Web. |
 | `tests/` | Verifica o comportamento dos componentes versionados da base. |
 
 > [!WARNING]
@@ -196,17 +196,17 @@ O instalador solicita o nome do Shikigami, a pasta-base, os nomes das pastas da 
 
 Depois de preparar a instância, o instalador apresenta a escolha do assistente.
 
-- **1. Continuar pelo console**, padrão ao pressionar Enter.
-- **2. Continuar no navegador**, para usar o assistente web local.
+- **1. Console deprecado**, somente para instalação.
+- **2. Continuar no navegador**, opção padrão ao pressionar Enter.
 - **X. Configurar mais tarde**, para retomar na mesma instância.
 
-O navegador exige PHP CLI 8.1 ou superior com sessões, `proc_open` e hash de senhas. Se o instalador não encontrar uma versão compatível, ele oferece a instalação quando houver um método disponível. A confirmação usa `[s/N]`. Pressionar Enter recusa a oferta e volta à escolha do assistente. Se a instalação falhar, você pode continuar pelo console.
+O navegador exige PHP CLI 8.1 ou superior com sessões, `proc_open` e hash de senhas. Se o instalador não encontrar uma versão compatível, ele oferece a instalação quando houver um método disponível. A confirmação usa `[s/N]`. Pressionar Enter recusa a oferta e volta à escolha do assistente. Se a instalação do PHP falhar, você pode concluir a instalação pelo console deprecado.
 
 No Windows, o instalador baixa o ZIP oficial do PHP, verifica o SHA-256 e guarda a cópia em `state/web-runtime/php/` sem alterar o `PATH`. Se o Microsoft Visual C++ Redistributable estiver ausente, o instalador informa esse pré-requisito. No Linux, usa os pacotes da distribuição e pede privilégios administrativos quando necessários.
 
 O assistente web inicia um servidor temporário em `127.0.0.1`. Abra a URL exibida no terminal e entre com o usuário `onmyoji` e a senha temporária informada. Antes de avançar, crie o usuário e a senha do administrador do painel.
 
-Ambos os assistentes usam a identidade e o workspace preparados pelo bootstrap. O navegador configura a conta atual e pode instalar e autenticar o Codex CLI, selecionar o modo do Python, o modelo e o esforço de raciocínio, e definir o sandbox e a política de aprovação. Para preparar uma conta Linux dedicada, use o console. A instalação do daemon e a configuração de serviços e integrações são etapas de administração da instância.
+Ambos os assistentes usam a identidade e o workspace preparados pelo bootstrap. O navegador configura a conta atual e pode instalar e autenticar o Codex CLI, selecionar o modo do Python, o modelo e o esforço de raciocínio, e definir o sandbox e a política de aprovação. Para preparar uma conta Linux dedicada, use o console. Se o daemon ainda não foi instalado, use `python -B setupOnmyoji.py --install-daemon` para concluir essa etapa.
 
 > [!IMPORTANT]
 > O repositório próprio informado ao bootstrap precisa estar vazio. Se ele já contiver histórico ou arquivos, configure a migração manualmente para resolver os conflitos com segurança.
@@ -217,9 +217,9 @@ Para retomar a instalação, abra um terminal na pasta da instância e execute o
 
 | Assistente | Windows | Linux |
 | --- | --- | --- |
-| Console | `py -3 -B setupOnmyoji.py` | `python3 -B setupOnmyoji.py` |
-| Navegador | `py -3 -B webui/start_setup.py` | `python3 -B webui/start_setup.py` |
+| Web (padrão) | `py -3 -B webui/start_setup.py` | `python3 -B webui/start_setup.py` |
+| Console deprecado (somente instalação) | `py -3 -B setupOnmyoji.py` | `python3 -B setupOnmyoji.py` |
 
-Depois da instalação, o menu do console permite revisar o Codex CLI, o daemon, o MCP, os serviços instalados e as skills próprias da instância. Consulte o [guia do setup](docs/setup.md) para conhecer essas opções.
+O **painel Web** é a interface padrão de administração. Em instâncias já instaladas, o antigo atalho do console indica como abrir o painel. Para converter um banco de instruções anterior, use **Configurações → MCP → Memória → Revisar migração**. Consulte o [guia do setup](docs/setup.md).
 
 Para abrir o painel administrativo, execute `python -B webui/start.py` na pasta da instância. O padrão é `http://127.0.0.1:8080/`. Para entrar pelo celular ou por outro computador na rede local, inicie o painel com HTTPS e um IP privado. Use a conta criada no assistente e marque **Manter conectado neste dispositivo** para guardar o login daquele navegador. [Acesso ao painel](docs/setup.md#painel-administrativo)
