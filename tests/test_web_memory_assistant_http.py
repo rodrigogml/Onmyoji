@@ -85,6 +85,37 @@ def test_memory_session_works_while_main_turn_is_busy_and_requires_current_appro
     assert MemoryStore(tmp_path, project=None).history(rule["id"])[0]["version"] == 2
 
 
+def test_learning_history_and_analysis_are_scoped_to_the_conversation(portal):
+    gateway, owner, project, call = portal
+    store = gateway.store
+    conversation = store.web_create(owner, "Implantação", project_id=project)["id"]
+    other = store.web_create(owner, "Agenda", project_id=project)["id"]
+    chat = "web:" + conversation
+    store.web_submit(owner, conversation, uuid4().hex, "Revisar permissões e senhas. access_token=valorprivado")
+    inbox = store.next_input(chat, 0)["id"]
+    execution = store.reserve(chat, 0, inbox, 60)
+    store.bind(execution, "epoch", "thread", "turn")
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    store.save_terminal_output(execution, "completed", "Combinado.", "out", "text", False)
+
+    query = {"action": "messages", "conversation": conversation}
+    call(query, path=LEARNING, token=None, expected=403)
+    call(dict(query, before=True), path=LEARNING, expected=400)
+    user, reply = call(query, path=LEARNING)["items"]
+    assert user["text"] == "Revisar permissões e senhas. [oculto]"
+    assert call(dict(query, before=reply["sequence"]), path=LEARNING)["items"] == [user]
+    opening = {"action": "open", "client_id": uuid4().hex, "conversation": conversation, "analysis": "full"}
+    denied = call(dict(opening, client_id=uuid4().hex, conversation=other, analysis="selection",
+                       message_ids=[user["id"]]), expected=409)
+    assert denied["error"]["code"] == "selection_expired"
+    session = call(opening)
+    assert session["analysis"]["total"] == 2 and call(opening)["id"] == session["id"]
+    assert "message_ids" not in session and "context" not in session
+    call({"action": "cancel", "client_id": uuid4().hex, "id": session["id"], "revision": session["revision"]})
+    stats = call(dict(query, action="options"), path=LEARNING)["analysis"]
+    assert stats["last_at"] is None and stats["new"] == 2
+
+
 def test_pending_suggestions_and_run_status_belong_to_each_conversation(portal, monkeypatch):
     gateway, owner, project, call = portal
     store = gateway.store

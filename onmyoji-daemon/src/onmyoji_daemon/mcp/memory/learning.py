@@ -282,7 +282,7 @@ class Learning:
                 raise ValueError("invalid_request")
             self.decide(owner, fields["id"], fields.get("revision"), action, edit=fields.get("edit"))
             return {"saved": True}
-        reading = action in ("options", "draft", "settings", "pending", "metrics")
+        reading = action in ("options", "draft", "settings", "pending", "metrics", "messages")
         with self.lock if reading else self._write():
             if conversation is not None:
                 if not isinstance(conversation, str) or not conversation:
@@ -292,6 +292,10 @@ class Learning:
                     raise ValueError("not_found")
                 if action == "pending":
                     return self.pending(owner, fields.get("offset", 0), chat)
+                if action == "messages":
+                    from .conversation_context import ConversationContext
+
+                    return ConversationContext(self.queue, chat, owner).page(fields.get("before"))
                 if action == "save":
                     self.queue.update("chat:" + chat, {"mode": fields.get("mode")}, fields.get("revision"))
                 elif action == "analyze":
@@ -300,7 +304,13 @@ class Learning:
                     raise ValueError("invalid_request")
                 if not reading:
                     self.wake.set()
-                return self.queue.options(chat)
+                options = self.queue.options(chat)
+                if options["enabled"] and options["mode"] not in SUSPENDED:
+                    from .assistant_sessions import RETENTION
+                    from .conversation_context import ConversationContext
+
+                    options["analysis"] = ConversationContext(self.queue, chat, owner).stats(time.time() - RETENTION)
+                return options
             if project is not None and (not isinstance(project, str) or not self.db.execute(
                     "SELECT 1 FROM web_projects WHERE id=? AND owner=?", (project, owner)).fetchone()):
                 raise ValueError("not_found")

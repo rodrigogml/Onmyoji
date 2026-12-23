@@ -2,10 +2,10 @@ import { assistantAction, bindMemoryAssistant } from './memory-assistant.js';
 
 const labels = {auto: 'Automático', manual: 'Manual', off: 'Desligado', isolated: 'Isolado'};
 const endpoint = '/api/conversations/learning';
-const modes = {ensinar: 'teach', consultar: 'search', corrigir: 'chat', esquecer: 'chat',
-    analisar: 'chat', revisar: 'review', testar: 'simulate'};
+const modes = {ensinar: 'teach', consultar: 'search', corrigir: 'chat', esquecer: 'chat', revisar: 'review', testar: 'simulate'};
 const steps = {waiting:'Aguardando análise', requested:'Análise solicitada', running:'Em análise', review:'Aguardando revisão',
     failed:'Com falha', unchanged:'Sem sugestões', approved:'Aprovadas', rejected:'Rejeitadas'};
+const messageCount = count => count === 1 ? '1 mensagem' : count + ' mensagens';
 
 export function bindLearning(chat, getDraft, request, syncControls, selectLearning, notify) {
     const button = chat.querySelector('[data-chat-learning-open]');
@@ -15,32 +15,57 @@ export function bindLearning(chat, getDraft, request, syncControls, selectLearni
     dialog.className = 'chat-learning';
     dialog.setAttribute('aria-labelledby', 'chat-learning-title');
     dialog.innerHTML = `
-        <h2 id="chat-learning-title">Memória e aprendizado</h2>
-        <div class="ma-links" data-assistant>
-            <button type="button" class="primary-button" data-mode="chat">Conversar com a memória</button>
-            <button type="button" class="primary-button secondary-button" data-mode="teach">Ensinar agora</button>
-            <button type="button" class="primary-button secondary-button" data-mode="search">Consultar memórias</button>
-            <button type="button" class="primary-button secondary-button" data-recent>Conversas recentes</button>
+        <div class="ma-heading">
+            <h2 id="chat-learning-title">Memória e aprendizado</h2>
+            <button type="button" data-close aria-label="Fechar" title="Fechar">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+            </button>
         </div>
-        <label class="form-field">Modo de aprendizado<select></select></label>
-        <p class="form-field-hint" data-mode-info></p>
-        <p role="status"></p>
-        <dl class="ma-counts" hidden></dl>
-        <div class="ma-links" data-review hidden>
+        <section data-conversation hidden>
+            <h3>Aprender com esta conversa</h3>
+            <p class="ma-meta" data-analysis-summary></p>
+            <div class="ma-links ma-options">
+                <button type="button" class="primary-button" data-analysis="full">Analisar conversa completa</button>
+                <button type="button" class="primary-button secondary-button" data-analysis="since">Analisar desde a última análise</button>
+                <button type="button" class="primary-button secondary-button" data-analysis="selection">Selecionar mensagens</button>
+                <button type="button" class="primary-button secondary-button" data-continue hidden>Continuar análise anterior</button>
+            </div>
+            <p class="ma-meta" data-analysis-info></p>
+        </section>
+        <section data-assistant>
+            <h3>Agente de memória</h3>
+            <div class="ma-links ma-options">
+                <button type="button" class="primary-button secondary-button" data-mode="teach">Ensinar uma nova orientação</button>
+                <button type="button" class="primary-button secondary-button" data-mode="chat">Conversar e corrigir memórias</button>
+                <button type="button" class="primary-button secondary-button" data-mode="search">Consultar memórias</button>
+                <button type="button" class="primary-button secondary-button" data-recent>Conversas recentes</button>
+            </div>
+        </section>
+        <section data-review hidden>
+            <h3>Sugestões</h3>
             <button type="button" class="primary-button secondary-button" data-suggestions>Revisar sugestões</button>
             <div class="ma-links" data-proposals></div>
-        </div>
-        <details hidden><summary>Selecionar mensagens anteriores à atualização</summary><div></div></details>
-        <p><a href="/?section=mcp-memory&amp;tab=aprendizado">Configurações de aprendizado</a></p>
-        <div class="chat-learning-actions">
-            <button type="button" class="primary-button secondary-button" data-close>Fechar</button>
-            <button type="button" class="primary-button secondary-button" data-analyze>Analisar agora</button>
-            <button type="button" class="primary-button" data-save>Salvar</button>
-        </div>`;
+        </section>
+        <section>
+            <label class="form-field">Modo de aprendizado<select></select></label>
+            <p class="form-field-hint" data-mode-info></p>
+            <details data-queue hidden>
+                <summary>Fila de aprendizado</summary>
+                <p class="ma-meta" data-last-run></p>
+                <dl class="ma-counts" hidden></dl>
+                <details data-history hidden><summary>Selecionar mensagens anteriores à atualização</summary><div></div></details>
+                <button type="button" class="primary-button secondary-button" data-analyze>Analisar agora</button>
+            </details>
+            <p role="status"></p>
+            <div class="chat-learning-actions">
+                <a href="/?section=mcp-memory&amp;tab=aprendizado">Configurações de aprendizado</a>
+                <button type="button" class="primary-button" data-save>Salvar</button>
+            </div>
+        </section>`;
     chat.append(dialog);
     const find = selector => dialog.querySelector(selector);
     const select = find('select'), hint = find('[data-mode-info]'), status = find('[role=status]');
-    const save = find('[data-save]'), run = find('[data-analyze]'), history = find('details');
+    const save = find('[data-save]'), run = find('[data-analyze]'), history = find('[data-history]');
     const counts = find('.ma-counts'), proposals = find('[data-proposals]');
     const offer = chat.querySelector('[data-memory-offer]');
     const assistant = bindMemoryAssistant(chat, {inChat:true, request, onChange:() => {
@@ -68,39 +93,91 @@ export function bindLearning(chat, getDraft, request, syncControls, selectLearni
 
     function selectMessages(trigger) {
         if (!canSelect()) return;
-        const chosen = trigger.closest('[data-chat-message]')?.dataset.chatMessage;
-        const heading = document.createElement('h2');
-        heading.textContent = 'Selecionar mensagens para aprendizado';
-        const hint = document.createElement('p');
-        hint.textContent = 'Escolha até 24 mensagens concluídas. As respostas servem de contexto. Você decide a orientação que será salva.';
-        const items = document.createElement('div');
-        items.dataset.items = '';
-        for (const row of chat.querySelectorAll('[data-chat-live-history] [data-chat-message]')) {
-            const message = thread.messages.get(row.dataset.chatMessage);
-            if (!message?.text?.trim() || message.intermediate || message.state !== 'completed') continue;
-            const label = document.createElement('label'), check = document.createElement('input');
-            check.type = 'checkbox';
-            check.value = message.id;
-            check.checked = message.id === chosen;
-            const text = message.text.trim();
-            label.append(check, (message.role === 'user' ? 'Você · ' : 'Assistente · ') + text.slice(0, 260) + (text.length > 260 ? '…' : ''));
-            items.append(label);
-        }
+        const draft = thread;
+        const origin = trigger.closest('[data-chat-message]');
+        const chosen = origin?.dataset.chatMessage;
+        dialog.close();
+        picker.innerHTML = `
+            <h2>Selecionar mensagens para aprendizado</h2>
+            <p class="ma-meta">Marque suas mensagens e as respostas que ajudam a entender o contexto.</p>
+            <div class="ma-pick-tools">
+                <button type="button" data-older hidden>Carregar anteriores</button>
+                <button type="button" data-toggle-all disabled>Marcar exibidas</button>
+            </div>
+            <div data-items></div>
+            <p class="ma-meta" role="status"></p>
+            <div class="ma-pick-actions"></div>`;
+        const items = picker.querySelector('[data-items]'), feedback = picker.querySelector('[role=status]');
+        const older = picker.querySelector('[data-older]'), toggle = picker.querySelector('[data-toggle-all]');
+        const actions = picker.querySelector('.ma-pick-actions');
         const selected = () => Array.from(items.querySelectorAll(':checked'), item => item.value);
-        const actions = document.createElement('div');
-        actions.className = 'ma-pick-actions';
-        actions.append(assistantAction('Cancelar', () => picker.close()));
-        for (const [mode, title] of [['chat','Corrigir orientação'], ['search','Analisar trecho'], ['teach','Ensinar agora']]) {
-            actions.append(assistantAction(title, () => launch({message_ids:selected(), mode}, trigger), mode === 'teach'));
-        }
-        items.onchange = () => {
+        const use = options => launch({message_ids:selected(), ...options}, trigger);
+        const analyze = assistantAction('Analisar trecho', () => use({mode:'teach', analysis:'selection'}));
+        analyze.dataset.analyzeSelection = '';
+        actions.append(assistantAction('Cancelar', () => picker.close()),
+            assistantAction('Corrigir orientação', () => use({mode:'chat'})), analyze,
+            assistantAction('Ensinar agora', () => use({mode:'teach'}), true));
+        function update() {
             const length = selected().length;
-            for (const action of Array.from(actions.children).slice(1)) action.disabled = !length || length > 24;
+            for (const action of Array.from(actions.children).slice(1)) action.disabled = !length;
+            toggle.disabled = !items.childElementCount;
+            toggle.textContent = length && length === items.childElementCount ? 'Limpar seleção' : 'Marcar exibidas';
+            feedback.textContent = items.childElementCount ? messageCount(length) + (length === 1 ? ' selecionada' : ' selecionadas')
+                : 'Nenhuma mensagem disponível para análise.';
+        }
+        // Uma mensagem antiga pode estar fora da última página do histórico.
+        // Inclua respostas próximas sem perder a mensagem de origem na paginação.
+        const originSequence = Number(origin?.dataset.chatSequence);
+        let before = chosen && (draft.hasNewer || draft.nextCursor - originSequence >= 50)
+            ? originSequence + 25 : undefined;
+        function prepend(messages, cursor) {
+            const rows = document.createDocumentFragment();
+            for (const message of messages) {
+                const label = document.createElement('label'), check = document.createElement('input');
+                check.type = 'checkbox';
+                check.value = message.id;
+                check.checked = message.id === chosen;
+                label.append(check, (message.role === 'user' ? 'Você · ' : 'Assistente · ') + message.text);
+                rows.append(label);
+            }
+            items.prepend(rows);
+            items.scrollTop = 0;
+            before = cursor;
+            older.hidden = !before;
+            older.textContent = 'Carregar anteriores';
+            update();
+        }
+        async function loadPage() {
+            feedback.textContent = 'Carregando mensagens…';
+            older.disabled = true;
+            try {
+                const page = await request(endpoint, {action:'messages', conversation:draft.id, before});
+                if (!picker.open || !items.isConnected || draft !== thread) return;
+                const initial = !items.childElementCount;
+                prepend(page.items, page.before);
+                if (initial && chosen) {
+                    const marked = items.querySelector(':checked');
+                    if (marked) marked.focus();
+                    else feedback.textContent = 'A mensagem de origem não está disponível para aprendizado. Escolha outra mensagem.';
+                }
+            } catch (error) {
+                feedback.textContent = error.detail || 'Não foi possível carregar as mensagens.';
+                older.hidden = false;
+                older.textContent = 'Tentar novamente';
+            } finally {
+                older.disabled = false;
+            }
+        }
+        items.onchange = update;
+        toggle.onclick = () => {
+            const mark = Boolean(items.querySelector('input:not(:checked)'));
+            for (const box of items.querySelectorAll('input')) box.checked = mark;
+            update();
         };
-        items.onchange();
-        picker.replaceChildren(heading, hint, items, actions);
+        older.onclick = loadPage;
+        update();
         picker.showModal();
-        items.querySelector(':checked')?.focus();
+        void loadPage();
     }
 
     function command(text, accepted) {
@@ -112,9 +189,13 @@ export function bindLearning(chat, getDraft, request, syncControls, selectLearni
         }
         const prompt = match[1]?.trim() || '';
         const verb = prompt.split(/\s/u)[0].toLowerCase();
-        if (verb === 'analisar' && prompt.toLowerCase() === verb) {
-            open();
-            if (dialog.open) accepted();
+        if (verb === 'analisar') {
+            if (prompt.toLowerCase() === verb) {
+                open();
+                if (dialog.open) accepted();
+            } else if (canSelect()) {
+                launch({mode:'teach', analysis:'full', text:prompt.slice(verb.length).trim()}, button, accepted);
+            } else notify('Escolha uma conversa com aprendizado automático ou manual para analisar.', 'warning');
         } else {
             const mode = Object.hasOwn(modes, verb) ? modes[verb] : 'chat';
             const value = prompt.toLowerCase() === verb && Object.hasOwn(modes, verb) ? ''
@@ -167,10 +248,23 @@ export function bindLearning(chat, getDraft, request, syncControls, selectLearni
                 counts.append(key, number);
             }
         }
-        find('[data-review]').hidden = !canSelect() || !state?.counts?.review;
+        const pending = state.counts?.review || 0;
+        find('[data-suggestions]').textContent = 'Revisar sugestões (' + pending + ')';
+        if (!pending) proposals.replaceChildren();
         const last = state?.last_run;
-        if (canSelect() && last) status.textContent = last.status === 'failed' ? 'A última análise falhou.'
-            : last.changes ? 'Última análise com ' + last.changes + ' sugestão(ões).' : 'Última análise concluída sem sugestões.';
+        find('[data-last-run]').textContent = !last ? '' : last.status === 'failed' ? 'Falha ao processar a fila.'
+            : !last.changes ? 'Último lote sem sugestões.' : 'Sugestões do último lote · ' + last.changes;
+        const analysis = state.analysis;
+        if (analysis) {
+            const lastDate = analysis.last_at && new Date(analysis.last_at * 1000).toLocaleString('pt-BR', {dateStyle:'short', timeStyle:'short'});
+            const total = messageCount(analysis.total);
+            find('[data-analysis-summary]').textContent = lastDate
+                ? total + ' · ' + analysis.new + (analysis.new === 1 ? ' nova' : ' novas') + ' · Última análise em ' + lastDate
+                : total + (analysis.total === 1 ? ' disponível' : ' disponíveis');
+            find('[data-analysis-info]').textContent = !analysis.total
+                ? 'A análise fica disponível quando houver mensagens concluídas com o aprendizado ativo.'
+                : 'O agente analisa o histórico disponível e conversa com você antes de salvar.';
+        }
     }
     function display() {
         if (!state?.enabled) return;
@@ -182,15 +276,23 @@ export function bindLearning(chat, getDraft, request, syncControls, selectLearni
             off: 'Descarta as análises e sugestões pendentes. As memórias salvas continuam disponíveis.',
             isolated: 'Descarta pendências e inicia um contexto limpo, sem consultar nem criar memórias.'
         }[mode] + (['off', 'isolated'].includes(mode) ? ' Ao reativar, somente novos turnos entram na fila.' : '');
-        const canAnalyze = thread.id && ['auto', 'manual'].includes(mode);
+        const canAnalyze = canSelect() && ['auto', 'manual'].includes(mode);
         find('[data-assistant]').hidden = !enabled() || mode === 'isolated';
-        for (const action of dialog.querySelectorAll('.ma-links button')) action.disabled = loading || select.value !== override();
-        run.hidden = !canAnalyze;
+        find('[data-review]').hidden = !canAnalyze || !state.counts?.review;
+        find('[data-queue]').hidden = !canAnalyze;
+        find('[data-conversation]').hidden = !canAnalyze || !state.analysis;
+        const locked = loading || select.value !== override();
+        for (const action of dialog.querySelectorAll('.ma-links button, [data-suggestions]')) action.disabled = locked;
+        for (const action of dialog.querySelectorAll('[data-analysis]')) {
+            action.disabled = locked || !state.analysis?.total || (action.dataset.analysis === 'since'
+                && (!state.analysis?.last_at || !state.analysis.new));
+        }
+        find('[data-continue]').hidden = !state.analysis?.last_id;
         history.hidden = !canAnalyze || !state.history.length;
         const chosen = history.querySelectorAll('input:checked').length;
-        run.textContent = chosen ? 'Analisar seleção (' + chosen + ')' : 'Analisar agora';
+        run.textContent = chosen ? 'Analisar seleção (' + chosen + ')' : 'Analisar pendências agora';
         const pending = state.counts ? state.counts.waiting + state.counts.failed : state.pending;
-        run.disabled = loading || select.value !== override() || !(chosen || pending);
+        run.disabled = locked || !(chosen || pending);
         select.disabled = loading;
         save.disabled = loading || select.value === override();
     }
@@ -255,6 +357,8 @@ export function bindLearning(chat, getDraft, request, syncControls, selectLearni
         if (thread !== draft) {
             dialog.close();
             picker.close();
+            find('[data-queue]').open = false;
+            history.open = false;
             assistant.close(false);
             proposals.replaceChildren();
             offer.hidden = true;
@@ -289,11 +393,17 @@ export function bindLearning(chat, getDraft, request, syncControls, selectLearni
     }
     function open() {
         if (!available(getDraft()) || dialog.open) return;
+        proposals.replaceChildren();
         fill();
         dialog.showModal();
+        dialog.scrollTop = 0;
         void load(thread, thread.id ? 'options' : 'draft');
     }
     find('[data-close]').onclick = () => dialog.close();
+    find('[data-analysis=full]').onclick = () => launch({mode:'teach', analysis:'full'});
+    find('[data-analysis=since]').onclick = () => launch({mode:'teach', analysis:'since'});
+    find('[data-analysis=selection]').onclick = () => selectMessages(button);
+    find('[data-continue]').onclick = () => launch({id:state.analysis.last_id});
     for (const action of dialog.querySelectorAll('[data-mode]')) action.onclick = () => launch({mode:action.dataset.mode});
     find('[data-recent]').onclick = () => launch({recent:true});
     find('[data-suggestions]').onclick = () => void suggestions();

@@ -153,6 +153,7 @@ class LearningQueue:
             ('pending','running','accepted','uncertain','uncertain_legacy') LIMIT 1""", (chat,)).fetchone() is not None
 
     def discard(self, chat, *, delete=False):
+        self.db.execute("DELETE FROM gateway_checkpoints WHERE key=?", ("memory-analysis:" + chat,))
         self.db.execute("DELETE FROM memory_dialogs WHERE chat=? AND (linked=1 OR ?)", (chat, delete))
         self.db.execute("DELETE FROM learning_inputs WHERE chat=?", (chat,))
         self.db.execute("DELETE FROM learning_proposals WHERE chat=? AND status='pending'", (chat,))

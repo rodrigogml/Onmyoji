@@ -257,13 +257,21 @@ O indicador **Contexto** no cabeçalho mostra a última medição da conversa ab
 
 ## Conversar com o agente de memória
 
-Abra **Aprendizado → Ensinar agora** ou use `/memoria ensinar Agrupe os relatórios por projeto`. A conversa especializada tem campo de mensagem próprio. No computador ela pode aparecer ao lado da tarefa principal. Em telas estreitas, use Voltar para retomar a tarefa. Fechar o painel preserva o diálogo em **Memória → Assistente** por até 30 dias desde a última interação.
+Na conversa de origem, abra **Aprendizado → Aprender com esta conversa** ou digite `/memoria analisar`. O painel mostra a quantidade de mensagens disponíveis, a data da última análise e quantas mensagens chegaram depois dela.
 
-Use `/memoria consultar`, `/memoria corrigir`, `/memoria esquecer`, `/memoria revisar` ou `/memoria testar` para outras tarefas. O alias `/memory` também funciona. Para partir de uma resposta, selecione mensagens elegíveis do histórico e diga qual comportamento deve ser repetido. O conteúdo selecionado serve como contexto.
+- **Analisar conversa completa** abre um diálogo com o agente de memória e inicia a leitura de todo o histórico disponível, inclusive mensagens antigas fora da tela. Para orientar a análise desde o início, use, por exemplo, `/memoria analisar Quais decisões sobre os relatórios vale lembrar neste projeto?`.
+- **Analisar desde a última análise** usa as mensagens novas desde a última leitura completa ou incremental bem-sucedida.
+- **Selecionar mensagens** permite combinar trechos de várias páginas. O ícone de memória em uma mensagem já a deixa marcada. Use **Analisar trecho** para começar, **Ensinar agora** para explicar o que lembrar ou **Corrigir orientação** para discutir uma mudança.
+- **Continuar análise anterior** reabre o diálogo com o mesmo contexto. Para incluir mensagens que chegaram depois, inicie uma nova análise.
+
+> [!NOTE]
+> O agente lê textos do usuário e respostas finais de turnos concluídos e autorizados para aprendizado. Anexos, saídas de ferramentas e mensagens de períodos em modo Desligado ou Isolado ficam de fora. Em conversas longas, o agente lê por partes e usa uma síntese para discutir as propostas. Valores que parecem credenciais são ocultados quando identificados.
+
+O diálogo tem campo próprio e pode ficar ao lado da tarefa principal no computador. Fechar o painel preserva a conversa em **Conversas recentes** por até 30 dias desde a última interação. Para ensinar algo diretamente, use **Ensinar uma nova orientação** ou `/memoria ensinar Agrupe os relatórios por projeto`. Também estão disponíveis `/memoria consultar`, `/memoria corrigir`, `/memoria esquecer`, `/memoria revisar` e `/memoria testar`. O alias `/memory` também funciona.
 
 Confira o escopo, a versão anterior e a proposta. Ajuste por escrito ou por áudio, por exemplo “vale só para este projeto” e “separe em duas orientações”. Quando houver uma única proposta, escreva “pode salvar assim” ou use o botão. Para voltar à versão anterior use **Desfazer**. Alterações concorrentes exigem nova revisão.
 
-Para extrair sugestões em segundo plano, use **Analisar agora**. Acompanhe as pendências e abra cada sugestão para discutir ajustes. Em **Configurações → MCP: Ferramentas → Memória → Diagnóstico**, teste uma situação sem executar a tarefa ou revise as regras existentes.
+Para extrair sugestões em segundo plano, use **Fila de aprendizado → Analisar pendências agora**. Abra **Revisar sugestões** para discutir os ajustes. Em **Configurações → MCP: Ferramentas → Memória → Diagnóstico**, teste uma situação sem executar a tarefa ou revise as regras existentes.
 
 ## Usar skills e metas em Conversas
 

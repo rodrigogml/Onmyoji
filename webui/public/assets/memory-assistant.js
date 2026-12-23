@@ -9,6 +9,7 @@ const phases = {
     queued: 'Aguardando o agente…', processing: 'Analisando…', failed: 'Falha no processamento.',
     proposed: 'Aguardando sua revisão', cancelled: 'Análise cancelada', ready: 'Disponível',
 };
+const sources = {full:'Conversa completa', since:'Desde a última análise', selection:'Trecho selecionado'};
 const introductions = {
     chat: 'Converse sobre suas preferências, consulte regras ou peça uma correção.',
     teach: 'Descreva o que você quer que eu aprenda e em quais situações devo aplicar.',
@@ -86,7 +87,11 @@ export function bindMemoryAssistant(host, {request, inChat = false, onChange = (
     dialog.setAttribute('aria-label', 'Agente de memória');
     dialog.innerHTML = `
         <header>
-            <div><h2>Agente de memória</h2><p class="ma-meta" data-scope></p></div>
+            <div>
+                <h2>Agente de memória</h2>
+                <p class="ma-meta" data-scope></p>
+                <p class="ma-meta" data-analysis-context></p>
+            </div>
             <button type="button" data-expand title="Expandir" aria-label="Expandir"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></svg></button>
             <button type="button" data-close title="Voltar" aria-label="Voltar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
         </header>
@@ -123,6 +128,7 @@ export function bindMemoryAssistant(host, {request, inChat = false, onChange = (
     const field = find('textarea'), timeline = find('.ma-timeline'), form = find('form');
     const error = find('[role=alert]'), status = find('[role=status]');
     const expand = find('[data-expand]'), refresh = find('[data-reload]');
+    const context = find('[data-analysis-context]');
     const drafts = new Map();
     let session, binding, trigger, timer, historyKey, retry;
     let view = 0, busy = false, voice = false, listening = false, expanded = false;
@@ -203,9 +209,17 @@ export function bindMemoryAssistant(host, {request, inChat = false, onChange = (
         const changed = data.revision !== session?.revision || session?.status !== data.status;
         session = data;
         find('[data-scope]').textContent = scope(data.project);
+        const source = data.analysis;
+        context.textContent = source ? [
+            sources[source.kind] || 'Contexto da conversa',
+            source.total === 1 ? '1 mensagem' : source.total + ' mensagens',
+            ...(source.redacted ? ['Dados sensíveis ocultados'] : []),
+        ].join(' · ') : '';
         if (!changed) return;
         timeline.replaceChildren();
-        if (!data.messages.length) timeline.append(node('p', introductions[data.mode] || introductions.chat, 'ma-intro'));
+        if (!data.messages.length) timeline.append(node('p', source && running()
+            ? 'O agente está analisando a conversa. Você poderá revisar as sugestões antes de salvar.'
+            : introductions[data.mode] || introductions.chat, 'ma-intro'));
         for (const message of data.messages) {
             const user = message.role === 'user';
             const bubble = node('article', null, user ? 'ma-message ma-user' : 'ma-message');
@@ -252,6 +266,7 @@ export function bindMemoryAssistant(host, {request, inChat = false, onChange = (
         listening = busy = voice = false;
         field.value = '';
         recorder.sync();
+        context.textContent = '';
         error.textContent = '';
         refresh.hidden = true;
         retry = null;
@@ -266,6 +281,11 @@ export function bindMemoryAssistant(host, {request, inChat = false, onChange = (
             next = null;
         }
         error.textContent = failure.detail || 'Não foi possível consultar o agente de memória. Tente novamente.';
+        if (!session) {
+            timeline.replaceChildren(node('h3', 'Não foi possível abrir o diálogo'),
+                node('p', next ? 'Tente novamente para retomar a solicitação.'
+                    : 'Volte para ajustar o pedido ou inicie outra conversa.', 'ma-intro'));
+        }
         refresh.textContent = label;
         refresh.hidden = !next;
         retry = next;
@@ -287,6 +307,7 @@ export function bindMemoryAssistant(host, {request, inChat = false, onChange = (
             show(data);
             sync();
             schedule(serial);
+            if (data.analysis && !running()) onChange();
         } catch (failure) {
             if (current(serial) && !busy && prior === session) failed(failure, () => open({id:prior.id}));
         }
@@ -407,7 +428,7 @@ export function bindMemoryAssistant(host, {request, inChat = false, onChange = (
         }
         if (options.recent) return recent();
         reset();
-        timeline.replaceChildren();
+        timeline.replaceChildren(node('p', options.analysis ? 'Preparando a análise…' : 'Abrindo diálogo…', 'ma-intro'));
         find('[data-scope]').textContent = '';
         const body = options.id ? sessionPath + '?id=' + encodeURIComponent(options.id)
             : {action:'open', client_id:clientId(), ...options};

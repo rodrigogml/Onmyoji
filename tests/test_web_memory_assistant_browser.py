@@ -76,6 +76,10 @@ DIALOGUE = ACTIONS + r"""
             if (path.endsWith('/draft-transcription/attachments')) return Response.json({text:'Pode salvar assim.'});
             if (options?.method === 'POST' && path.endsWith('/memory-sessions')) {
                 const payload = JSON.parse(options.body);
+                if (payload.action === 'open' && payload.mode === 'search' && !window.failedOnce) {
+                    window.failedOnce = true;
+                    return new Response('{}', {status:503});
+                }
                 if (payload.text === 'Pode salvar assim.' && !payload.voice) {
                     testConfirmations.push(payload.client_id);
                     const reply = await transport(resource, options);
@@ -109,18 +113,17 @@ DIALOGUE = ACTIONS + r"""
     const fromReply = '[data-chat-message] [aria-label="Ensinar a partir desta resposta"]';
     await wait(`${el(fromReply)}?.checkVisibility()`, 'Não há ação de aprendizado na resposta.');
     await click(fromReply);
+    await wait(`${el('.memory-picker [data-items] input:not(:checked)')}?.checkVisibility()`, 'A mensagem anterior não apareceu.');
     await click('.memory-picker [data-items] input:not(:checked)');
     await click('.memory-picker .primary-button:not(.secondary-button)');
     await wait(`${transcript}?.includes('trecho selecionado')`, 'Não importou o trecho selecionado.');
     await click(box + ' [data-close]');
-    const rejected = '/memoria ensinar Minha senha é um exemplo fictício.';
-    await fill(source, rejected);
+    const query = '/memoria consultar relatórios sobre senhas e permissões';
+    await fill(source, query);
     await click('[data-chat-send]');
-    await wait(`${el(box + ' [role=alert]')}?.textContent.includes('sensíveis')`, 'Não explicou a recusa do pedido.');
-    await click(box + ' [data-close]');
-    if (!await evaluate(`${el(source)}.value === ${JSON.stringify(rejected)}`)) throw Error('A recusa apagou o comando.');
-    await fill(source, '/memoria consultar relatórios');
-    await click('[data-chat-send]');
+    await wait(`${el(retry)}?.hidden === false && ${el(box + ' [role=alert]')}.textContent`, 'Não explicou a falha ao abrir o diálogo.');
+    if (!await evaluate(`${el(source)}.value === ${JSON.stringify(query)}`)) throw Error('A falha apagou o comando.');
+    await click(retry);
     await wait(`${transcript}?.includes('orientação localizada') && !${card} && ${el(source)}.value === ''`, 'A consulta virou envio normal ou alteração.');
 """
 
@@ -168,6 +171,186 @@ def test_assistant_dialogue_preserves_chat_and_applies_only_latest_version(site,
     finally:
         gateway.stop_event.set()
         gateway.learning.assistant.wake.set()
+
+
+CONVERSATION = ACTIONS + r"""
+    const learning = '[data-chat-learning-open]';
+    const menu = '.chat-learning[open]';
+    const source = '[data-chat-composer] [data-chat-input]';
+    const openMenu = async () => {
+        await click(learning);
+        await wait(`${el(menu + ' [data-analysis=full]')}?.disabled === false`, 'A análise da conversa não apareceu.');
+    };
+    const closeAssistant = async () => {
+        await click(box + ' [data-close]');
+        await wait(`!${el(box)} && !history.state?.memoryAssistant && ${el(learning)}?.disabled === false`,
+            'Não voltou à conversa principal.');
+    };
+    await resize(375);
+    await command('Page.navigate', {url:base + '/?section=conversas&conversation=__CONVERSATION__'});
+    await wait(`${el(learning)}?.checkVisibility() && ${el('[data-chat-live-history]')}.textContent.includes('Conferência concluída.')`,
+        'A conversa não carregou a última resposta.');
+"""
+
+
+ANALYSIS = CONVERSATION + r"""
+    await fill(source, 'Rascunho durante a análise');
+    await openMenu();
+    for (const width of [320,768,1366]) {
+        await resize(width);
+        await wait(`(() => {
+            const dialog = ${el(menu)};
+            return dialog.scrollWidth <= dialog.clientWidth + 1 && dialog.getBoundingClientRect().right <= innerWidth + 1
+                && dialog.getBoundingClientRect().left >= 0 && document.documentElement.scrollWidth <= innerWidth;
+        })()`, 'Menu de aprendizado cortado em ' + width);
+    }
+    await click(menu + ' [data-analysis=full]');
+    const card = el(box + ' .ma-proposal');
+    await wait(`${card}?.textContent.includes('Agrupe os relatórios por projeto.')`, 'A análise completa não iniciou sozinha.');
+    await wait(`${el(box + ' [data-analysis-context]')}?.textContent.includes('52')`, 'O diálogo não informou o tamanho do contexto.');
+    await closeAssistant();
+    if (!await evaluate(`${el(source)}.value === 'Rascunho durante a análise'`)) throw Error('A análise apagou o rascunho.');
+    await openMenu();
+    await wait(`${el(menu + ' [data-continue]')}?.checkVisibility() && !${el(menu + ' [data-continue]')}.disabled`,
+        'Não ofereceu retomar a análise da conversa.');
+    await click(menu + ' [data-continue]');
+    await wait(`${card}?.textContent.includes('Agrupe os relatórios por projeto.')`, 'A proposta da análise não foi retomada.');
+    await message('Corrija a proposta para agrupar por cliente.');
+    await wait(`${card}?.textContent.includes('Agrupe os relatórios por cliente.')`, 'Não aplicou a correção na análise.');
+    await click(box + ' [data-approve]');
+    await wait(`${transcript}?.includes('Alteração salva')`, 'Não confirmou a gravação.');
+    await closeAssistant();
+    await fill(source, 'Acrescente os totais do período.');
+    await click('[data-chat-send]');
+    await wait(`${el(source)}.value === '' && !${el(learning)}.disabled`, 'O novo envio não foi confirmado.');
+    await command('Page.reload');
+    await wait(`${el(learning)}?.checkVisibility() && ${el('[data-chat-live-history]')}.textContent.includes('Totais calculados.')`,
+        'A conversa não recuperou o novo turno.');
+    await openMenu();
+    const since = menu + ' [data-analysis=since]';
+    await wait(`${el(since)}?.disabled === false`, 'A análise incremental não ficou disponível para as novas mensagens.');
+    await click(since);
+    await wait(`${transcript}?.includes('Analisei os totais.')`, 'Não analisou as mensagens novas.');
+"""
+
+
+SELECTION = CONVERSATION + r"""
+    const fromMessage = '[data-chat-live-history] [aria-label="Ensinar a partir desta mensagem"]';
+    const fromReply = '[data-chat-live-history] [aria-label="Ensinar a partir desta resposta"]';
+    if (!await evaluate(`(() => {
+        const icon = button => button.querySelector('svg')?.innerHTML;
+        const memory = icon(${el(learning)});
+        return memory && memory !== icon(${el('[data-chat-model-open]')})
+            && icon(${el(fromReply)}) === memory && icon(${el(fromMessage)}) === memory;
+    })()`)) throw Error('As mensagens não usam o ícone de memória separado do ícone do modelo.');
+    await evaluate(`Array.from(document.querySelectorAll('${fromMessage}')).at(-1).click()`);
+    const picker = '.memory-picker[open]';
+    const checked = picker + ' [data-items] input:checked';
+    await wait(`${el(checked)}?.closest('label').textContent.includes('senhas')`, 'A ação não marcou a mensagem de origem.');
+    await click(picker + ' .primary-button:not(.secondary-button)');
+    await wait(`${transcript}?.includes('trecho selecionado') && !${el(box + ' [role=alert]')}.textContent`,
+        'Referências a senhas e permissões bloquearam o ensino a partir da mensagem.');
+    await message('Como tratar os campos de senha nos relatórios?');
+    await wait(`${transcript}?.includes('Evite reproduzir os valores.')`, 'Não foi possível discutir o trecho selecionado.');
+    await closeAssistant();
+    await openMenu();
+    await click(menu + ' [data-analysis=selection]');
+    const items = picker + ' [data-items] input';
+    const count = selector => 'document.querySelectorAll(' + JSON.stringify(selector) + ').length';
+    await wait(`${count(items)} === 50`, 'Não carregou a primeira página de mensagens.');
+    await evaluate(`Array.from(document.querySelectorAll('${items}')).at(-1).click()`);
+    await click(picker + ' [data-older]');
+    await wait(`${count(items)} === 52 && ${count(checked)} === 1`, 'O seletor perdeu a seleção ao buscar mensagens antigas.');
+    await click(picker + ' [data-toggle-all]');
+    if (!await evaluate(`${count(checked)} === 52 && !${el(picker + ' [data-analyze-selection]')}.disabled`)) {
+        throw Error('A seleção manual não admite todo o histórico carregado.');
+    }
+    await click(picker + ' [data-toggle-all]');
+    await click(items);
+    await evaluate(`Array.from(document.querySelectorAll('${items}')).at(-1).click()`);
+    await click(picker + ' [data-analyze-selection]');
+    await wait(`${transcript}?.includes('Dois trechos analisados.')`, 'A análise do trecho não partiu da seleção.');
+"""
+
+
+def complete_turn(gateway, chat, reply):
+    store = gateway.store
+    inbox = store.next_input(chat, 0)["id"]
+    execution = store.reserve(chat, 0, inbox, 60)
+    store.bind(execution, "p", "t", uuid4().hex)
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    store.save_terminal_output(execution, "completed", reply, uuid4().hex, "text", False)
+
+
+@pytest.fixture
+def conversation_analysis(site, tmp_path, monkeypatch):
+    gateway, owner, project, php = site
+    conversation = gateway.store.web_create(owner, "Relatórios", project_id=project)["id"]
+    for index in range(1, 27):
+        question, reply = f"Confira o relatório {index}.", f"Relatório {index} conferido."
+        if index == 26:
+            question = "Explique os campos de senhas e permissões nos relatórios. Indique ações proibidas sem autorização."
+            reply = "Conferência concluída."
+        gateway.store.web_submit(owner, conversation, uuid4().hex, question)
+        complete_turn(gateway, "web:" + conversation, reply)
+
+    def run(script):
+        browser, cookies = new_browser()
+        with panel(php, tmp_path, monkeypatch) as (url, process):
+            sign_in(browser, url, server=process)
+            run_browser_check(tmp_path, url, cookies, script.replace('__CONVERSATION__', conversation), timeout=90)
+
+    gateway.learning.assistant.start()
+    try:
+        yield run, gateway, project
+    finally:
+        gateway.stop_event.set()
+        gateway.learning.assistant.wake.set()
+
+
+def test_full_analysis_resume_refine_approve_and_analyze_only_new_messages(conversation_analysis, tmp_path, monkeypatch):
+    run, gateway, project = conversation_analysis
+    calls = []
+
+    def respond(_gateway, payload, _model):
+        calls.append(payload)
+        if len(calls) == 3:
+            return {"reply": "Analisei os totais.", "lookup": "", "changes": []}
+        order = "projeto" if len(calls) == 1 else "cliente"
+        return {"reply": "Confira a proposta.", "lookup": "", "changes": [{
+            "action": "create", "scope": "project", "target": "", "applies_when": "Quando listar relatórios.",
+            "instruction": f"Agrupe os relatórios por {order}.", "keywords": ["listar", "relatórios", order]}]}
+
+    monkeypatch.setattr(assistant_model, "respond", respond)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda chat: complete_turn(gateway, chat, "Totais calculados."))
+    run(ANALYSIS)
+    full, correction, delta = calls
+    assert len(full["context"]) == 52
+    assert full["context"][0]["text"] == "Confira o relatório 1."
+    assert full["context"][-1]["text"] == "Conferência concluída."
+    assert correction["context"] == full["context"]
+    assert correction["proposals"][0]["instruction"] == "Agrupe os relatórios por projeto."
+    assert [m["text"] for m in delta["context"]] == ["Acrescente os totais do período.", "Totais calculados."]
+    rule, = MemoryStore(tmp_path, project=project).list(10, 0)["instructions"]
+    assert rule["instruction"] == "Agrupe os relatórios por cliente."
+    assert MemoryStore(tmp_path).list(10, 0)["total"] == 0
+
+
+def test_mobile_memory_icon_and_selection_across_history_pages(conversation_analysis, monkeypatch):
+    run, _, _ = conversation_analysis
+    calls = []
+
+    def respond(_gateway, payload, _model):
+        calls.append(payload["context"])
+        reply = "Evite reproduzir os valores." if len(calls) == 1 else "Dois trechos analisados."
+        return {"reply": reply, "lookup": "", "changes": []}
+
+    monkeypatch.setattr(assistant_model, "respond", respond)
+    run(SELECTION)
+    selected, pages = calls
+    assert len(selected) == 1
+    assert "senhas e permissões" in selected[0]["text"]
+    assert [m["text"] for m in pages] == ["Confira o relatório 1.", "Conferência concluída."]
 
 
 ADMIN = ACTIONS + r"""

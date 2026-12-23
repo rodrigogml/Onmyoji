@@ -58,6 +58,7 @@
 .memory-assistant p, .memory-picker h2 { margin: 0; }
 .memory-assistant h2, .memory-picker h2 { font-size: 1.08rem; }
 .memory-assistant > header > div { flex: 1; min-width: 0; }
+.memory-assistant [data-analysis-context]:not(:empty) { margin-top: .2rem; color: var(--text); }
 .memory-assistant :is(button, summary), .memory-picker summary { cursor: pointer; }
 .memory-assistant button:disabled { cursor: default; opacity: .6; }
 .memory-assistant svg {
@@ -166,21 +167,97 @@
 .memory-picker {
     box-sizing: border-box;
     width: min(36rem, calc(100vw - 1.5rem));
-    max-height: 87dvh;
+    max-height: 90dvh;
     padding: 1rem;
     background: var(--surface);
     border: 1px solid var(--border-strong);
     border-radius: 1rem;
     color: var(--text);
+    overscroll-behavior: contain;
 }
-.memory-picker label { display: flex; gap: .55rem; align-items: start; padding-block: .55rem; overflow-wrap: anywhere; }
-.memory-picker [data-items] { max-height: 47dvh; overflow: auto; margin: .9rem 0; }
+.memory-picker[open] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(4rem, 1fr) auto auto;
+    gap: .55rem;
+}
+.memory-picker label {
+    display: flex;
+    gap: .65rem;
+    align-items: start;
+    padding: .7rem .5rem;
+    line-height: 1.4;
+    font-size: .9rem;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.memory-picker label:has(:checked) { background: var(--selection-background); }
+.memory-picker input { flex-shrink: 0; width: 1rem; height: 1rem; margin: .12rem 0 0; accent-color: var(--gold); }
+.memory-picker [data-items] { max-height: 48dvh; overflow: auto; overscroll-behavior: contain; }
 .memory-picker [data-items] label + label { border-top: 1px solid var(--border); }
-.memory-picker p { overflow-wrap: anywhere; }
-.ma-pick-actions { justify-content: flex-end; gap: .5rem; }
+.memory-picker p { margin: 0; overflow-wrap: anywhere; }
+.ma-pick-tools { display: flex; flex-wrap: wrap; gap: .3rem .75rem; }
+.ma-pick-tools button {
+    padding: .4rem 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-size: .875rem;
+    color: var(--gold);
+    cursor: pointer;
+}
+.ma-pick-tools button:last-child { margin-inline-start: auto; }
+.ma-pick-tools button:disabled { color: var(--muted); cursor: default; }
+.ma-pick-tools button:hover { text-decoration: underline; }
+.ma-pick-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; align-items: stretch; }
 .chat-app:not([data-chat-memory-context]) [data-message-memory] { display:none; }
-.chat-learning .ma-links { margin-top: 1rem; }
-.chat-learning .ma-links .primary-button { font-size: .9rem; }
+.chat-learning {
+    width: min(35rem, calc(100vw - 1.5rem));
+    max-height: 90dvh;
+    padding: 0 1.15rem 1.15rem;
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+}
+.chat-learning .ma-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    border-bottom: 1px solid var(--border);
+    padding: .65rem 0;
+    background: var(--surface);
+}
+.chat-learning .ma-heading h2 { margin: 0; }
+.ma-heading [data-close] {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2.5rem;
+    height: 2.5rem;
+    background: transparent;
+    border: 0;
+    border-radius: .6rem;
+    color: var(--text);
+    cursor: pointer;
+}
+.ma-heading [data-close]:hover { background: var(--surface-hover); }
+.ma-heading svg { width: 1.2rem; height: 1.2rem; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.chat-learning section { padding-top: 1rem; }
+.chat-learning section:not(:last-child) { padding-bottom: 1rem; border-bottom: 1px solid var(--border); }
+.chat-learning h3 { margin: 0; font-size: .96rem; }
+.chat-learning p { margin: .45rem 0 0; }
+.chat-learning .ma-meta { font-size: .85rem; }
+.chat-learning p:empty, .chat-learning .ma-links:empty { display: none; }
+.chat-learning .ma-links, .chat-learning [data-suggestions], .chat-learning details { margin-top: .7rem; }
+.chat-learning .ma-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.chat-learning .ma-options .primary-button { text-align: center; align-content: center; text-wrap: balance; }
+.chat-learning [data-analysis="full"], .chat-learning [data-continue] { grid-column: 1 / -1; }
+.chat-learning summary { cursor: pointer; color: var(--text); font-weight: 600; }
+.chat-learning [data-history] { margin-bottom: .75rem; }
+.chat-learning [data-analyze], .chat-learning [data-suggestions] { width: 100%; }
 .chat-learning .ma-counts {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -192,7 +269,8 @@
     background: var(--field);
 }
 .chat-learning .ma-counts dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 700; }
-.chat-learning a { color: inherit; }
+.chat-learning-actions { align-items: center; }
+.chat-learning a { color: inherit; margin-inline-end: auto; font-size: .9rem; }
 .chat-learning .ma-links button { padding-block: .65rem; }
 .ma-offer {
     max-width: min(100%, var(--chat-line-width));
@@ -208,4 +286,13 @@
     .memory-assistant [data-expand] { display: none !important; }
     .ma-toolbar { gap: .1rem; padding-inline: .3rem; }
     .memory-assistant .ma-toolbar button { padding-inline: .35rem; }
+}
+@media (max-width: 440px) {
+    .chat-learning, .memory-picker { padding-inline: .85rem; }
+    .chat-learning [data-conversation] .ma-options { grid-template-columns: minmax(0, 1fr); }
+    .memory-picker .primary-button, .chat-learning .ma-options button { padding-inline: .35rem; }
+    .chat-learning .ma-heading h2 { font-size: 1rem; }
+}
+@media (max-width: 360px) {
+    .chat-learning .ma-options { grid-template-columns: minmax(0, 1fr); }
 }

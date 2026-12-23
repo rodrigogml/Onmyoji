@@ -10,6 +10,7 @@ import time
 
 from ..reconciliation import McpReconciliation
 from . import assistant_changes
+from .conversation_context import ConversationContext, redact_context
 from .extractor import safe_text
 from .store import MemoryStore, MemoryStoreError
 
@@ -17,6 +18,11 @@ RETENTION = 30 * 86400
 BUSY = ("queued", "processing")
 MODES = {"chat": "Conversar com a memória", "teach": "Ensinar agora", "search": "Consultar memórias",
          "review": "Revisar memórias", "simulate": "Testar memória"}
+ANALYSES = {"full": "Análise da conversa completa", "since": "Análise desde a última revisão",
+            "selection": "Análise das mensagens selecionadas"}
+ANALYZE = ("Analise as mensagens da conversa em ordem e proponha aprendizados reutilizáveis. "
+           "Considere minhas preferências, decisões, correções e exceções. Compare com as memórias existentes, "
+           "indique o escopo e a justificativa de cada proposta e tire dúvidas comigo antes de salvar.")
 # A aprovação é uma mensagem inteira do operador, nunca um trecho escolhido pelo modelo.
 CONFIRM = re.compile(r"(?:(?:sim[, ]+)?(?:pode |vamos )?(?:salvar|gravar|aplicar|aprovar)|"
                      r"(?:eu )?(?:aprovo|confirmo|salve|aplique|grave|aprovado|aprovada))"
@@ -178,6 +184,8 @@ class MemoryAssistant:
     def _public(d):
         result = {k: d[k] for k in ("id", "title", "conversation", "project", "project_name", "mode", "status",
                                      "revision", "updated", "changes", "error", "progress")}
+        if "analysis" in d:
+            result["analysis"] = d["analysis"]
         # A resposta do proxy é limitada. A sessão conserva o histórico completo no Gateway.
         size = 0
         messages = []
@@ -295,26 +303,6 @@ class MemoryAssistant:
         d.update(changes=changes, status="proposed")
         _message(d, "assistant", "Sugestão para revisão. " + item["reason"])
 
-    def _selection(self, d, identifiers):
-        from .learning_queue import eligible
-
-        chat = d["chat"]
-        _require(chat.startswith("web:") and isinstance(identifiers, list) and 1 <= len(identifiers) <= 24)
-        selected = []
-        for identifier in dict.fromkeys(_identifier(i) for i in identifiers):
-            row = self.db.execute("""SELECT m.role,m.text,i.turn_context FROM web_messages m
-                JOIN inbox_items i ON m.inbox_id=i.id JOIN learning_inputs q ON q.inbox=i.id
-                WHERE m.conversation_id=? AND m.id=? AND q.chat=? AND q.generation=? AND q.epoch=?
-                AND q.state NOT IN ('waiting','expired') AND m.state='completed'
-                AND m.log_only=0 AND m.intermediate=0""",
-                (chat[4:], identifier, chat, d["generation"], d["epoch"])).fetchone()
-            _available(row and row[0] in ("user", "assistant"))
-            context = json.loads(row[2])
-            _available(eligible(chat, "web", context))
-            selected.append({"role": row[0], "text": _safe(row[1])})
-        _require(sum(len(m["text"]) for m in selected) <= 32000, "Selecione um trecho menor da conversa.")
-        return selected
-
     def _open(self, principal, owner, fields, telegram_chat):
         mode = fields.get("mode", "chat")
         _require(isinstance(mode, str) and mode in MODES)
@@ -338,13 +326,29 @@ class MemoryAssistant:
         selected = fields.get("message_ids", [])
         context = fields.get("context_text")
         _require(isinstance(selected, list) and (not context or telegram_chat))
+        analysis = fields.get("analysis")
+        if analysis is not None:
+            _require(isinstance(analysis, str) and analysis in ANALYSES and bool(selected) == (analysis == "selection"))
+            mode = "teach"
+        if selected or analysis:
+            _require(conversation and not telegram_chat and not source and not fields.get("rule"))
+            selected = list(dict.fromkeys(_identifier(identifier) for identifier in selected))
         d = dict(id=secrets.token_urlsafe(18), principal=principal, owner=owner, chat=chat, project=project,
                  generation=binding["generation"] if binding else None, epoch=self.queue.epoch(), updated=time.time(),
                  conversation=conversation, title=MODES[mode], mode=mode, revision=0, status="ready",
-                 error="", messages=[], changes=[], context=[], progress=None, linked=bool(selected or source or context))
+                 error="", messages=[], changes=[], context=[], progress=None, linked=bool(selected or analysis or source or context))
         self._validate(d)
-        if selected:
-            d["context"] = self._selection(d, selected)
+        if selected or analysis:
+            history = ConversationContext(self.queue, chat, owner)
+            try:
+                snapshot = history.select(analysis or "selection", selected)
+            except ValueError as exc:
+                raise DialogError("Uma mensagem está indisponível. Atualize a seleção.", "selection_expired", 409) from exc
+            if not snapshot:
+                message = ("Não há mensagens novas desde a última análise." if analysis == "since"
+                           else "Não há mensagens concluídas disponíveis para análise nesta conversa.")
+                raise DialogError(message, "no_messages", 409)
+            d["message_ids"], d["analysis"] = snapshot
         elif context:
             d["context"] = [{"role": "context", "text": _safe(context)}]
         if source:
@@ -356,11 +360,14 @@ class MemoryAssistant:
             d["rule"] = rule["id"]
             d["title"] = rule["applies_when"][:85]
             _message(d, "assistant", rule["applies_when"] + "\n" + rule["instruction"])
-        if fields.get("text") or (mode == "review" and not d["messages"]):
+        if analysis:
+            self._enqueue(d, fields.get("text", ANALYZE), fields.get("voice", False))
+            d["title"] = ANALYSES[analysis]
+        elif fields.get("text") or (mode == "review" and not d["messages"]):
             text = fields.get("text") or "Revise as memórias deste escopo e identifique conflitos e duplicidades."
             self._enqueue(d, text, fields.get("voice", False))
         elif not d["messages"]:
-            _message(d, "assistant", "O que deseja aprender com o trecho selecionado?" if d["context"] else
+            _message(d, "assistant", "O que deseja aprender com o trecho selecionado?" if d["context"] or selected else
                      {"teach": "O que deseja que eu lembre nas próximas solicitações?",
                       "search": "Que orientação você quer consultar?",
                       "simulate": "Descreva a situação em que deseja testar as memórias."}.get(
@@ -370,11 +377,13 @@ class MemoryAssistant:
     def _operator_text(self, d, text):
         from .assistant_model import read_rule
 
-        _require(isinstance(text, str) and len(text) <= 12000)
+        _require(isinstance(text, str) and 0 < len(text.strip()) <= 12000)
         ids = set(RULE_ID.findall(text))
         _require(len(ids) <= 24)
         for identifier in ids:
             read_rule(self.root, d["project"], identifier)
+        if d["principal"].startswith("web:"):
+            return redact_context(text.strip())
         return _safe(text, known=ids)
 
     def _enqueue(self, d, text, voice):
@@ -545,6 +554,8 @@ class MemoryAssistant:
                 return False
             if progress:
                 active["progress"] = d["progress"] = progress
+                if "analysis" in d:
+                    active["analysis"] = d["analysis"]
                 self._save(active, advance=False)
             return True
 
@@ -555,7 +566,23 @@ class MemoryAssistant:
         started = time.monotonic()
         error = ""
         try:
-            reply, changes = discuss(self.gateway, d, model, running)
+            if d.get("message_ids") and not d.get("context_summary"):
+                with self.learning.lock:
+                    if not current():
+                        return True
+                    try:
+                        history = ConversationContext(self.queue, d["chat"], d["owner"])
+                        d["context"] = history.read(d["message_ids"])
+                    except ValueError:
+                        error = "O trecho selecionado mudou ou não está mais disponível. Faça uma nova seleção."
+                masked = 0
+                for message in d["context"]:
+                    clean = redact_context(message["text"])
+                    masked += clean != message["text"]
+                    message["text"] = clean
+                d["analysis"]["redacted"] = masked
+            if not error:
+                reply, changes = discuss(self.gateway, d, model, running)
         except MemoryStoreError as exc:
             error = str(exc)
         except Exception:
@@ -563,6 +590,8 @@ class MemoryAssistant:
             if not self.cancelled.is_set() and not self.gateway.stop_event.is_set():
                 self.gateway._diagnostic("memory.failed", reason="dialog_processing")
         finally:
+            if d.get("message_ids"):
+                d["context"] = []
             self.active_dialog = None
         with self.learning._write():
             if not current():
@@ -575,9 +604,15 @@ class MemoryAssistant:
                 self._event(row[0], "failures")
                 d.update(status="failed", error=error)
             else:
+                analysis = d.get("analysis")
+                if analysis and analysis["kind"] in ("full", "since") and not d.get("analysis_done"):
+                    ConversationContext(self.queue, d["chat"], d["owner"]).complete(analysis["through"])
+                    d["analysis_done"] = True
                 if changes and changes != d["changes"]:
                     evidence = RULE_ID.sub("memória", d["messages"][-1]["text"])
-                    d["evidence"] = evidence[:500]
+                    if analysis and evidence == ANALYZE:
+                        evidence = f"{ANALYSES[analysis['kind']]} · {analysis['total']} mensagens."
+                    d["evidence"] = evidence[:500] if safe_text(evidence) else "Orientação revisada no diálogo de memória."
                 _message(d, "assistant", reply)
                 d.update(status="proposed" if changes else "ready", changes=changes)
             self._save(d)

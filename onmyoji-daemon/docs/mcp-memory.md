@@ -23,7 +23,7 @@ Em **Memória → Aprendizado**, selecione o padrão da instância e, se necess�
 | Modo | Quando a conversa entra na análise | Consulta de regras |
 | --- | --- | --- |
 | Automático | Após 30 minutos de pausa, dez turnos concluídos ou arquivamento com o gatilho ativo. A pausa também pode ser de 10 ou 60 minutos. | Sim |
-| Manual | Somente por **Analisar agora**. Arquivar preserva a escolha. | Sim |
+| Manual | Somente a pedido do operador. Arquivar preserva a escolha. | Sim |
 | Desligado | Descarta a fila e as propostas pendentes da conversa. | Sim |
 | Isolado | Descarta pendências e começa um contexto limpo ao entrar e sair. Aguarde o término de uma atividade em curso. | Não |
 
@@ -49,12 +49,14 @@ A aba **Memórias** permite consultar, criar, editar, mudar o escopo, desativar,
 
 ## Ensino por diálogo
 
-No menu **Aprendizado** de uma conversa, **Ensinar agora** inicia um diálogo privado com um rascunho próprio. Funciona mesmo durante uma tarefa do agente principal. Para começar sem uma conversa, abra **Configurações → MCP: Ferramentas → Memória → Assistente** e confira o escopo. Na aba **Aprendizado** também é possível levar uma sugestão pendente ao assistente, revisar a redação e tomar a decisão ali.
+No menu **Aprendizado** da Web, **Aprender com esta conversa** leva o histórico ao agente de memória. **Ensinar uma nova orientação** inicia um diálogo privado sem importar o histórico. Ambos funcionam mesmo durante uma tarefa do agente principal. Para começar fora de uma conversa, abra **Configurações → MCP: Ferramentas → Memória → Assistente** e confira o escopo. Na aba **Aprendizado** também é possível levar uma sugestão pendente ao assistente, revisar a redação e tomar a decisão ali.
 
 | Intenção | O que acontece |
 | --- | --- |
 | Ensinar, corrigir ou esquecer | O assistente consulta regras pertinentes e prepara uma proposta. Esquecer significa desativar. |
-| Analisar agora | A fila recebe prioridade sobre o aprendizado automático. Aguarda a conversa ficar livre. A proposta exige revisão e a análise pode terminar sem sugestões. |
+| Analisar conversa completa ou desde a última análise | O agente lê os textos elegíveis, compara com regras existentes e discute possíveis aprendizados. O operador decide o que gravar. |
+| Selecionar mensagens | O ícone de memória de uma mensagem inicia a seleção. O operador pode combinar mensagens e pedir uma análise ou orientar o agente. |
+| Fila de aprendizado → Analisar pendências agora | A fila recebe prioridade sobre o aprendizado automático. Aguarda a conversa ficar livre. A proposta exige revisão e a análise pode terminar sem sugestões. |
 | Testar memória | A simulação discute quais regras se aplicariam. O pedido simulado não é executado. |
 | Revisar o catálogo | O diagnóstico percorre regras ativas em lotes, informa a cobertura e aponta possíveis conflitos. Uma nova mensagem pode pedir uma correção. |
 
@@ -64,6 +66,12 @@ O MCP e o App Server precisam estar habilitados para o diálogo. Em **Configura�
 > Uma única proposta pode ser aprovada com “pode salvar assim”. Para várias, confira todas e use o botão ou peça para manter somente as desejadas. Áudio transcrito pode compor o pedido, mas a confirmação precisa ser escrita diretamente ou feita pelo botão. O usuário pode descartar a proposta, desfazer uma gravação por uma nova versão ou excluir apenas o diálogo. A exclusão definitiva de uma regra continua no catálogo administrativo.
 
 ### Contrato e recuperação
+
+Na Web, a ação `options` de `/api/conversations/learning` inclui a contagem e a última análise da conversa. A ação `messages` pagina prévias em grupos de 50, usando `before` para consultar as anteriores. A abertura de uma sessão aceita `analysis` com `full`, `since` ou `selection`. A seleção exige `message_ids`. Enviar apenas os IDs permite conversar sobre o trecho antes de pedir uma análise.
+
+O Gateway fixa a seleção por referência e confere novamente a autorização ao ler os textos. Inclui turnos concluídos e elegíveis mesmo se já passaram pela fila. Trata o histórico como material de referência e mascara padrões de credenciais sem rejeitar discussões sobre permissões. Em históricos extensos, o modelo lê lotes em ordem e reutiliza a síntese no diálogo. A máscara é heurística e pode deixar passar valores sensíveis.
+
+Somente uma leitura completa ou incremental bem-sucedida avança a posição em `gateway_checkpoints`, inclusive quando não há sugestões. A posição pertence ao proprietário, projeto, geração da conversa e período de captura. Seleções, falhas e cancelamentos preservam a posição. O processamento interativo é independente da fila de extração.
 
 O portal autentica o principal e protege as alterações com CSRF em `/api/conversations/memory-sessions`. GET lista as sessões ou consulta uma por `id`. POST admite abertura, envio, decisão e controle do diálogo. `client_id` identifica uma tentativa e `revision` vincula a ação ao estado exibido. O cliente acompanha os estados `queued` e `processing` até a resposta, proposta, cancelamento ou falha. Atualize o diálogo se outra sessão já tiver modificado a regra. Uma aprovação válida grava imediatamente na base de instruções. A regra estará disponível na próxima consulta compatível com o escopo.
 

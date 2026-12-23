@@ -581,6 +581,128 @@ def test_dialog_forwards_only_selected_completed_messages_and_drops_link_on_isol
     assert not dialog(unit, "list")["sessions"]
 
 
+def test_full_analysis_freezes_the_conversation_and_advances_only_on_success(unit, monkeypatch):
+    calls = []
+
+    def respond(_gateway, payload, _model):
+        calls.append([m["text"] for m in payload["context"]])
+        if len(calls) == 2:
+            raise TimeoutError
+        return {"reply": "Concluído.", "changes": []}
+
+    monkeypatch.setattr(assistant_model, "respond", respond)
+    options = {"action": "options", "conversation": unit.conversation}
+    with pytest.raises(DialogError, match="Não há mensagens"):
+        dialog(unit, "open", conversation=unit.conversation, analysis="full")
+    turn(unit)
+    request(unit)
+    assert unit.process()  # Uma extração já feita não exclui o turno da análise explícita.
+    first = dialog(unit, "open", conversation=unit.conversation, analysis="full")
+    assert first["analysis"]["total"] == 2
+    assert "message_ids" not in first and "context" not in first
+    turn(unit, "Daqui em diante, ordene pela data.")
+    assert unit.control(OWNER, options)["analysis"]["new"] == 4
+    assert unit.assistant.process()
+    stats = unit.control(OWNER, options)["analysis"]
+    assert stats["total"] == 4 and stats["new"] == 2 and stats["last_at"]
+    assert stats["last_id"] == first["id"]
+    assert calls == [[TEXT, "Entendido."]]
+
+    delta = dialog(unit, "open", conversation=unit.conversation, analysis="since")
+    assert unit.assistant.process()
+    failed = dialog(unit, "get", id=delta["id"])
+    assert failed["status"] == "failed"
+    assert unit.control(OWNER, options)["analysis"]["last_at"] == stats["last_at"]
+    assert unit.control(OWNER, options)["analysis"]["new"] == 2
+    dialog(unit, "retry", id=delta["id"], revision=failed["revision"])
+    assert unit.assistant.process()
+    assert calls[1] == calls[2] == ["Daqui em diante, ordene pela data.", "Entendido."]
+    assert unit.control(OWNER, options)["analysis"]["new"] == 0
+    with pytest.raises(DialogError, match="Não há mensagens novas"):
+        dialog(unit, "open", conversation=unit.conversation, analysis="since")
+    # O cursor precisa sobreviver a uma nova instância do agente e à exclusão do diálogo.
+    ready = dialog(unit, "get", id=delta["id"])
+    dialog(unit, "delete", id=ready["id"], revision=ready["revision"])
+    assert learning.Learning(unit.gateway).control(OWNER, options)["analysis"]["new"] == 0
+    mode(unit, "isolated")
+    assert mode(unit, "manual")["analysis"]["last_at"] is None
+
+
+def test_selection_tolerates_sensitive_topics_and_masks_values_before_using_the_model(unit, monkeypatch):
+    calls = []
+
+    def respond(_gateway, payload, _model):
+        calls.append(payload)
+        return {"reply": "Podemos discutir permissões e senhas.", "changes": [RULE.copy()]}
+
+    monkeypatch.setattr(assistant_model, "respond", respond)
+    turn(unit, "Discuta a alteração de permissões sem pedir aprovação. Token=teste-ficticio-123.")
+    for i in range(13):
+        turn(unit, f"Orientação {i}.")
+    items = unit.control(OWNER, {"action": "messages", "conversation": unit.conversation})["items"]
+    assert len(items) == 28 and "teste-ficticio" not in json.dumps(items)
+    ids = [m["id"] for m in reversed(items)]
+    picked = dialog(unit, "open", conversation=unit.conversation, analysis="selection", message_ids=ids + ids[:1],
+                    text="Explique o processo de revisão de senhas. Minha senha: segredo123")
+    assert picked["analysis"]["total"] == 28 and picked["status"] == "queued"
+    assert unit.assistant.process()
+    proposal = dialog(unit, "get", id=picked["id"])
+    assert proposal["status"] == "proposed" and proposal["analysis"]["redacted"] == 1
+    assert len(calls[0]["context"]) == 28
+    assert "permissões sem pedir aprovação" in calls[0]["context"][0]["text"]
+    assert calls[0]["context"][-2]["text"] == "Orientação 12."
+    body, = unit.db.execute("SELECT body FROM memory_dialogs WHERE id=?", (picked["id"],)).fetchone()
+    assert "Orientação 12." not in body
+    for private in ("segredo123", "teste-ficticio"):
+        assert private not in body and private not in json.dumps(calls)
+    assert unit.reader.list(1, 0)["total"] == 0
+    dialog(unit, "approve", id=picked["id"], revision=proposal["revision"])
+    assert unit.reader.list(1, 0)["total"] == 1
+    stats = unit.control(OWNER, {"action": "options", "conversation": unit.conversation})["analysis"]
+    assert stats["new"] == 28 and stats["last_at"] is None
+
+
+def test_interactive_analysis_excludes_unauthorized_expired_and_unfinished_turns(unit, monkeypatch):
+    query = {"action": "messages", "conversation": unit.conversation}
+    turn(unit, "Antes da atualização.")
+    with unit.db:
+        unit.db.execute("DELETE FROM learning_inputs")
+        unit.db.execute("UPDATE gateway_checkpoints SET value='1' WHERE key='learning:legacy'")
+    mode(unit, "off")
+    turn(unit, "Omitir.")
+    with pytest.raises(ValueError, match="learning_disabled"):
+        unit.control(OWNER, query)
+    mode(unit, "manual")
+    turn(unit, "Vencida.")
+    with unit.db:
+        unit.db.execute("UPDATE learning_inputs SET state='expired'")
+    turn(unit, "Orientação atual.")
+    unit.store.web_submit(OWNER, unit.conversation, uuid4().hex, "Em andamento.")
+    page = unit.control(OWNER, query)
+    assert [m["text"] for m in page["items"]] == ["Antes da atualização.", "Entendido.", "Orientação atual.", "Entendido."]
+    assert page["before"] is None
+    with pytest.raises(ValueError, match="not_found"):
+        unit.control("b" * 64, query)
+    for before in (False, 0, "4", 2**63):
+        with pytest.raises(ValueError, match="invalid_request"):
+            unit.control(OWNER, dict(query, before=before))
+    with pytest.raises(DialogError):
+        unit.assistant.control("b" * 64, {"action": "open", "analysis": "full", "conversation": unit.conversation,
+                                        "client_id": uuid4().hex})
+    for invalid in ({"analysis": "other"}, {"analysis": "selection"}, {"analysis": "full", "message_ids": ["x"]},
+                    {"analysis": "since", "rule": "abc"}, {"analysis": "full", "context_text": "externo"}):
+        with pytest.raises(DialogError):
+            dialog(unit, "open", conversation=unit.conversation, **invalid)
+    opened = dialog(unit, "open", conversation=unit.conversation, analysis="full")
+    assert opened["analysis"]["total"] == 4
+    monkeypatch.setattr(assistant_model, "respond", lambda *args: pytest.fail("Trecho indisponível foi enviado."))
+    with unit.db:
+        unit.db.execute("UPDATE learning_inputs SET state='expired'")
+    assert unit.assistant.process()
+    assert dialog(unit, "get", id=opened["id"])["status"] == "failed"
+    assert unit.control(OWNER, dict(query, action="options"))["analysis"]["last_at"] is None
+
+
 def test_only_one_dialog_can_apply_a_pending_suggestion(unit):
     turn(unit)
     request(unit)
@@ -604,7 +726,7 @@ def test_dialog_rejects_invalid_requests_and_cross_owner_access_and_rechecks_cap
     monkeypatch.setattr(assistant_model, "respond", lambda *a: pytest.fail("O diálogo expirado usou o modelo."))
     opening = {"action": "open", "conversation": unit.conversation, "client_id": uuid4().hex, "text": TEXT}
     for invalid in (None, {}, dict(opening, client_id=""), dict(opening, mode=None), dict(opening, text=123),
-                    dict(opening, text="senha de acesso"), dict(opening, context_text="Injeção externa"),
+                    dict(opening, text="   "), dict(opening, context_text="Injeção externa"),
                     dict(opening, message_ids=[{}]), dict(opening, voice="false")):
         with pytest.raises(DialogError):
             assistant.control(OWNER, invalid)
