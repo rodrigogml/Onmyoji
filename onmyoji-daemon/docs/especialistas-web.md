@@ -17,8 +17,8 @@ As preferências ficam em [specialists.toml](../../docs/state-layout.md) no dire
 
 ## Utilização
 
-1. Selecione o projeto, se necessário. Abra **Especialistas** ou digite `@api` na caixa de mensagem.
-2. Escolha o especialista. Para escrever seu próprio pedido, clique em **Usar sem trabalho**. Mesmo quando há uma única opção destacada, o campo fica como estava. A pesquisa por menção consome somente o trecho de busca. Para usar o modelo de um trabalho, confira a prévia e clique em **Usar trabalho**. O prompt entra no fim do rascunho, com uma quebra de linha quando necessária.
+1. Selecione o projeto, se necessário. Para fazer um pedido livre, digite `@api` e escolha uma sugestão. A escolha pelo `@`, inclusive em **Ver galeria e categorias**, ativa o especialista sem abrir a tela de trabalhos. Só o trecho de busca sai do rascunho.
+2. Se preferir escolher um trabalho desde o início, abra o botão **Especialistas** e selecione o cartão. Confira a prévia e clique em **Usar trabalho** para acrescentar o prompt ao fim do rascunho, com quebra de linha quando necessária. **Usar sem trabalho** permite seguir sem o modelo.
 3. Escreva sua mensagem ou complete o modelo e envie. `workflow.project_root` sugere `.` no diretório efetivo e os outros parâmetros sem valor recebem `NULL`. Uma entrada obrigatória pode ser esclarecida em linguagem natural.
 4. Continue escrevendo para o mesmo especialista. Para passar de uma conversa livre a um trabalho do catálogo, clique no retrato e em **Escolher trabalho**. Para fazer o caminho inverso, use **Trocar trabalho** e **Usar sem trabalho**. Clique no retrato para trocar de especialista ou trabalho. Escolha **Remover especialista** para voltar ao Shikigami. Um trecho editado permanece no rascunho.
 

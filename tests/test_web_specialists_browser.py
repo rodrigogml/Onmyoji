@@ -92,17 +92,15 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
     const suggestion = node('[data-chat-specialist-option="0"]');
     await waitFor(suggestion + '?.textContent.includes("Revisão técnica")', 'Busca por nome sem acento.');
     await command('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',windowsVirtualKeyCode:13});
+    await waitFor(spec('open') + '.title === "Revisão técnica" && ' + menu + '.hidden', 'Enter não selecionou o especialista sem trabalho.');
+    if (await evaluate(spec('dialog') + '.open || document.activeElement !== ' + input)
+        || await evaluate(input + '.value') !== 'Texto original\n')
+        throw Error('A menção abriu um diálogo, deslocou o foco ou alterou o texto além da busca.');
+    await click(spec('open'));
+    await waitFor(spec('switch-work') + '.getClientRects().length && ' + spec('switch-work') + '.textContent === "Escolher trabalho"',
+        'O retrato não ofereceu a seleção posterior de trabalho.');
+    await click(spec('switch-work'));
     await waitFor(spec('works') + '.matches(":not([hidden])") && !' + spec('apply') + '.disabled', 'Trabalho indisponível.');
-    await click(spec('cancel'));
-    if (await evaluate(input + '.value') !== 'Texto original\n@revisao') throw Error('Cancelar alterou o texto.');
-    await set(input, 'Texto original\n@rev');
-    await waitFor(suggestion + '?.getClientRects().length', 'Segunda busca falhou.');
-    await click(suggestion);
-    await waitFor(spec('works') + '.matches(":not([hidden])")', 'A seleção não abriu os trabalhos.');
-    await click(spec('back'));
-    await waitFor(spec('card') + '?.getClientRects().length', 'O cartão não reapareceu.');
-    if (!await evaluate(spec('dialog') + '.scrollWidth <= ' + spec('dialog') + '.clientWidth + 1')) throw Error('Galeria excede a tela.');
-    await click(spec('card'));
     await click(spec('apply'));
     if (await evaluate(input + '.value') !== 'Texto original\nRevisar . com NULL.') throw Error('Inserção incorreta do prompt.');
     await click(spec('open'));
@@ -112,6 +110,14 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
     if (await evaluate(input + '.value') !== 'Texto original\n') throw Error('A remoção alterou o texto manual.');
     await click(spec('open'));
     await waitFor(spec('card') + '?.getClientRects().length', 'Galeria indisponível pelo botão.');
+    await click(spec('card'));
+    await click(spec('back'));
+    await waitFor(spec('card') + '?.getClientRects().length', 'O cartão não reapareceu.');
+    if (!await evaluate(spec('dialog') + '.scrollWidth <= ' + spec('dialog') + '.clientWidth + 1')) throw Error('Galeria excede a tela.');
+    await click(spec('cancel'));
+    if (await evaluate(input + '.value') !== 'Texto original\n') throw Error('Cancelar alterou o texto.');
+    await click(spec('open'));
+    await waitFor(spec('card') + '?.getClientRects().length', 'A galeria não reabriu.');
     await click(spec('card'));
     await click(spec('apply'));
     await set(input, 'Texto original\nRevisar . com escopo.');
@@ -215,12 +221,16 @@ def test_switch_remove_and_restore_specialist_per_conversation(tmp_path, monkeyp
     if (!await evaluate(recipient('Especialistas'))) throw Error('O outro chat herdou o especialista.');
     await changeChat('Principal');
     await waitFor(recipient('Revisão técnica'), 'O chat perdeu seu especialista ao voltar.');
-    await evaluate(input + '.focus()');
-    await command('Input.insertText', {text:'@segundo'});
+    await click('specialist-open');
+    await waitFor(field('specialist-reinsert') + '.getClientRects().length', 'Não foi possível reinserir o prompt.');
+    await click('specialist-reinsert');
+    await click('specialist-apply');
+    await command('Input.insertText', {text:'\n@segundo'});
     await waitFor(field('chat-specialist-option') + '?.textContent.includes("Segundo especialista")', 'Menção indisponível.');
     await click('chat-specialist-option');
-    await waitFor(field('specialist-works') + '.getClientRects().length', 'O trabalho não abriu.');
-    await click('specialist-apply');
+    await waitFor(open + '.title === "Segundo especialista" && !' + field('specialist-dialog') + '.open',
+        'A menção não trocou o especialista diretamente.');
+    if (await evaluate(input + '.value') !== 'Revisar . com NULL.\n') throw Error('A menção apagou ou substituiu o prompt anterior.');
     await send('Segunda etapa', 2);
     await waitFor(recipient('Segundo especialista'), 'A troca não se manteve após o envio.');
     await send('Terceira etapa', 3);
@@ -239,6 +249,7 @@ def test_switch_remove_and_restore_specialist_per_conversation(tmp_path, monkeyp
         assert [(row["text"], (row.get("specialist") or {}).get("specialist_id")) for row in messages] == [
             ("Primeiro pedido", "review"), ("Segunda etapa", "second"), ("Terceira etapa", "second"),
             ("Com o Shikigami", None)]
+        assert [row["specialist"]["work_id"] for row in messages[:3]] == ["audit", None, None]
 
 
 def test_specialist_without_work_by_button_and_mention(tmp_path, monkeypatch):
@@ -330,9 +341,10 @@ def test_specialist_without_work_by_button_and_mention(tmp_path, monkeypatch):
     await type('@segundo');
     await waitFor(field('chat-specialist-option') + '?.textContent.includes("Segundo especialista")', 'Busca no meio do texto falhou.');
     await click('chat-specialist-option');
-    await waitFor(free + '.getClientRects().length', 'A menção não ofereceu a opção livre.');
-    await click('specialist-without-work');
     await checkFree('Segundo especialista', 'Antes\n\nDepois');
+    if (await evaluate(field('specialist-dialog') + '.open || document.activeElement !== ' + input
+        + ' || ' + input + '.selectionStart !== 6 || ' + input + '.selectionEnd !== 6'))
+        throw Error('A menção abriu um diálogo ou deslocou o cursor do ponto de edição.');
     await send(4, 'second');
     await click('specialist-open');
     await waitFor(field('specialist-current') + '.getClientRects().length', 'O novo destinatário não foi mantido.');
@@ -402,6 +414,13 @@ def test_catalogue_unavailable_then_recovers_in_existing_and_new_conversations(t
     await waitFor(button + '.matches(":enabled:not([hidden])") && !' + input + '.value', 'Conversa nova indisponível.');
     await type();
     await waitFor(option + '?.textContent.includes("Revisão técnica")', 'Menção indisponível na conversa nova.');
+    const gallery = field('chat-specialist-option="1"');
+    await waitFor(gallery + '?.textContent.includes("Ver galeria e categorias")', 'A menção não ofereceu a galeria.');
+    await evaluate(gallery + '.click()');
+    await waitFor(field('specialist-card') + '?.getClientRects().length', 'A galeria não abriu pela menção.');
+    await evaluate(field('specialist-card') + '.click()');
+    await waitFor(button + '.title === "Revisão técnica" && !' + field('specialist-dialog') + '.open && !' + input + '.value',
+        'A galeria aberta pelo @ não selecionou diretamente o especialista sem trabalho.');
 """)
 
 

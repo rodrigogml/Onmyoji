@@ -203,6 +203,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         const selected = filtered.filter(person => !panel.category || category(person) === panel.category);
         cards.replaceChildren(...selected.map(person => {
             const control = action('', () => {
+                if (panel.mention) return selectMention(panel.mention, person);
                 panel.previous = {control, top:find('body').scrollTop};
                 showWorks(person, compatible(person));
             }, 'specialist-card');
@@ -305,7 +306,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         buttons[0]?.focus({preventScroll: true});
     }
 
-    async function open(mention = null, person = null) {
+    async function open(mention = null) {
         if (input.disabled || input.readOnly || dialog.open) return;
         const owner = activeThread();
         const context = {owner, text: input.value, mention, manage: !mention && Boolean(owner.specialistDraft?.target)};
@@ -322,27 +323,41 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         search.disabled = type.disabled = false;
         if (context.manage) return current();
         gallery();
-        if (person) {
-            const available = lookup(person);
-            if (available) showWorks(available, available.works);
-        }
     }
 
-    function setSelection(owner, state, text = input.value) {
+    function selectMention(mention, person) {
+        const {thread, text, start, end} = mention;
+        if (thread !== activeThread() || text !== input.value || input.disabled || input.readOnly) {
+            if (dialog.open) warn('O rascunho mudou. Cancele e abra os especialistas de novo.');
+            return;
+        }
+        setSelection(thread, person, text.slice(0, start) + text.slice(end), {caret: start});
+    }
+
+    function setSelection(owner, person, value, {work, erase = false, caret} = {}) {
+        const state = owner.specialistDraft;
+        const retained = Boolean(value && (state?.retained || state?.block && !erase));
+        const block = work ? (value && !value.endsWith('\n') ? '\n' : '') + work.prompt.replace(/\r\n?/g, '\n') : '';
+        const text = value + block;
+        if (block && Array.from(text).length > messageTextLimit) {
+            warn('O texto com o prompt ultrapassa ' + messageTextLimit.toLocaleString('pt-BR') + ' caracteres. Reduza o rascunho antes de inserir.');
+            return;
+        }
+        if (value !== input.value) preserveSkills(owner, value);
         const previous = JSON.stringify(specialistFields(owner));
-        owner.specialistDraft = state;
+        const target = person ? {specialist_id: person.specialist_id, name: person.name, work_id: work?.work_id ?? null} : null;
+        owner.specialistDraft = target ? {target, block, start:value.length, retained} : retained ? {retained:true} : null;
+        if (dialog.open) dialog.close();
         if (text !== owner.draft || previous !== JSON.stringify(specialistFields(owner))) changed(owner);
         owner.draft = text;
         input.value = text;
+        input.setSelectionRange(caret ?? text.length, caret ?? text.length);
         input.dispatchEvent(new Event('input', {bubbles:true}));
         input.focus({preventScroll:true});
-        input.setSelectionRange(text.length, text.length);
     }
 
     function confirm(event) {
-        const {owner, text, mention, stage: mode, person} = panel;
-        const free = mode === 'works' && event.currentTarget === withoutWork;
-        const work = free ? null : panel.work;
+        const {owner, text, stage: mode, person} = panel;
         if (owner !== activeThread() || text !== input.value || (input.readOnly && mode !== 'recover')) {
             warn('O rascunho mudou. Cancele e abra os especialistas de novo.');
             return;
@@ -354,28 +369,11 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
             return;
         }
         const remove = mode === 'confirm-remove';
-        if (!remove && !free && !work) return;
+        const useWork = !remove && event.currentTarget !== withoutWork;
+        if (useWork && !panel.work) return;
         const erase = !find('clean-option').hidden && clean.checked && text.startsWith(state.block, state.start);
-        const spans = [];
-        if (erase) spans.push({start:state.start, end:state.start + state.block.length});
-        if (mention && mention.text === text && !spans.some(span => span.start < mention.end && span.end > mention.start)) spans.push(mention);
-        let value = text;
-        const changes = [];
-        for (const {start, end} of spans.sort((a, b) => b.start - a.start)) {
-            value = value.slice(0, start) + value.slice(end);
-            changes.push(value);
-        }
-        const retained = Boolean(value && (state?.retained || state?.block && !erase));
-        const block = remove || free ? '' : (value && !value.endsWith('\n') ? '\n' : '') + work.prompt.replace(/\r\n?/g, '\n');
-        if (Array.from(value + block).length > messageTextLimit) {
-            warn('O texto com o prompt ultrapassa ' + messageTextLimit.toLocaleString('pt-BR') + ' caracteres. Reduza o rascunho antes de inserir.');
-            return;
-        }
-        for (const step of changes) preserveSkills(owner, step);
-        const target = remove ? null : {specialist_id: person.specialist_id, name: person.name, work_id: work?.work_id ?? null};
-        const next = target ? {target, block, start:value.length, retained} : retained ? {retained:true} : null;
-        dialog.close();
-        setSelection(owner, next, value + block);
+        const value = erase ? text.slice(0, state.start) + text.slice(state.start + state.block.length) : text;
+        setSelection(owner, remove ? null : person, value, {work: useWork ? panel.work : null, erase});
     }
 
     function confirmRecovery(owner, target) {
@@ -459,7 +457,10 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
             if (item.gallery) option.append(element('strong', item.name));
             else option.append(...bio(item, item.works.length));
         },
-        select(mention, item) { void open(mention, item.gallery ? null : item); },
+        select(mention, item) {
+            if (item.gallery) void open(mention);
+            else if (!dialog.open) selectMention(mention, item);
+        },
         author(entry, item) {
             const person = item.specialist;
             if (!person) return;
