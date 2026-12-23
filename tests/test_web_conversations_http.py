@@ -390,11 +390,11 @@ def test_projects_and_workspace_revisions_cross_the_authenticated_tls_panel(tmp_
         assert request(browser, url, "/api/projects", {"name": "Pesquisa", "icon": "icon.svg"}, csrf=csrf)[0] == 400
         status, response = request(browser, url, "/api/projects", {
             "name": "Pesquisa", "workspace": str(old), "model": "rapido", "reasoning_effort": "low", "service_tier": "fast",
-            "instructions": "Use as referências do projeto.", "icon": 7,
+            "instructions": "Use as referências do projeto.", "icon": 32,
         }, csrf=csrf)
         assert status == 201, response
         project = response["project"]
-        assert project["icon"] == 7
+        assert project["icon"] == 32
         endpoint = "/api/projects/" + project["id"]
         creation = {"project_id": project["id"], "client_creation_id": str(uuid4())}
         status, response = request(browser, url, "/api/conversations", creation, csrf=csrf)
@@ -408,10 +408,10 @@ def test_projects_and_workspace_revisions_cross_the_authenticated_tls_panel(tmp_
         assert request(browser, url, path, {"revision": 1, "instructions": "Registre as fontes."}, method="PATCH", csrf=csrf)[0] == 200
         send = {"client_message_id": str(uuid4()), "text": "Pedido anterior"}
         assert request(browser, url, f"{path}/messages", send, csrf=csrf)[0] == 202
-        assert request(browser, url, endpoint, {"revision": 1, "icon": 32}, method="PATCH", csrf=csrf)[0] == 400
-        status, response = request(browser, url, endpoint, {"revision": 1, "workspace": str(new), "icon": 31}, method="PATCH", csrf=csrf)
-        assert status == 200 and response["project"]["revision"] == 2 and response["project"]["icon"] == 31
-        assert request(browser, url, endpoint)[1]["project"]["icon"] == 31
+        assert request(browser, url, endpoint, {"revision": 1, "icon": 207}, method="PATCH", csrf=csrf)[0] == 400
+        status, response = request(browser, url, endpoint, {"revision": 1, "workspace": str(new), "icon": 206}, method="PATCH", csrf=csrf)
+        assert status == 200 and response["project"]["revision"] == 2 and response["project"]["icon"] == 206
+        assert request(browser, url, endpoint)[1]["project"]["icon"] == 206
         status, response = request(browser, url, endpoint, {"revision": 1, "name": "Aba antiga"}, method="PATCH", csrf=csrf)
         assert status == 409 and response["project"]["workspace"] == str(new.resolve())
         for identifier in (first, second):

@@ -1,4 +1,4 @@
-import { DEFAULT_PROJECT_ICON, PROJECT_ICON_COUNT, paintProjectIcon } from './project-icons.js';
+import { DEFAULT_PROJECT_ICON, PROJECT_ICONS, paintProjectIcon } from './project-icons.js';
 import { bindProjectWorkspaceBrowser } from './project-workspace-browser.js';
 
 const preferenceFields = ['model', 'reasoning_effort', 'service_tier'];
@@ -67,10 +67,11 @@ export function initializeProjectsPage(root) {
     const submit = form.querySelector('[type="submit"]');
     const request = (url, options) => call(root.dataset.csrf, url, options);
     const iconChoices = lookup('icon-options');
-    for (let icon = 1; icon <= PROJECT_ICON_COUNT; icon += 1) {
+    for (const [index, { label }] of PROJECT_ICONS.entries()) {
+        const icon = index + 1;
         const option = document.createElement('label');
         option.className = 'projects-icon-option';
-        option.title = { 29: '企 — Projeto', 30: 'Bighead', 31: 'Bobo da corte' }[icon] ?? `Ícone ${icon}`;
+        option.title = label;
         const input = document.createElement('input');
         input.type = 'radio';
         input.name = 'icon';
@@ -206,6 +207,11 @@ export function initializeProjectsPage(root) {
         showWorkspace();
         options(project || {});
         dialog.showModal();
+        const selected = iconChoices.querySelector('input:checked')?.getBoundingClientRect();
+        if (selected) {
+            const grid = iconChoices.getBoundingClientRect();
+            iconChoices.scrollTop += selected.top - grid.top - (grid.height - selected.height) / 2;
+        }
         lookup('options-feedback').textContent = 'Consultando modelos…';
         try {
             const deadline = Date.now() + 15000;

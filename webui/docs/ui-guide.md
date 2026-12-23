@@ -181,7 +181,9 @@ Abra **Notas** no menu principal para criar páginas e subpáginas, organizar a 
 
 Ao usar um diretório próprio, clique no ícone **Procurar pasta** à direita do campo para navegar pelas unidades locais no Windows ou pela raiz no Linux. Em telas estreitas, **Verificar diretório** fica abaixo do campo, alinhado à direita. O seletor mostra pastas que a conta do Gateway consegue ler. **Escolher esta pasta** fica disponível quando a pasta atende ao modo de execução configurado. Salve o projeto para aplicar a escolha.
 
-Em **Ícone do projeto**, escolha um dos 28 símbolos reservados aos projetos. A grade mostra até três linhas e permite rolar para ver as demais. O símbolo aparece no cadastro, no cabeçalho da seção e no lugar do balão nos cartões das conversas vinculadas. O esquadro é o símbolo padrão.
+Em **Ícone do projeto**, escolha um dos 206 símbolos. Todos podem ser usados em qualquer projeto. A grade mostra até três linhas de cada vez e abre na seleção atual. Role para ver as demais opções ou use as setas do teclado com o foco na grade. Passe o ponteiro sobre um símbolo para consultar seu nome.
+
+O esquadro é a opção padrão. O símbolo escolhido aparece no cadastro, no cabeçalho da seção e no lugar do balão nos cartões das conversas vinculadas.
 
 No compositor de nova conversa, use o botão à esquerda de **Meta da conversa** para abrir a escolha de projeto. Ele mostra o compasso em **Sem projeto** e assume o símbolo do projeto escolhido com fundo destacado. A ação **Nova conversa neste projeto**, na seção correspondente, já abre o compositor com o projeto escolhido. O vínculo é definido no primeiro envio ou na criação de uma meta e acompanha a conversa e suas ramificações. Use os filtros do catálogo para ver conversas fixadas, sem projeto ou de projetos arquivados. Os rascunhos de texto e anexos do novo compositor são separados por projeto.
 

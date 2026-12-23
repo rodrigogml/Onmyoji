@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 PROJECT_OPTIONS = ("model", "reasoning_effort", "service_tier")
 DEFAULT_PROJECT_ICON = 1
-PROJECT_ICON_COUNT = 31
+PROJECT_ICON_COUNT = 206
 _FIELDS = ("id", "name", "description", "workspace", "archived", "revision", *PROJECT_OPTIONS, "instructions", "icon")
 _CHANGES = frozenset(_FIELDS) - {"id", "revision"}
 _SELECT = ",".join(f"p.{key}" for key in _FIELDS)
