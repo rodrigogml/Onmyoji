@@ -952,9 +952,9 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 if (!await evaluate(`(() => {
                     const collection = [...document.querySelectorAll('[data-projects-icon-options] svg')].map(icon => icon.innerHTML);
                     const system = [...document.querySelectorAll('svg:not([data-project-icon])')].map(icon => icon.innerHTML);
-                    return collection.length === 30 && new Set(collection).size === 30 && collection.every(glyph => !system.includes(glyph));
-                })()`)) throw Error('A coleção deve oferecer 30 símbolos distintos dos controles do portal.');
-                await click('[name=icon][aria-label="Bighead"][value="30"]');
+                    return collection.length === 31 && new Set(collection).size === 31 && collection.every(glyph => !system.includes(glyph));
+                })()`)) throw Error('A coleção deve oferecer 31 símbolos distintos dos controles do portal.');
+                await click('[name=icon][aria-label="Bobo da corte"][value="31"]');
                 await select('[name=workspace_mode]', 'custom');
                 const workspaceControlsFit = (stacked) => evaluate(`(() => {
                     const input = document.querySelector('[name=workspace]').getBoundingClientRect();
@@ -970,7 +970,11 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 if (!await workspaceControlsFit(false)) throw Error('A navegação deve ficar acoplada ao campo em desktop.');
                 await click('[data-projects-browse-workspace]');
                 await waitFor("document.querySelector('[data-projects-workspace-dialog]').open && document.querySelector('[data-projects-browser-list] button')", 'O seletor deve listar as raízes do servidor.');
-                await click('[data-projects-workspace-dialog] [value=cancel]');
+                await evaluate(`new Promise(resolve => {
+                    const dialog = document.querySelector('[data-projects-workspace-dialog]');
+                    dialog.addEventListener('close', () => resolve(), {once: true});
+                    dialog.querySelector('[value=cancel]').click();
+                })`);
                 await input('[name=workspace]', fixtureRoot);
                 await click('[data-projects-browse-workspace]');
                 await waitFor("document.querySelector('[data-projects-browser-list]').textContent.includes('Pesquisa local')", 'O seletor não listou a subpasta.');
@@ -980,7 +984,7 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await click('[data-projects-browser-confirm]');
                 await waitFor(`!document.querySelector('[data-projects-workspace-dialog]').open && document.querySelector('[name=workspace]').value === ${JSON.stringify(selectedWorkspace)}`, 'O caminho escolhido não foi preenchido.');
                 await click('[data-projects-form] [type=submit]');
-                await waitFor(`[...document.querySelectorAll('[data-projects-list] tbody tr')].some(row => row.textContent.includes('Administração') && row.textContent.includes(${JSON.stringify(selectedWorkspace)}) && row.querySelector('[data-project-icon="30"]'))`, 'Projeto novo não exibiu a pasta e o ícone escolhidos.');
+                await waitFor(`[...document.querySelectorAll('[data-projects-list] tbody tr')].some(row => row.textContent.includes('Administração') && row.textContent.includes(${JSON.stringify(selectedWorkspace)}) && row.querySelector('[data-project-icon="31"]'))`, 'Projeto novo não exibiu a pasta e o ícone escolhidos.');
                 await click('[data-projects-delete]:not([hidden])');
                 await waitFor("document.querySelector('[data-projects-delete-dialog]').open && document.activeElement.value === 'cancel'", 'A confirmação deve abrir com foco em Cancelar.');
                 await click('[data-projects-delete-dialog] [value=cancel]');
@@ -1096,7 +1100,7 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await select('[name=workspace_mode]', 'custom');
                 if (!await workspaceControlsFit(true)) throw Error('Em 320 px, a verificação deve ficar abaixo do campo e à direita.');
                 await select('[name=workspace_mode]', 'inherit');
-                await evaluate("document.querySelector('[name=icon][value=\"29\"]').focus()");
+                await evaluate("document.querySelector('[name=icon][value=\"31\"]').focus()");
                 await waitFor("document.querySelector('[data-projects-icon-options]').scrollTop > 0", 'O último ícone deve ser alcançável pelo teclado.');
                 await click('[name=icon][value="29"]');
                 await click('[data-projects-form] [type=submit]');
