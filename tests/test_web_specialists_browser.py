@@ -2,6 +2,7 @@
 import json
 from uuid import uuid4
 
+import pytest
 from PIL import Image
 
 from onmyoji_daemon.specialists import SpecialistCatalog
@@ -240,6 +241,119 @@ def test_switch_remove_and_restore_specialist_per_conversation(tmp_path, monkeyp
             ("Com o Shikigami", None)]
 
 
+def test_specialist_without_work_by_button_and_mention(tmp_path, monkeypatch):
+    source = _catalog(tmp_path)
+    _catalog(tmp_path, "second", "Segundo especialista")
+    root = tmp_path / "instancia"
+    with execution_panel(root, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
+        owner = json.loads((root / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+        catalog = SpecialistCatalog(root)
+        catalog.save({"roots": [str(source)], "enabled": True, "revision": catalog.settings()["revision"]})
+        run_browser_check(tmp_path, url, cookies, r"""
+    const field = name => "document.querySelector('[data-" + name + "]')";
+    const click = name => evaluate(field(name) + '.click()');
+    const input = field('chat-input');
+    const button = field('specialist-open');
+    const free = field('specialist-without-work');
+    const ready = button + '?.matches(":enabled:not([hidden])") && !' + input + '.readOnly && !' + field('chat-send') + '.disabled';
+    const type = async text => {
+        await evaluate(input + '.focus()');
+        await command('Input.insertText', {text});
+    };
+    const checkFree = async (name, text) => {
+        await waitFor(ready + ' && ' + button + '.title === ' + JSON.stringify(name)
+            + ' && ' + button + '.getAttribute("aria-label") === ' + JSON.stringify(name)
+            + ' && !' + button + '.hasAttribute("data-specialist-unavailable")', 'Seleção livre indisponível ou com título incorreto.');
+        if (await evaluate(input + '.value') !== text) throw Error('Usar sem trabalho alterou o pedido ou inseriu o prompt.');
+        if (await evaluate('/\\b(null|undefined)\\b/.test(document.querySelector("[data-chat]").innerText)'))
+            throw Error('Um campo sem trabalho apareceu como null ou undefined.');
+    };
+    const send = async (count, person, work) => {
+        await click('chat-send');
+        const arrived = count === 1 ? field('chat-queued-preview') + '.textContent.includes("Pedido livre")'
+            : field('chat-queued-items') + '.options.length === ' + count;
+        await waitFor(ready + ' && !' + input + '.value && ' + arrived, 'Falha no envio ' + count);
+        const message = await evaluate('window.sentMessage');
+        if (message.specialist_id !== person || message.work_id !== work || 'continue_from_message_id' in message)
+            throw Error('O envio incluiu campos diferentes da seleção no compositor.');
+    };
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source: `(() => {
+        const original = window.fetch;
+        window.fetch = (path, options) => {
+            if (options?.method === 'POST' && String(path).endsWith('/messages')) window.sentMessage = JSON.parse(options.body);
+            return original(path, options);
+        };
+    })()`});
+    await command('Emulation.setDeviceMetricsOverride', {width:320, height:680, deviceScaleFactor:1, mobile:false});
+    await command('Page.navigate', {url:base + '/?section=conversas'});
+    await waitFor(ready, 'O compositor não abriu.');
+    await click('chat-new');
+    const original = 'Pedido livre\n  Sem modelo predefinido.';
+    await type(original);
+    await click('specialist-open');
+    await waitFor(field('specialist-card=review') + '?.getClientRects().length', 'A galeria não abriu.');
+    await click('specialist-card=review');
+    await waitFor(free + '?.matches("footer button:enabled") && ' + free + '.getClientRects().length && '
+        + free + '.textContent.trim() === "Usar sem trabalho"', 'Faltou o botão no rodapé com um único trabalho.');
+    const point = await evaluate(`(() => {
+        const action = document.querySelector('[data-specialist-without-work]');
+        const rect = action.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight
+            && action.contains(document.elementFromPoint(x, y)) ? {x, y} : null;
+    })()`);
+    if (!point) throw Error('A ação livre não está acessível em 320 px.');
+    for (const type of ['mousePressed', 'mouseReleased'])
+        await command('Input.dispatchMouseEvent', {type, ...point, button:'left', clickCount:1});
+    await checkFree('Revisão técnica', original);
+    await send(1, 'review');
+    await checkFree('Revisão técnica', '');
+    await command('Emulation.clearDeviceMetricsOverride');
+    await command('Page.reload');
+    await waitFor('!window.sentMessage && ' + field('chat-queued-preview') + '?.textContent.includes("Pedido livre")',
+        'A fila não voltou após recarregar.');
+    await checkFree('Revisão técnica', '');
+    await type('Continue sem modelo.');
+    await send(2, 'review');
+    await click('specialist-open');
+    await waitFor(field('specialist-current') + '.getClientRects().length && '
+        + field('specialist-current-work') + '.textContent.includes("Sem trabalho selecionado") && '
+        + field('specialist-switch-work') + '.textContent.trim() === "Escolher trabalho" && '
+        + field('specialist-warning') + '.hidden', 'A conversa sem trabalho foi tratada como indisponível.');
+    await click('specialist-switch-work');
+    await click('specialist-apply');
+    if (await evaluate(input + '.value') !== 'Revisar . com NULL.') throw Error('Escolher o trabalho não inseriu seu prompt.');
+    await send(3, 'review', 'audit');
+    await type('Antes\n\nDepois');
+    await evaluate(input + '.setSelectionRange(6, 6)');
+    await type('@segundo');
+    await waitFor(field('chat-specialist-option') + '?.textContent.includes("Segundo especialista")', 'Busca no meio do texto falhou.');
+    await click('chat-specialist-option');
+    await waitFor(free + '.getClientRects().length', 'A menção não ofereceu a opção livre.');
+    await click('specialist-without-work');
+    await checkFree('Segundo especialista', 'Antes\n\nDepois');
+    await send(4, 'second');
+    await click('specialist-open');
+    await waitFor(field('specialist-current') + '.getClientRects().length', 'O novo destinatário não foi mantido.');
+    await click('specialist-remove');
+    await click('specialist-apply');
+    await waitFor(button + '.title === "Especialistas"', 'A remoção não restaurou o destinatário padrão.');
+    await type('De volta ao chat comum.');
+    await send(5);
+""")
+        conversation, = gateway.store.web_catalog(owner)["conversations"]
+        messages = gateway.store.web_history(owner, conversation["id"])["messages"]
+        assert [(m["text"], (m.get("specialist") or {}).get("specialist_id"),
+                 (m.get("specialist") or {}).get("work_id")) for m in messages] == [
+            ("Pedido livre\n  Sem modelo predefinido.", "review", None),
+            ("Continue sem modelo.", "review", None),
+            ("Revisar . com NULL.", "review", "audit"),
+            ("Antes\n\nDepois", "second", None),
+            ("De volta ao chat comum.", None, None),
+        ]
+
+
 def test_catalogue_unavailable_then_recovers_in_existing_and_new_conversations(tmp_path, monkeypatch):
     source = _catalog(tmp_path)
     root = tmp_path / "instancia"
@@ -291,7 +405,8 @@ def test_catalogue_unavailable_then_recovers_in_existing_and_new_conversations(t
 """)
 
 
-def test_participant_filter_and_message_avatar_without_thread_badges(tmp_path, monkeypatch):
+@pytest.mark.parametrize("work_id", ["audit", None])
+def test_participant_filter_and_message_avatar_without_thread_badges(tmp_path, monkeypatch, work_id):
     source = _catalog(tmp_path)
     root = tmp_path / "instancia"
     with execution_panel(root, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
@@ -302,7 +417,7 @@ def test_participant_filter_and_message_avatar_without_thread_badges(tmp_path, m
         store.web_create(owner, "Outra conversa")
         project = store.projects.create(owner, "Pesquisa", icon=6)
         conversation = store.web_create(owner, "Revisão", project_id=project["id"])["id"]
-        store.web_submit(owner, conversation, uuid4().hex, "Revisar", specialist_id="review", work_id="audit",
+        store.web_submit(owner, conversation, uuid4().hex, "Revisar", specialist_id="review", work_id=work_id,
                          resolve_specialist=lambda person, work: catalog.resolve(person, work).metadata())
         inbox = store.next_input("web:" + conversation, 0)["id"]
         execution = store.reserve("web:" + conversation, 0, inbox, 30)
@@ -314,6 +429,11 @@ def test_participant_filter_and_message_avatar_without_thread_badges(tmp_path, m
     await waitFor('document.querySelector("[data-specialist-filter]")?.options.length === 4'
         + ' && document.querySelector(".chat-message-assistant .specialist-portrait img")?.naturalWidth === 300',
         'A autoria e o retrato da resposta devem continuar disponíveis.');
+    for (const selector of ['.chat-message-user', '.chat-message-assistant']) {
+        const byline = await evaluate('document.querySelector("' + selector + ' .chat-message-meta strong").textContent');
+        if (!byline.includes('Revisão técnica') || /\b(null|undefined)\b/.test(byline))
+            throw Error('A identificação do participante apresentou um trabalho inválido.');
+    }
     if (await evaluate('document.querySelector(".specialist-continue, [data-specialist-overlay], [data-specialist-header], '
         + '.chat-thread-avatar .specialist-portrait, .chat-conversation-header .specialist-portrait") !== null'))
         throw Error('A conversa recebeu sobreícone ou ação de continuação.');
@@ -326,7 +446,8 @@ def test_participant_filter_and_message_avatar_without_thread_badges(tmp_path, m
 """)
 
 
-def test_specialist_goal_uses_explicit_target_without_sending_the_draft(tmp_path, monkeypatch):
+@pytest.mark.parametrize("work_id", ["audit", None])
+def test_specialist_goal_uses_explicit_target_without_sending_the_draft(tmp_path, monkeypatch, work_id):
     source = _catalog(tmp_path)
     root = tmp_path / "instancia"
     admissions = []
@@ -345,6 +466,7 @@ def test_specialist_goal_uses_explicit_target_without_sending_the_draft(tmp_path
         run_browser_check(tmp_path, url, cookies, r"""
     const item = name => "document.querySelector('[data-" + name + "]')";
     const click = name => evaluate(item(name) + '.click()');
+    const workId = __WORK_ID__;
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor(item('specialist-open') + '?.matches(":enabled:not([hidden])") && ' + item('chat-title') + '.textContent === "Verificação"',
         'A conversa de teste não abriu.');
@@ -352,10 +474,14 @@ def test_specialist_goal_uses_explicit_target_without_sending_the_draft(tmp_path
     await waitFor('!' + button + '.textContent.trim() && ' + button + '.title === "Especialistas" && '
         + button + '.offsetWidth === ' + item('chat-planning-toggle') + '.offsetWidth',
         'O botão de especialistas deve ter o mesmo formato dos outros ícones.');
+    if (!workId) {
+        await evaluate(item('chat-input') + '.focus()');
+        await command('Input.insertText', {text:'Pedido separado da meta.'});
+    }
     await click('specialist-open');
     await waitFor(item('specialist-card') + '?.getClientRects().length', 'O catálogo não abriu.');
     await click('specialist-card');
-    await click('specialist-apply');
+    await click(workId ? 'specialist-apply' : 'specialist-without-work');
     await waitFor(button + '.querySelector("img")?.naturalWidth === 300 && !' + button + '.textContent.trim() && '
         + button + '.title.includes("Revisão técnica") && ' + button + '.getAttribute("aria-label") === ' + button + '.title',
         'A seleção deve mostrar somente o retrato e manter o nome na dica e no leitor de tela.');
@@ -365,10 +491,13 @@ def test_specialist_goal_uses_explicit_target_without_sending_the_draft(tmp_path
     await click('chat-goal-save');
     await waitFor(item('chat-goal-specialist') + '.textContent.includes("Revisão técnica") && !' + item('chat-goal-confirm') + '.hidden',
         'A confirmação não identificou o responsável.');
+    if (/\b(null|undefined)\b/.test(await evaluate(item('chat-goal-specialist') + '.textContent')))
+        throw Error('A confirmação da meta exibiu um trabalho inválido.');
     await click('chat-goal-confirm-submit');
+    const expectedDraft = workId ? 'Revisar . com NULL.' : 'Pedido separado da meta.';
     await waitFor(item('chat-goal-status') + '.textContent === "Ativa" && ' + item('specialist-open')
-        + '.hasAttribute("data-specialist-selected") && ' + item('chat-input') + '.value === "Revisar . com NULL."',
+        + '.hasAttribute("data-specialist-selected") && ' + item('chat-input') + '.value === ' + JSON.stringify(expectedDraft),
         'A meta perdeu o rascunho ou a seleção do especialista.');
-""")
-        assert admissions == [("start", "Rever os pedidos", True, catalog.resolve("review", "audit").metadata())]
+""".replace("__WORK_ID__", json.dumps(work_id)))
+        assert admissions == [("start", "Rever os pedidos", True, catalog.resolve("review", work_id).metadata())]
         assert gateway.store.web_history(owner, conversation)["messages"] == []

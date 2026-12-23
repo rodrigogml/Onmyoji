@@ -170,7 +170,11 @@ def test_failed_transfer_does_not_replace_session_or_execute(participants, monke
 def test_preview_and_learning_exclusions(participants):
     gateway, app, catalog, chat, post = participants
     initial = offline_preview(gateway.settings.root, {"channel": "web", "participant": "alpha/review"})
-    assert len(initial["participants"]) == 2
+    assert [option["id"] for option in initial["participants"]] == ["alpha", "alpha/review", "beta", "beta/review"]
+    free = offline_preview(gateway.settings.root, {"channel": "web", "participant": "alpha"})
+    assert "SEM TRABALHO SELECIONADO" in free["text"] and "ID exato" not in free["text"]
+    assert "OPERACAO_LOCAL" in free["text"] and "PERSONALIDADE_PRIVADA" not in free["text"]
+    assert free["revision"] != initial["revision"]
     assert "OPERACAO_LOCAL" in initial["text"] and "PERSONALIDADE_PRIVADA" not in initial["text"]
     assert "review" in initial["text"] and initial["bytes"] > 0 and initial["revision"]
     source = {"source_trust": "AUTHORIZED_USER"}
@@ -214,6 +218,26 @@ def test_catalog_and_messages_http(participants, monkeypatch):
             assert api(endpoint, request)[0] == 202
             wait_idle(gateway)
             assert api(endpoint)[1]["messages"][-1]["specialist"]["specialist_id"] == "alpha"
+            prompt = {"client_message_id": "2" * 16, "text": "Como funciona a revisão?"}
+            for orphan in (None, "review"):
+                assert api(endpoint, {**prompt, "work_id": orphan})[0] == 400
+            free = {**prompt, "specialist_id": "alpha"}
+            assert api(endpoint, {**free, "work_id": ""})[0] == 400
+            assert api(endpoint, free)[0] == 202
+            wait_idle(gateway)
+            assert api(endpoint, {**free, "client_message_id": "3" * 16, "text": "Dê um exemplo.", "work_id": None})[0] == 202
+            wait_idle(gateway)
+            assert api(endpoint, {**request, "client_message_id": "4" * 16})[0] == 202
+            wait_idle(gateway)
+            messages = api(endpoint)[1]["messages"]
+            assert [m["specialist"]["work_id"] for m in messages if m["role"] == "assistant"] == [
+                "review", None, None, "review"]
+            starts = [args["developerInstructions"] for method, args in app.calls if method == "thread/start"]
+            assert len(starts) == 3
+            assert starts[0] == starts[2] and "ID exato): review" in starts[0]
+            assert "Nenhum trabalho do catálogo" in starts[1] and "(alpha)." in starts[1]
+            assert "ID exato" not in starts[1] and "PERSONALIDADE_PRIVADA" not in starts[1]
+            assert "Texto NULL" not in json.dumps(app.calls, ensure_ascii=False)
             assert api("conversations?specialist_id=alpha")[1]["conversations"][0]["id"] == chat
             assert not api("conversations?has_specialist=false")[1]["conversations"]
         finally:

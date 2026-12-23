@@ -4,6 +4,7 @@ const fold = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerC
 const matches = (person, query) => fold(person.name + ' ' + person.specialist_id).includes(fold(query));
 const typeName = type => ({production: 'Produção', audit: 'Auditoria'})[type] || type;
 const category = person => person.category || 'Sem categoria';
+const participantLabel = (person, workId) => workId ? person + ' · ' + workId : person;
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -24,7 +25,8 @@ export function specialistFields(thread) {
     const target = state?.target;
     if (!target) return state?.retained ? {specialist_prompt: true} : {};
     if (target.continue_from_message_id) return {continue_from_message_id: target.continue_from_message_id};
-    return {specialist_id: target.specialist_id, work_id: target.work_id};
+    return target.work_id == null ? {specialist_id: target.specialist_id}
+        : {specialist_id: target.specialist_id, work_id: target.work_id};
 }
 
 export function afterSpecialistSend(thread) {
@@ -77,6 +79,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
     const cards = find('cards');
     const clean = find('clean');
     const apply = find('apply');
+    const withoutWork = find('without-work');
     const warning = find('warning');
     const sections = ['current', 'gallery', 'works', 'confirm-remove', 'recover'];
     let people = [];
@@ -122,11 +125,12 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         const state = thread.specialistDraft;
         const target = state?.target;
         const person = lookup(target);
-        const unavailable = target && loaded && (!enabled || !person?.works.some(work => work.work_id === target.work_id));
+        const unavailable = target && loaded && (!enabled || !person
+            || (target.work_id != null && !person.works.some(work => work.work_id === target.work_id)));
         button.hidden = !enabled && !target;
         button.disabled = input.disabled || input.readOnly;
         const name = person?.name || target?.name;
-        const label = target ? (unavailable ? 'Indisponível · ' : '') + name + ' · ' + target.work_id : 'Especialistas';
+        const label = target ? (unavailable ? 'Indisponível · ' : '') + participantLabel(name, target.work_id) : 'Especialistas';
         const notification = target ? (target.continue_from_message_id ? 'Continuar com ' : 'Para ') + label : '';
         if (destination.textContent !== notification) destination.textContent = notification;
         button.title = label + (target?.continue_from_message_id ? ' · Continuação' : '');
@@ -223,6 +227,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         sections.forEach(section => { find(section).hidden = section !== name; });
         find('back').hidden = name === 'current' || name === 'recover' || (name === 'gallery' && !panel.manage);
         find('clean-option').hidden = true;
+        withoutWork.hidden = name !== 'works';
         apply.hidden = !confirm;
         apply.disabled = false;
         apply.textContent = confirm;
@@ -259,11 +264,16 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         const person = lookup(target);
         const work = person?.works.find(item => item.work_id === target.work_id);
         find('bio').replaceChildren(...bio(person || target));
-        find('current-work').textContent = [target.work_id, work?.description].filter(Boolean).join(' · ');
+        const free = target.work_id == null;
+        find('current-work').textContent = free ? 'Sem trabalho selecionado'
+            : [target.work_id, work?.description].filter(Boolean).join(' · ');
         find('switch').disabled = !enabled;
         find('switch-work').disabled = !person;
+        find('switch-work').textContent = free ? 'Escolher trabalho' : 'Trocar trabalho';
+        find('reinsert').hidden = free;
         find('reinsert').disabled = !work;
-        if (!work || !enabled) warn('O trabalho está indisponível. Troque ou remova a seleção para enviar a outro destinatário.');
+        if (!enabled || !person) warn('O especialista está indisponível. Troque ou remova a seleção para enviar a outro destinatário.');
+        else if (!free && !work) warn('O trabalho está indisponível. Troque ou remova a seleção para enviar a outro destinatário.');
         find(enabled ? 'switch' : 'remove').focus();
     }
 
@@ -329,8 +339,10 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         input.setSelectionRange(text.length, text.length);
     }
 
-    function confirm() {
-        const {owner, text, mention, stage: mode, work, person} = panel;
+    function confirm(event) {
+        const {owner, text, mention, stage: mode, person} = panel;
+        const free = mode === 'works' && event.currentTarget === withoutWork;
+        const work = free ? null : panel.work;
         if (owner !== activeThread() || text !== input.value || (input.readOnly && mode !== 'recover')) {
             warn('O rascunho mudou. Cancele e abra os especialistas de novo.');
             return;
@@ -342,7 +354,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
             return;
         }
         const remove = mode === 'confirm-remove';
-        if (!remove && !work) return;
+        if (!remove && !free && !work) return;
         const erase = !find('clean-option').hidden && clean.checked && text.startsWith(state.block, state.start);
         const spans = [];
         if (erase) spans.push({start:state.start, end:state.start + state.block.length});
@@ -354,13 +366,13 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
             changes.push(value);
         }
         const retained = Boolean(value && (state?.retained || state?.block && !erase));
-        const block = remove ? '' : (value && !value.endsWith('\n') ? '\n' : '') + work.prompt.replace(/\r\n?/g, '\n');
+        const block = remove || free ? '' : (value && !value.endsWith('\n') ? '\n' : '') + work.prompt.replace(/\r\n?/g, '\n');
         if (Array.from(value + block).length > messageTextLimit) {
             warn('O texto com o prompt ultrapassa ' + messageTextLimit.toLocaleString('pt-BR') + ' caracteres. Reduza o rascunho antes de inserir.');
             return;
         }
         for (const step of changes) preserveSkills(owner, step);
-        const target = remove ? null : {specialist_id: person.specialist_id, name: person.name, work_id: work.work_id};
+        const target = remove ? null : {specialist_id: person.specialist_id, name: person.name, work_id: work?.work_id ?? null};
         const next = target ? {target, block, start:value.length, retained} : retained ? {retained:true} : null;
         dialog.close();
         setSelection(owner, next, value + block);
@@ -373,7 +385,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         const context = {owner, text: input.value, confirmed: false};
         panel = context;
         stage('recover', 'Trocar destinatário?', 'Trocar e recuperar');
-        const name = target ? target.name + ' · ' + target.work_id : chat.dataset.chatAgent;
+        const name = target ? participantLabel(target.name, target.work_id) : chat.dataset.chatAgent;
         find('recover-description').textContent = 'Ao recuperar esta mensagem, você seleciona ' + name
             + ' para os próximos envios nesta conversa.';
         dialog.showModal();
@@ -411,7 +423,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         if (panel.stage === 'works' && (!panel.manage || panel.previous)) gallery(true);
         else current();
     };
-    apply.onclick = confirm;
+    withoutWork.onclick = apply.onclick = confirm;
     filter.onchange = () => {
         chat.querySelector('[data-chat-filter-open]').toggleAttribute('data-specialist-filtered', Boolean(filter.value));
         chat.querySelector('[data-chat-project-filter]').hidePopover();
@@ -458,7 +470,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
                 holder.replaceChildren(portrait(person));
             }
             const byline = entry.node.querySelector('.chat-message-meta strong');
-            const text = (assistant ? '' : 'Você → ') + person.name + ' · ' + person.work_id;
+            const text = (assistant ? '' : 'Você → ') + participantLabel(person.name, person.work_id);
             if (byline.textContent !== text) byline.textContent = text;
         },
         activity(node, person) {

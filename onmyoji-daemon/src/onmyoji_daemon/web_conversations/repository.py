@@ -59,7 +59,8 @@ PUBLIC_FAILURES = frozenset({
 OMITTED = object()
 ExecutionOptions = Callable[[str | None, str | None], tuple[str, str]]
 SkillSelection = Callable[[], list[dict[str, str]]]
-SpecialistResolver = Callable[[str, str], dict[str, Any]]
+SpecialistPair = tuple[str, str | None]
+SpecialistResolver = Callable[[str, str | None], dict[str, Any]]
 _SPECIALIST_ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
 
 
@@ -382,18 +383,18 @@ def _validate_owner(owner: str) -> None:
         raise WebConversationError("invalid_request", "Identidade Web inválida.")
 
 
-def _specialist_pair(specialist: dict | None) -> tuple[str, str] | None:
+def _specialist_pair(specialist: dict | None) -> SpecialistPair | None:
     if specialist is None:
         return None
     return specialist["specialist_id"], specialist["work_id"]
 
 
-def _specialist_metadata(pair: tuple[str, str], metadata: dict, source: str | None) -> dict:
+def _specialist_metadata(pair: SpecialistPair, metadata: dict, source: str | None) -> dict:
     """Filtra a projeção persistida para não expor arquivos nem instruções do pacote."""
     fields = ("specialist_id", "work_id", "name", "version", "revision")
     if (not isinstance(metadata, dict) or any(key not in metadata for key in fields)
             or _specialist_pair(metadata) != pair):
-        raise WebConversationError("specialist_unavailable", "O catálogo não confirmou o especialista e o trabalho.")
+        raise WebConversationError("specialist_unavailable", "O catálogo não confirmou a seleção do especialista.")
     public = {field: metadata[field] for field in fields}
     if source:
         public["continue_from_message_id"] = source
@@ -1749,7 +1750,7 @@ class WebConversationRepository:
             self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
             return self._message(conversation, message)
 
-    def _specialist_origin(self, conversation: str, message: str, *, required: bool) -> tuple[str, str] | None:
+    def _specialist_origin(self, conversation: str, message: str, *, required: bool) -> SpecialistPair | None:
         """Uma continuação pertence à resposta pública do mesmo chat e à sua janela de contexto."""
         row = self.db.execute("""SELECT a.author, m.sequence, COALESCE(s.context_floor,0), b.clean
             FROM web_messages m JOIN web_conversations w ON w.id=m.conversation_id
@@ -1820,8 +1821,10 @@ class WebConversationRepository:
             payload = b"\0planning\0" + payload
         pair = None
         if specialist_id is not None or work_id is not None:
-            if not all(isinstance(key, str) and _SPECIALIST_ID.fullmatch(key) for key in (specialist_id, work_id)):
-                raise WebConversationError("invalid_specialist", "Informe o especialista e o trabalho.")
+            if not isinstance(specialist_id, str) or not _SPECIALIST_ID.fullmatch(specialist_id):
+                raise WebConversationError("invalid_specialist", "Informe um especialista válido.")
+            if work_id is not None and (not isinstance(work_id, str) or not _SPECIALIST_ID.fullmatch(work_id)):
+                raise WebConversationError("invalid_specialist", "Identificador de trabalho inválido.")
             pair = specialist_id, work_id
         if type(specialist_prompt) is not bool:
             raise WebConversationError("invalid_specialist", "Origem de prompt inválida.")

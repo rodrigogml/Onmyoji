@@ -64,6 +64,7 @@
 .specialist-dialog::backdrop { background: var(--dialog-backdrop); }
 .specialist-dialog .panel-header h2 { flex: 1; }
 .specialist-dialog .form-footer { margin: 0; padding: .85rem 1rem; }
+.specialist-dialog [data-specialist-without-work] { margin-inline-end: auto; }
 
 .specialist-body {
     overflow: auto;
@@ -211,6 +212,7 @@
     .specialist-body .specialist-actions button { width: 100%; }
     .specialist-dialog .form-footer { padding: .65rem; gap: .35rem; flex-wrap: wrap; }
     .specialist-dialog .primary-button { padding-inline: .8rem; }
+    .specialist-dialog [data-specialist-without-work] { flex-basis: 100%; }
     .specialist-fields .specialist-actions button { flex: 1 1 auto; }
     .specialist-portrait:is(.specialist-card > *, .specialist-bio > *) { width: 2.8rem; }
 }

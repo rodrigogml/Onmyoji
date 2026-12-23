@@ -608,7 +608,7 @@ class _Handler(BaseHTTPRequestHandler):
             browser.revoke(project=resource[1])
         return result
 
-    def _resolve_specialist(self, identifier, work):
+    def _resolve_specialist(self, identifier: str, work: str | None):
         try:
             target = self.server.specialists.resolve(identifier, work)
             return target.metadata()
@@ -975,8 +975,10 @@ class _Handler(BaseHTTPRequestHandler):
             raise ValueError
         if type(fields.get("specialist_prompt", False)) is not bool or any(
                 key in fields and not isinstance(fields[key], str)
-                for key in ("specialist_id", "work_id", "continue_from_message_id")):
+                for key in ("specialist_id", "continue_from_message_id")):
             raise ValueError
+        if "work_id" in fields and "specialist_id" not in fields:
+            raise WebConversationError("invalid_specialist", "Informe o especialista para selecionar um trabalho.")
         if "block_reply" in fields and not isinstance(fields["block_reply"], dict):
             raise ValueError
         reply_mode = fields.get("reply_mode", "text")

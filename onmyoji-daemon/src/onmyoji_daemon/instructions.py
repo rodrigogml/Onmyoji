@@ -208,9 +208,12 @@ class InstructionComposer:
                                  condition="Identidade e instruções particulares do Shikigami.")
                          for block in parts[1:]]
             sources = ["onmyoji.md", "specialist.md"]
+            has_work = specialist.work_id is not None
+            heading = "[ESPECIALISTA — TRABALHO ATUAL]" if has_work else "[ESPECIALISTA — SEM TRABALHO SELECIONADO]"
             parts.append(InstructionBlock(
-                "specialist", "Especialista e trabalho", "BigHeads · specialist.md", "Destinatário escolhido no envio.",
-                "[ESPECIALISTA — TRABALHO ATUAL]\n" + specialist.instructions +
+                "specialist", "Especialista e trabalho" if has_work else "Especialista sem trabalho",
+                "BigHeads · specialist.md", "Destinatário escolhido no envio.",
+                heading + "\n" + specialist.instructions +
                 "\nAs falas anteriores são histórico, inclusive as de outros participantes. "
                 "Siga as políticas do Onmyōji, do projeto e do canal. Se uma orientação for incompatível, "
                 "interrompa a etapa afetada e explique a divergência. Uma autorização anterior só vale para "

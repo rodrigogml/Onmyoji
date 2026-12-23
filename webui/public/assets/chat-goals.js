@@ -115,7 +115,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
         const participant = panel.proposal?.action === 'set' ? panel.proposal.target
             : goal ? goal.specialist ?? snapshot.specialist : panel.thread.specialistDraft?.target;
         specialist.hidden = !participant;
-        specialist.textContent = participant ? 'Responsável · ' + participant.name + ' · ' + participant.work_id : '';
+        specialist.textContent = participant ? ['Responsável', participant.name, participant.work_id].filter(Boolean).join(' · ') : '';
         recreate.hidden = !goal || !state.recreate || panel.mode === 'confirm';
         recreate.disabled = !editable;
         summary.hidden = panel.mode === 'confirm' || !goal;
@@ -307,7 +307,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
         const payload = { action, confirm: true };
         if (action === 'set' && proposal.target) {
             payload.specialist_id = proposal.target.specialist_id;
-            payload.work_id = proposal.target.work_id;
+            if (proposal.target.work_id != null) payload.work_id = proposal.target.work_id;
         }
         if (typeof text === 'string') payload.objective = text;
         if (typeof expectedRevision === 'string' && /^[0-9a-f]{64}$/.test(expectedRevision)) {
@@ -338,7 +338,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
             if (error.code === 'goal_specialist_changed') state.recreate = true;
             state.error = error.code === 'recording_in_progress' ? 'Conclua ou descarte a gravação antes de iniciar a meta.'
                 : error.code === 'goal_specialist_changed' ? 'As instruções mudaram. Recrie a meta para usar a versão atual.'
-                : error.code === 'specialist_unavailable' ? 'O trabalho selecionado está indisponível. Revise o catálogo.'
+                : error.code === 'specialist_unavailable' ? 'A seleção de especialista está indisponível. Revise o catálogo.'
                 : error.code === 'goal_conflict' || error.code === 'goal_confirmation_required'
                 ? 'A meta mudou. Confira o estado atual e confirme a ação novamente.'
                 : error.code === 'goal_unavailable' ? 'O Codex não disponibilizou metas neste momento.'

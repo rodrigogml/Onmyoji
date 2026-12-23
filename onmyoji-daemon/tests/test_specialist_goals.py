@@ -125,6 +125,30 @@ def test_paused_goal_keeps_owner_and_only_receives_missing_dialogue(participants
     assert not goals.goals and goals.read()["goal"] is None
 
 
+@pytest.mark.parametrize("fields", [{}, {"work_id": None}], ids=["omitted", "null"])
+def test_goal_without_work_keeps_specialist_after_explicit_work_in_same_chat(participants, goals, fields):
+    gateway, app, catalog, chat, post = participants
+    first = goals.submit("set", specialist_id="alpha", **fields)["goal"]
+    specialist = first["specialist"]
+    assert specialist["specialist_id"] == "alpha" and specialist["work_id"] is None
+    general = catalog.resolve("alpha", None)
+    review = catalog.resolve("alpha", "review")
+    assert specialist == general.metadata()
+    original, = goals.activations
+    post("alpha", text="Executar a revisão específica")
+    assert gateway.store.web._thread("web:" + chat) != original
+    assert goals.read()["goal"] == first
+    resumed = goals.submit("resume")["goal"]
+    assert resumed["specialist"] == specialist and resumed["tokens_used"] == 40
+    assert goals.activations == [original, original]
+    history = gateway.store.web_history(OWNER, chat)["messages"]
+    replies = [item["specialist"] for item in history if item["role"] == "assistant"]
+    assert replies == [specialist, specialist, review.metadata(), specialist, specialist]
+    calls = [params["developerInstructions"] for method, params in app.calls if method in ("thread/start", "thread/resume")]
+    assert [general.instructions in instructions for instructions in calls] == [True, False, True]
+    assert [review.instructions in instructions for instructions in calls] == [False, True, False]
+
+
 def test_queued_request_preceding_goal_reply_is_included_once(participants, goals):
     gateway, app, _, chat, post = participants
     goals.before_reply = lambda: post("beta", text="Pergunta durante a meta", dispatch=False)
@@ -190,8 +214,13 @@ def test_goal_sync_only_retries_when_delivery_is_known_to_have_failed(participan
         assert goals.history[0] == goals.history[1]
 
 
-def test_specialist_pair_only_allowed_on_set_and_deleted_package_does_not_prevent_clear(participants, goals, tmp_path):
-    for action, fields in (("resume", ALPHA), ("set", {"specialist_id": "alpha"}), ("set", {"work_id": "review"})):
+def test_specialist_only_allowed_on_set_and_deleted_package_does_not_prevent_clear(participants, goals, tmp_path):
+    for action, fields in (
+        ("resume", ALPHA), ("resume", {"specialist_id": "alpha"}), ("edit", {"specialist_id": "alpha", "objective": "Novo"}),
+        ("set", {"work_id": "review"}), ("set", {"work_id": None}), ("set", {"specialist_id": None}),
+        ("set", {"specialist_id": " "}), ("set", {"specialist_id": "alpha", "work_id": ""}),
+        ("set", {"specialist_id": "alpha", "work_id": False}),
+    ):
         with pytest.raises(WebConversationError) as error:
             goals.submit(action, **fields)
         assert error.value.code == "invalid_request"

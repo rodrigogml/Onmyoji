@@ -1373,7 +1373,7 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
 
         server = getattr(getattr(self, "_web_conversations", None), "server", None)
         catalog = getattr(server, "specialists", None) or SpecialistCatalog(self.settings.root)
-        return catalog.resolve(selection["specialist_id"], selection["work_id"])
+        return catalog.resolve(selection["specialist_id"], selection.get("work_id"))
 
     def _web_instruction_bundle(self, conversation: str, project: dict | None, instructions: str | None, *, specialist=None):
         tasks = getattr(getattr(getattr(self, "_web_conversations", None), "server", None), "tasks", None)

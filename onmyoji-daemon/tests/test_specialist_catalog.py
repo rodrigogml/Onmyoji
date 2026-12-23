@@ -83,7 +83,8 @@ def test_resolve_separates_public_card_history_developer_and_draft(tmp_path):
     invocation = catalog.resolve("reviewer", "review")
     assert invocation.metadata() == {"specialist_id": "reviewer", "work_id": "review", "name": "Revisão técnica",
                                      "version": 1, "revision": card["revision"]}
-    assert invocation.instructions.startswith((directory / "specialist.md").read_bytes().decode("utf-8"))
+    original = (directory / "specialist.md").read_bytes().decode("utf-8")
+    assert invocation.instructions.startswith(original)
     assert "ID exato): review" in invocation.instructions and str(directory) in invocation.instructions
     assert "Texto NULL" not in invocation.instructions
     assert invocation.contract.input_schema == (directory / "input-schema.review.json").read_bytes()
@@ -93,6 +94,16 @@ def test_resolve_separates_public_card_history_developer_and_draft(tmp_path):
     with pytest.raises(SpecialistError) as error:
         catalog.resolve("reviewer", "missing")
     assert error.value.code == "specialist_work_unavailable"
+    free = catalog.resolve("reviewer")
+    assert free == catalog.resolve("reviewer", None)
+    assert free.metadata() == {**invocation.metadata(), "work_id": None}
+    assert free.contract is None
+    assert free.instructions.startswith(original)
+    assert str(directory) in free.instructions and "Nenhum trabalho do catálogo" in free.instructions
+    assert "ID exato" not in free.instructions and "Texto NULL" not in free.instructions
+    for invalid in ("", " ", False, 0, []):
+        with pytest.raises(SpecialistError, match="trabalho"):
+            catalog.resolve("reviewer", invalid)
     for identifier in (None, "", "../reviewer", "absent"):
         with pytest.raises(SpecialistError):
             catalog.profile(identifier)

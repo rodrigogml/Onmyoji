@@ -48,10 +48,12 @@ def _specialist_preview(root, params):
     catalog = SpecialistCatalog(root)
     selection = params.get("participant", "")
     try:
-        options = [{"id": row["specialist_id"] + "/" + work["work_id"],
-                    "title": row["name"] + " · " + work["description"]}
-                   for row in catalog.list()["specialists"] for work in row["works"]]
-        if selection and (not isinstance(selection, str) or selection.count("/") != 1):
+        options = []
+        for row in catalog.list()["specialists"]:
+            options.append({"id": row["specialist_id"], "title": row["name"] + " · Sem trabalho"})
+            options.extend({"id": row["specialist_id"] + "/" + work["work_id"],
+                            "title": row["name"] + " · " + work["description"]} for work in row["works"])
+        if not isinstance(selection, str) or selection.count("/") > 1:
             raise RpcError("Seleção de especialista inválida.", "invalid_context")
         invocation = catalog.resolve(*selection.split("/")) if selection else None
         return invocation, options

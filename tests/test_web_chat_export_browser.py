@@ -44,6 +44,13 @@ CHECK = r"""
         'Resumo público da execução', 'Log de execução público', 'Revisar o arquivo', 'arquivo.py', 'Resposta 00',
         'Pergunta 05', 'Preferências de execução', 'novo / high', 'Pergunta 11', 'Limite de uso do Codex atingido'];
     const positions = publicEntries.map(text => markdown.indexOf(text));
+    for (const prefix of ['## Você → Revisora · ', '## Revisora · ']) {
+        const entries = markdown.split('\n').filter(line => line.startsWith(prefix));
+        if (entries.length !== 2 || !entries[0].startsWith(prefix + 'audit · ')
+                || /audit|null|undefined/.test(entries[1])) {
+            throw Error('O Markdown deve identificar a especialista e apenas o trabalho escolhido.');
+        }
+    }
     if (!markdown.startsWith('# Revisão completa\n') || !markdown.includes('## Você · ') || !markdown.includes(`## ${agentName} · `)
         || !positions.every((index, order) => index >= 0 && (!order || index > positions[order - 1]))
         || (markdown.match(/Comentário exportado \d{2}/g) ?? []).length !== 35
@@ -71,6 +78,9 @@ def test_chat_exports_all_pages_and_stored_public_activity(tmp_path, monkeypatch
     def resolve(model, effort):
         return model or "fixture", effort or "medium"
 
+    def resolve_specialist(person, work):
+        return {"specialist_id": person, "work_id": work, "name": "Revisora", "version": 1, "revision": "a" * 64}
+
     with closing(gateway.database):
         other_owner = "f" * 64
         foreign = store.web_create(other_owner, "Outra conta")["id"]
@@ -83,7 +93,9 @@ def test_chat_exports_all_pages_and_stored_public_activity(tmp_path, monkeypatch
                 conversation = store.web_update_preferences(owner, identifier, revision=conversation["revision"],
                                                             model="novo", reasoning_effort="high", resolve_options=resolve,
                                                             show_activity=False, reasoning_summary="none", show_execution=False)
-            message = store.web_submit(owner, identifier, uuid4().hex, f"Pergunta {number:02}", resolve_options=resolve)
+            message = store.web_submit(owner, identifier, uuid4().hex, f"Pergunta {number:02}", resolve_options=resolve,
+                                       specialist_id="review" if number in (1, 2) else None,
+                                       work_id="audit" if number == 1 else None, resolve_specialist=resolve_specialist)
             inbox = store.next_input(address, 0)["id"]
             execution = store.reserve(address, 0, inbox, 30)
             store.bind(execution, "epoch", "thread", f"turn-{number}")

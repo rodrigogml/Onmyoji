@@ -38,12 +38,12 @@ class SpecialistInvocation:
     """Identidade efetiva da chamada. Somente os metadados vão para o histórico."""
 
     specialist_id: str
-    work_id: str
+    work_id: str | None
     name: str
     version: int
     revision: str
     instructions: str
-    contract: WorkContract
+    contract: WorkContract | None
 
     def metadata(self) -> dict:
         return {"specialist_id": self.specialist_id, "work_id": self.work_id, "name": self.name,
@@ -58,22 +58,35 @@ class Package:
     profile: bytes
     contracts: dict[str, WorkContract]
 
-    def invocation(self, work_id: str) -> SpecialistInvocation:
-        if not isinstance(work_id, str) or work_id not in self.contracts:
+    def invocation(self, work_id: str | None) -> SpecialistInvocation:
+        """Sem trabalho, aplica a especialidade ao pedido livre sem adotar um contrato do catálogo."""
+        if work_id is not None and (not isinstance(work_id, str) or work_id not in self.contracts):
             raise SpecialistError("specialist_work_unavailable", "Este trabalho não está disponível para o especialista.")
+        selection = (
+            "Nenhum trabalho do catálogo foi selecionado para esta chamada. "
+            "Responda ao pedido da pessoa com sua especialidade. Os trabalhos descritos no pacote são "
+            "referências. Não inicie automaticamente um deles, mesmo que seja o único, nem presuma entradas "
+            "ou autorizações de um trabalho anterior."
+            if work_id is None else f"Trabalho selecionado para esta chamada (ID exato): {work_id}"
+        )
         instructions = (
-            f"{self.instructions}\n\n"
-            f"Trabalho selecionado para esta chamada (ID exato): {work_id}\n"
+            f"{self.instructions}\n\n{selection}\n"
             f"Diretório absoluto do especialista: {self.directory}\n"
             "Resolva as referências do pacote a partir desse diretório e as das referências a partir dos "
             "respectivos arquivos. Releia as fontes vigentes aplicáveis, inclusive as de pacotes irmãos. "
             "Use o catálogo apenas para leitura, sem mudar a pasta de trabalho do projeto ou as permissões. "
             "Se faltar um recurso indispensável, informe o impedimento antes de executar a etapa afetada. "
-            "O trabalho é em linguagem natural. Comunique o estado e o resultado conforme o trabalho, "
-            "respeitando o formato de entrega do canal, sem impor o esquema de saída estruturada do BigHeads."
         )
+        if work_id is None:
+            instructions += "Converse em linguagem natural e respeite o formato de entrega do canal."
+        else:
+            instructions += (
+                "O trabalho é em linguagem natural. Comunique o estado e o resultado conforme o trabalho, "
+                "respeitando o formato de entrega do canal, sem impor o esquema de saída estruturada do BigHeads."
+            )
+        contract = self.contracts[work_id] if work_id is not None else None
         return SpecialistInvocation(self.card["specialist_id"], work_id, self.card["name"], self.card["version"],
-                                    self.card["revision"], instructions, self.contracts[work_id])
+                                    self.card["revision"], instructions, contract)
 
 
 def _invalid(message: str) -> SpecialistError:

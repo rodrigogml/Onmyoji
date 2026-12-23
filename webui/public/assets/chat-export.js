@@ -127,7 +127,7 @@ function formatBlock(block, files) {
 function formatMessage(message, agent) {
     const { role, created_at: created, attachments = [], blocks = [], activity = [], turn_details: details } = message;
     const time = timestamp(created);
-    const author = message.specialist ? message.specialist.name + ' · ' + message.specialist.work_id : agent;
+    const author = message.specialist ? [message.specialist.name, message.specialist.work_id].filter(Boolean).join(' · ') : agent;
     const sender = role === 'model_change' ? 'Preferências de execução' : role === 'assistant' ? author
         : message.specialist ? 'Você → ' + author : 'Você';
     const sections = [`## ${inline(sender)}${time ? ` · ${time}` : ''}`];

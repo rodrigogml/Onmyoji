@@ -158,10 +158,13 @@ class WebConversationGoals:
             "action", "objective", "expected_revision", "confirm", "specialist_id", "work_id",
         }:
             raise WebConversationError("invalid_request", "Comando de meta inválido.")
-        selection = {key: fields[key] for key in ("specialist_id", "work_id") if key in fields}
-        if selection and (action != "set" or len(selection) != 2
-                          or any(not isinstance(value, str) or not value.strip() for value in selection.values())):
-            raise WebConversationError("invalid_request", "Informe especialista e trabalho somente ao definir a meta.")
+        selection = None
+        if "specialist_id" in fields or "work_id" in fields:
+            specialist_id, work_id = fields.get("specialist_id"), fields.get("work_id")
+            if (action != "set" or not isinstance(specialist_id, str) or not specialist_id.strip()
+                    or work_id is not None and (not isinstance(work_id, str) or not work_id.strip())):
+                raise WebConversationError("invalid_request", "Ao definir a meta, informe o especialista e, se quiser, o trabalho.")
+            selection = {"specialist_id": specialist_id, "work_id": work_id}
         objective = fields.get("objective")
         if action in ("set", "edit"):
             if not isinstance(objective, str):

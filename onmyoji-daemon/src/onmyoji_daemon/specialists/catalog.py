@@ -115,7 +115,7 @@ class SpecialistCatalog:
     def profile(self, specialist_id: str) -> bytes:
         return self._package(specialist_id, portrait=True).profile
 
-    def resolve(self, specialist_id: str, work_id: str) -> SpecialistInvocation:
+    def resolve(self, specialist_id: str, work_id: str | None = None) -> SpecialistInvocation:
         try:
             package = self._package(specialist_id)
         except SpecialistError as error:

@@ -50,6 +50,8 @@ declare(strict_types=1);
         <p class="specialist-warning" role="status" data-specialist-warning hidden></p>
     </div>
     <footer class="form-footer">
+        <button type="button" class="primary-button secondary-button" data-specialist-without-work hidden
+                title="Selecionar somente o especialista, sem inserir um prompt">Usar sem trabalho</button>
         <button type="button" class="primary-button secondary-button" data-specialist-close>Cancelar</button>
         <button type="button" class="primary-button" data-specialist-apply hidden>Usar trabalho</button>
     </footer>

@@ -54,7 +54,7 @@ $renderPageHeader('file', 'Developer Instructions');
             <label class="form-field" data-instructions-field="conversation" hidden><span>Conversa</span>
                 <select name="conversation"><option value="">Sem conversa selecionada</option></select>
             </label>
-            <label class="form-field" data-instructions-field="participant" hidden><span>Especialista e trabalho</span>
+            <label class="form-field" data-instructions-field="participant" hidden><span>Especialista e trabalho opcional</span>
                 <select name="participant"><option value="">Shikigami da instância</option></select>
             </label>
             <label class="form-field" data-instructions-field="query" hidden><span>Buscar conversa</span>

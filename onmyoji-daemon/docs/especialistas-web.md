@@ -1,6 +1,6 @@
 # Especialistas do BigHeads nas conversas Web
 
-O operador escolhe um especialista e um trabalho no compositor. Cada envio usa a seleção atual daquela conversa. A conversa reúne as contribuições de vários participantes. O projeto continua definindo o diretório de trabalho e suas convenções. A decisão de produto está no [estudo das alternativas](../../docs/draft/especialistas-por-mensagem.md).
+O operador escolhe um especialista no compositor e pode associar um trabalho ao pedido. Cada envio usa a seleção atual daquela conversa. A conversa reúne as contribuições de vários participantes. O projeto continua definindo o diretório de trabalho e suas convenções. A decisão de produto está no [estudo das alternativas](../../docs/draft/especialistas-por-mensagem.md).
 
 ## Habilitar o catálogo
 
@@ -18,9 +18,9 @@ As preferências ficam em [specialists.toml](../../docs/state-layout.md) no dire
 ## Utilização
 
 1. Selecione o projeto, se necessário. Abra **Especialistas** ou digite `@api` na caixa de mensagem.
-2. Escolha o especialista, filtre os trabalhos e confira a prévia. A confirmação acrescenta o prompt ao fim do rascunho, com uma quebra de linha quando necessária. A pesquisa por menção remove somente o trecho correspondente.
-3. Edite as entradas e envie. `workflow.project_root` sugere `.` no diretório efetivo e os outros parâmetros sem valor recebem `NULL`. Uma entrada obrigatória pode ser esclarecida em linguagem natural.
-4. Continue escrevendo para o mesmo especialista. O prompt inicial só volta a aparecer se você escolher outro trabalho ou solicitar a reinserção. Clique no retrato para trocar de especialista ou trabalho. Escolha **Remover especialista** para voltar ao Shikigami. Um trecho editado permanece no rascunho.
+2. Escolha o especialista. Para escrever seu próprio pedido, clique em **Usar sem trabalho**. Mesmo quando há uma única opção destacada, o campo fica como estava. A pesquisa por menção consome somente o trecho de busca. Para usar o modelo de um trabalho, confira a prévia e clique em **Usar trabalho**. O prompt entra no fim do rascunho, com uma quebra de linha quando necessária.
+3. Escreva sua mensagem ou complete o modelo e envie. `workflow.project_root` sugere `.` no diretório efetivo e os outros parâmetros sem valor recebem `NULL`. Uma entrada obrigatória pode ser esclarecida em linguagem natural.
+4. Continue escrevendo para o mesmo especialista. Para passar de uma conversa livre a um trabalho do catálogo, clique no retrato e em **Escolher trabalho**. Para fazer o caminho inverso, use **Trocar trabalho** e **Usar sem trabalho**. Clique no retrato para trocar de especialista ou trabalho. Escolha **Remover especialista** para voltar ao Shikigami. Um trecho editado permanece no rascunho.
 
 A lista de conversas sinaliza a ativação antes da leitura completa do catálogo. O botão e o `@` ficam disponíveis enquanto os cartões carregam. Se a consulta falhar, use **Tentar novamente** na galeria ou nas sugestões sem descartar o rascunho.
 
@@ -32,7 +32,7 @@ Uma chamada representa um único turno. **Direcionar** exige destinatário, trab
 
 ## Instruções e execução
 
-A [prévia administrativa](../../docs/developer-instructions.md) permite conferir um trabalho antes do envio. As regras gerais, as capacidades habilitadas e as orientações operacionais Web permanecem compartilhadas. A chamada comum usa a identidade e o `instructions.md` da instância. A chamada profissional usa o `specialist.md` integral, o ID do trabalho e o caminho absoluto do pacote. As referências são lidas conforme a necessidade.
+A [prévia administrativa](../../docs/developer-instructions.md) permite conferir as instruções com ou sem um trabalho selecionado. As regras gerais, as capacidades habilitadas e as orientações operacionais Web permanecem compartilhadas. A chamada comum usa a identidade e o `instructions.md` da instância. A chamada profissional usa o `specialist.md` integral e o caminho absoluto do pacote. Com um trabalho selecionado, recebe também o ID exato. Sem trabalho, as instruções orientam o especialista a responder ao pedido livre e tratam os trabalhos como referências. Nenhum contrato de trabalho é aplicado automaticamente. As referências são lidas conforme a necessidade.
 
 > [!IMPORTANT]
 > Revise o `instructions.md` local antes de habilitar o recurso. Se houver orientações operacionais que todos devam seguir, coloque-as em `operations.md` na raiz da instância. A separação das fontes é explícita. O Gateway preserva os arquivos existentes e jamais extrai a personalidade por heurística.
@@ -62,11 +62,11 @@ Ao entrar ou sair do modo Isolado, o Gateway registra uma fronteira durável. As
 | `GET/POST /api/specialists/settings` | Preferências, revisão, totais e diagnósticos |
 | `POST /api/specialists/browse`, `validate` e `refresh` | Navegação local, simulação e nova consulta |
 | `GET /api/specialists`, `/{id}` e `/{id}/profile` | Galeria, trabalhos e imagem de perfil |
-| `POST /api/conversations/{id}/messages` | Par opcional `specialist_id` e `work_id`, ou `continue_from_message_id` |
-| `POST /api/conversations/{id}/messages?goal=1` | A ação `set` aceita o par de IDs |
+| `POST /api/conversations/{id}/messages` | `specialist_id` para um pedido livre, com `work_id` opcional, ou `continue_from_message_id` |
+| `POST /api/conversations/{id}/messages?goal=1` | A ação `set` admite `specialist_id` com ou sem `work_id` |
 | `GET /api/conversations` | Filtros alternativos `specialist_id` e `has_specialist`, participantes e ativação do catálogo |
 
-O Gateway valida a identidade e o escopo antes da resolução. O registro de entrada conserva o destino escolhido. O esquema 40 do SQLite acrescenta autoria por resposta e estado de continuidade por conversa. A identificação da tentativa considera o destino e a continuação. Reenviar a mesma tentativa depois de editar o catálogo recupera o recibo original. Instruções profissionais, caminhos e permissões são determinados no servidor.
+Com um especialista, omitir `work_id` ou enviar `null` indica um pedido livre. No histórico, essa escolha fica registrada com `work_id` nulo. Um ID de trabalho isolado, vazio ou inexistente é recusado. O Gateway valida a identidade e o escopo antes da resolução. O registro de entrada conserva o destino escolhido. O esquema 40 do SQLite acrescenta autoria por resposta e estado de continuidade por conversa. A identificação da tentativa considera o destino e a continuação. Reenviar a mesma tentativa depois de editar o catálogo recupera o recibo original. Instruções profissionais, caminhos e permissões são determinados no servidor.
 
 ### Evolução para MCP
 
