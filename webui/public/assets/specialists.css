@@ -208,22 +208,8 @@
     font-size: .8rem;
 }
 
-[data-specialist-open] {
-    display: flex;
-    justify-content: center;
-    gap: .45rem;
-    padding-inline: .55rem;
-    font-size: .85rem;
-}
-
 [data-specialist-icon] { display: grid; }
 [data-specialist-icon] .specialist-portrait { width: 1.7rem; font-size: .78rem; }
-[data-specialist-label] {
-    max-inline-size: min(21cqi, 14rem);
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-}
 
 .specialist-destination {
     display: none;
@@ -247,11 +233,6 @@
     border-radius: 50%;
 }
 
-@container chat-actions (max-width: 37rem) {
-    [data-specialist-label] { display: none; }
-    [data-specialist-open] { padding-inline: .2rem; }
-}
-
 @container chat-canvas (max-width: 60rem) {
     .specialist-destination:not(:empty) { display: block; }
 }
@@ -262,7 +243,6 @@
         flex-wrap: wrap;
         gap: .3rem;
     }
-    [data-chat-live] .chat-compose-row .chat-icon-button[data-specialist-open] { width: auto; }
 }
 
 @media (max-width: 31rem) {

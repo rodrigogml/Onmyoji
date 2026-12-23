@@ -150,7 +150,6 @@ export function bindChatSpecialists(chat, {input, request, activeThread, changeF
         button.toggleAttribute('data-specialist-unavailable', Boolean(unavailable));
         button.toggleAttribute('data-specialist-selected', Boolean(target));
         button.toggleAttribute('data-specialist-pinned', Boolean(state?.keep));
-        if (find('label').textContent !== label) find('label').textContent = label;
         if (icon.dataset.key !== key(target)) {
             icon.dataset.key = key(target);
             icon.replaceChildren(target ? portrait(target) : defaultIcon);

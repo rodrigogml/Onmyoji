@@ -277,7 +277,7 @@ Para extrair sugestões em segundo plano, use **Fila de aprendizado → Analisar
 
 Em **Configurações › Geral › Especialistas**, abra **Catálogo de Especialistas** e marque **Habilitar especialistas nas conversas Web**. Selecione a pasta, use **Adicionar pasta** e **Salvar configurações**. **Verificar** mostra os pacotes encontrados sem salvar a ativação. A [integração com o BigHeads](../../onmyoji-daemon/docs/especialistas-web.md) explica as permissões, os contratos e a atualização das instruções.
 
-Em um chat novo ou existente, abra **Especialistas** ao lado de Projeto ou digite `@` e parte do nome. Escolha o cartão, confira o trabalho e o prompt e use **Usar trabalho**. O retrato no compositor indica quem receberá o próximo pedido. A caixa continua editável.
+Em um chat novo ou existente, clique no ícone de **Especialistas** ao lado de Projeto ou digite `@` e parte do nome. Escolha o cartão, confira o trabalho e o prompt e use **Usar trabalho**. O retrato no compositor indica quem receberá o próximo pedido. A caixa continua editável.
 
 Depois do envio, a seleção volta ao Shikigami. Marque **Manter selecionado** para uma sequência de mensagens ou use **Continuar com…** em uma resposta para retomar uma decisão específica. Ambas as ações dispensam a reinserção automática do prompt.
 

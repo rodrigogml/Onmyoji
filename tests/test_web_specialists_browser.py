@@ -76,7 +76,10 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
     await click(node('[data-chat-new]'));
     await waitFor(`(() => {
         const project = document.querySelector('[data-chat-project-open]').getBoundingClientRect();
-        const specialists = document.querySelector('[data-specialist-open]').getBoundingClientRect();
+        const button = document.querySelector('[data-specialist-open]');
+        if (button.textContent.trim() || !button.querySelector('svg') || button.getAttribute('aria-label') !== 'Especialistas')
+            throw Error('O botão deve mostrar somente o ícone e preservar o nome acessível.');
+        const specialists = button.getBoundingClientRect();
         const planning = document.querySelector('[data-chat-planning-toggle]').getBoundingClientRect();
         return project.width && specialists.width && planning.width
             && project.right <= specialists.left && specialists.right <= planning.left;
@@ -266,10 +269,17 @@ def test_specialist_goal_uses_explicit_target_without_sending_the_draft(tmp_path
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor(item('specialist-open') + '?.matches(":enabled:not([hidden])") && ' + item('chat-title') + '.textContent === "Verificação"',
         'A conversa de teste não abriu.');
+    const button = item('specialist-open');
+    await waitFor('!' + button + '.textContent.trim() && ' + button + '.title === "Especialistas" && '
+        + button + '.offsetWidth === ' + item('chat-planning-toggle') + '.offsetWidth',
+        'O botão de especialistas deve ter o mesmo formato dos outros ícones.');
     await click('specialist-open');
     await waitFor(item('specialist-card') + '?.getClientRects().length', 'O catálogo não abriu.');
     await click('specialist-card');
     await click('specialist-apply');
+    await waitFor(button + '.querySelector("img")?.naturalWidth === 300 && !' + button + '.textContent.trim() && '
+        + button + '.title.includes("Revisão técnica") && ' + button + '.getAttribute("aria-label") === ' + button + '.title',
+        'A seleção deve mostrar somente o retrato e manter o nome na dica e no leitor de tela.');
     await click('chat-goal-open');
     await waitFor(item('chat-goal-save') + '.matches(":enabled")', 'A meta não está disponível.');
     await evaluate(item('chat-goal-input') + '.value = "Rever os pedidos"');

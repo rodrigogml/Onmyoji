@@ -367,7 +367,7 @@ if ($chatLive ?? false) :
                         </button>
                         <button class="chat-icon-button" type="button" data-specialist-open aria-label="Especialistas"
                                 title="Especialistas" aria-haspopup="dialog" aria-controls="specialist-dialog" hidden>
-                            <span data-specialist-icon><?= $chatIcon('agent') ?></span><span data-specialist-label>Especialistas</span>
+                            <span data-specialist-icon><?= $chatIcon('agent') ?></span>
                         </button>
                         <button class="chat-icon-button" type="button" data-chat-planning-toggle aria-label="Planejamento" aria-pressed="false"
                                 title="Modo de planejamento indisponível no Codex" aria-disabled="true"><?= $chatIcon('planning') ?></button>
