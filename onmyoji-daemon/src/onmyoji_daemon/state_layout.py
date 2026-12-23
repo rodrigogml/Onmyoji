@@ -21,7 +21,7 @@ from .config_publication import operational_file_mode, publish_file
 
 
 LAYOUT_VERSION = 9
-SETUP_VERSION = "2026.12.23.1"
+SETUP_VERSION = "2026.12.23.2"
 APPS_DIRECTORY = Path("shikigami-miniapps")
 MINIAPPS_STATE = APPS_DIRECTORY / ".state"
 MINIAPPS_TMP = APPS_DIRECTORY / ".tmp"
