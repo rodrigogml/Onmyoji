@@ -895,6 +895,23 @@
     object-fit: contain;
 }
 
+.chat-message .chat-message-avatar {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    overflow: hidden;
+}
+
+.chat-message .chat-message-avatar:has(img) {
+    border: 0;
+    background: transparent;
+}
+
+.chat-message .chat-message-avatar img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
 .chat-message-content {
     flex: 1 1 auto;
     min-width: 0;

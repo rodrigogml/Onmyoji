@@ -162,16 +162,14 @@
     background: var(--gold-deep);
 }
 
-.specialist-portrait img,
-.chat-message-avatar .specialist-portrait img {
+.specialist-portrait img {
     display: block;
     height: 100%;
     width: 100%;
     object-fit: cover;
 }
 
-.chat-message-avatar:has(.specialist-portrait) { border-radius: 50%; }
-.chat-message-avatar .specialist-portrait { width: 100%; }
+.chat-message-avatar .specialist-portrait { display: contents; }
 .chat-skill-suggestions [role='option'][data-chat-specialist-option] {
     display: flex;
     align-items: center;

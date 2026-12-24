@@ -591,6 +591,9 @@ def test_participant_filter_and_message_avatar_without_thread_badges(tmp_path, m
     source = _catalog(tmp_path)
     root = tmp_path / "instancia"
     with execution_panel(root, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
+        logo = root / "etc/ID Visual/logo_small.png"
+        logo.parent.mkdir(parents=True)
+        Image.new("RGB", (60, 36), "purple").save(logo)
         owner = json.loads((root / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
         catalog = SpecialistCatalog(root)
         catalog.save({"roots": [str(source)], "enabled": True, "revision": catalog.settings()["revision"]})
@@ -602,16 +605,46 @@ def test_participant_filter_and_message_avatar_without_thread_badges(tmp_path, m
         store.web_submit(owner, conversation, uuid4().hex, "Revisar", specialist_id="review", work_id=work_id,
                          specialist_project_id=project["id"] if local else None,
                          resolve_specialist=lambda person, work, context=None: catalog.resolve(person, work, context).metadata())
-        inbox = store.next_input("web:" + conversation, 0)["id"]
-        execution = store.reserve("web:" + conversation, 0, inbox, 30)
-        store.bind(execution, "epoch", "thread", "turn")
-        store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
-        store.save_terminal_output(execution, "completed", "Mais informações?", "item", "text", False)
+
+        def record_reply(turn, reply):
+            inbox = store.next_input("web:" + conversation, 0)["id"]
+            execution = store.reserve("web:" + conversation, 0, inbox, 30)
+            store.bind(execution, "epoch", "thread", turn)
+            store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+            store.save_terminal_output(execution, "completed", reply, "item-" + turn, "text", False)
+
+        record_reply("specialist", "Mais informações?")
+        store.web_submit(owner, conversation, uuid4().hex, "Continue em conversa comum")
+        record_reply("agent", "Resposta do Shikigami.")
         run_browser_check(tmp_path, url, cookies, r"""
+    const resize = width => command('Emulation.setDeviceMetricsOverride', {width, height:720, deviceScaleFactor:1, mobile:false});
+    await resize(1280);
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor('document.querySelector("[data-specialist-filter]")?.options.length === 4'
         + ' && document.querySelector(".chat-message-assistant .specialist-portrait img")?.naturalWidth === 300',
         'A autoria e o retrato da resposta devem continuar disponíveis.');
+    const avatarsFit = `(() => {
+        const user = document.querySelector('article.chat-message-user .chat-message-avatar');
+        const logo = document.querySelector('article.chat-message-assistant .chat-message-avatar > img');
+        const photo = document.querySelector('article.chat-message-assistant .specialist-portrait img');
+        const userBox = user.getBoundingClientRect();
+        const corner = getComputedStyle(user).borderTopLeftRadius;
+        return logo?.naturalWidth === 60 && logo.naturalHeight === 36 && photo?.naturalWidth === 300
+            && [logo, photo].every(img => {
+                const avatar = img.closest('.chat-message-avatar');
+                const style = getComputedStyle(avatar);
+                const box = avatar.getBoundingClientRect();
+                const image = img.getBoundingClientRect();
+                return box.width === userBox.width && box.height === userBox.height
+                    && style.borderTopLeftRadius === corner && style.overflow === 'hidden' && style.borderTopWidth === '0px'
+                    && getComputedStyle(img).objectFit === 'cover'
+                    && ['left', 'top', 'width', 'height'].every(key => Math.abs(box[key] - image[key]) < 0.1);
+            });
+    })()`;
+    await waitFor(avatarsFit, 'O logo e a foto devem preencher o bloco no desktop com os mesmos cantos de Você.');
+    await resize(320);
+    await waitFor(`innerWidth === 320 && ${avatarsFit}`, 'O formato e o preenchimento devem ser iguais no celular.');
+    await resize(1280);
     const project = __SOURCE__;
     const image = await evaluate('document.querySelector(".chat-message-assistant .specialist-portrait img").src');
     if (new URL(image).searchParams.get('project_id') !== project) throw Error('O retrato usou outra origem.');
