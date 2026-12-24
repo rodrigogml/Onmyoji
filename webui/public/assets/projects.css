@@ -316,7 +316,7 @@
 
 .chat-project-group-heading {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 0.45rem;
     min-block-size: 2.75rem;
@@ -369,6 +369,18 @@
 
 .chat-project-group-name {
     overflow-wrap: anywhere;
+}
+
+.chat-project-group-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.chat-icon-button.chat-project-start {
+    min-width: 2rem;
+    min-height: 2rem;
+    border-color: transparent;
 }
 
 .chat-project-group-count,

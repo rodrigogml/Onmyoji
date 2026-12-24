@@ -1051,10 +1051,34 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 })()`)) throw Error('O ícone do projeto deve substituir o balão apenas nas conversas vinculadas.');
                 await evaluate(`${projectGroup}.querySelector('summary').click()`);
                 await waitFor(`!(${projectGroup}).open`, 'O cabeçalho deve recolher sua seção.');
-                await evaluate(`${projectGroup}.querySelector('summary').click()`);
-                await evaluate(`${projectGroup}.querySelector('[data-chat-project-start]').click()`);
+                if (!await evaluate(`(() => {
+                    const group = ${projectGroup};
+                    const start = group.querySelector('summary [data-chat-project-start]');
+                    const count = group.querySelector('[data-chat-project-group-count]');
+                    const chevron = group.querySelector('.chat-project-group-toggle');
+                    const button = start?.getBoundingClientRect();
+                    const icon = start?.querySelector('svg');
+                    return button?.width > 0 && button.height > 0
+                        && group.querySelector('[data-chat-project-group-name]').getBoundingClientRect().right <= button.left
+                        && button.right <= count.getBoundingClientRect().left
+                        && count.getBoundingClientRect().right <= chevron.getBoundingClientRect().left
+                        && icon?.innerHTML === document.querySelector('[data-chat-new] svg').innerHTML
+                        && icon.querySelectorAll('path').length === 3
+                        && document.querySelector('[data-chat-no-project] [data-chat-project-start]').hidden;
+                })()`)) throw Error('O botão no cabeçalho recolhido deve usar o ícone de composição e preceder o contador e o chevron.');
+                const {nodes} = await command('Accessibility.getFullAXTree');
+                if (!nodes.some(node => node.role?.value === 'button' && node.name?.value === 'Nova conversa em Pesquisa' && !node.ignored)) {
+                    throw Error('O botão do projeto deve estar disponível na árvore de acessibilidade.');
+                }
+                await evaluate(`${projectGroup}.querySelector('[data-chat-project-start]').focus()`);
+                await waitFor("document.activeElement.matches('[data-chat-project-start]')", 'O botão do cabeçalho deve aceitar foco.');
+                const enter = {key:'Enter', code:'Enter', windowsVirtualKeyCode:13};
+                await command('Input.dispatchKeyEvent', {...enter, type:'keyDown', text:'\r'});
+                await command('Input.dispatchKeyEvent', {...enter, type:'keyUp'});
                 const selected = `document.querySelector('[data-chat-project-open]')?.dataset.chatProjectSelected === ${JSON.stringify(projectId)}`;
                 await waitFor(selected, 'A ação da seção não selecionou o projeto.');
+                if (await evaluate(`(${projectGroup}).open`)) throw Error('Iniciar o rascunho deve preservar o cabeçalho recolhido.');
+                await evaluate(`${projectGroup}.querySelector('summary').click()`);
                 await waitFor("!document.querySelector('[data-chat-input]').readOnly", 'Rascunho do projeto não abriu.');
                 if (!await evaluate(`(() => {
                     const trigger = document.querySelector('[data-chat-project-open]');

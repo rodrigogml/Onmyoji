@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 $chatIcon = static function (string $name) use ($icon): string {
     $path = match ($name) {
-        'plus' => '<path d="M12 5v14M5 12h14"/>',
+        'compose' => '<path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/><path d="m17.5 3.5-8 8L9 15l3.5-.5 8-8a2.12 2.12 0 0 0-3-3Z"/><path d="m16 5 3 3"/>',
         'search' => '<circle cx="10.5" cy="10.5" r="5.75"/><path d="m15 15 4.5 4.5"/>',
         'filter' => '<path d="M4 6h16l-6 7v5l-4 2v-7z"/>',
         'pin' => '<path d="m15 3 6 6-3 1-3 3v3l-2 2-7-7 2-2h3l3-3 1-3ZM9.5 14.5 4 20"/>',
@@ -207,7 +207,7 @@ if ($chatLive ?? false) :
             <div class="chat-thread-heading">
                 <h2 id="chat-threads-title" data-chat-catalogue-title>Conversas</h2>
             </div>
-            <button class="chat-new-button" type="button" data-chat-new disabled><?= $chatIcon('plus') ?><span data-chat-new-label>Nova conversa</span></button>
+            <button class="chat-new-button" type="button" data-chat-new disabled><?= $chatIcon('compose') ?><span data-chat-new-label>Nova conversa</span></button>
         </div>
         <?php $renderCatalogueTools(true); ?>
         <nav class="chat-thread-scroll" data-chat-live-catalogue aria-label="Lista de conversas">
@@ -571,14 +571,14 @@ if ($chatLive ?? false) :
             <summary class="chat-project-group-heading">
                 <span class="chat-project-group-icon" data-chat-project-group-icon></span>
                 <span class="chat-project-group-name" data-chat-project-group-name></span>
-                <span class="chat-project-group-count" data-chat-project-group-count></span>
-                <span class="chat-project-group-toggle"><?= $chatIcon('chevron') ?></span>
+                <span class="chat-project-group-controls">
+                    <button type="button" class="chat-icon-button chat-project-start" data-chat-project-start aria-label="Nova conversa neste projeto" title="Nova conversa" hidden><?= $chatIcon('compose') ?></button>
+                    <span class="chat-project-group-count" data-chat-project-group-count></span>
+                    <span class="chat-project-group-toggle"><?= $chatIcon('chevron') ?></span>
+                </span>
             </summary>
             <ul></ul>
             <div class="chat-project-actions">
-                <button type="button" class="chat-catalogue-switch" data-chat-project-start aria-label="Nova conversa neste projeto">
-                    <?= $chatIcon('plus') ?><span>Nova conversa</span>
-                </button>
                 <button type="button" class="chat-catalogue-switch" data-chat-project-browse>
                     <span>Ver todas</span><?= $chatIcon('arrow-right') ?>
                 </button>
@@ -788,7 +788,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
             <div class="chat-thread-heading">
                 <h2 id="chat-threads-title" data-chat-catalogue-title>Conversas</h2>
             </div>
-            <button class="chat-new-button" type="button" data-chat-new><?= $chatIcon('plus') ?><span>Nova conversa</span></button>
+            <button class="chat-new-button" type="button" data-chat-new><?= $chatIcon('compose') ?><span>Nova conversa</span></button>
         </div>
         <?php $renderCatalogueTools(); ?>
         <nav class="chat-thread-scroll" aria-label="Lista de conversas">

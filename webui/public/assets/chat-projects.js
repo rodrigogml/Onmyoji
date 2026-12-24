@@ -170,7 +170,10 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
             const start = element.querySelector('[data-chat-project-start]');
             const browse = element.querySelector('[data-chat-project-browse]');
             element.toggleAttribute('data-chat-no-project', !id);
-            start.addEventListener('click', () => openDraft(id));
+            start.addEventListener('click', (event) => {
+                event.preventDefault();
+                openDraft(id);
+            });
             browse.addEventListener('click', () => { setFilter(id || 'none'); changeFilter(); });
             groups.set(id, { element, heading, icon, count, list, actions, start, browse });
         }
@@ -212,7 +215,10 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
             const count = searching || filterValue === 'pinned' || !project ? rows.length
                 : archived ? project.total_conversation_count - project.conversation_count : project.conversation_count;
             const name = project?.name || (id ? 'Projeto' : 'Sem projeto');
-            if (target.heading.textContent !== name) target.heading.textContent = name;
+            if (target.heading.textContent !== name) {
+                target.heading.textContent = name;
+                target.start.setAttribute('aria-label', `Nova conversa em ${name}`);
+            }
             if (id) paintProjectIcon(target.icon, project?.icon);
             if (target.count.textContent !== String(count)) {
                 target.count.textContent = count;
@@ -220,7 +226,7 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
             }
             target.start.hidden = !id || archived || !activeProject(id);
             target.browse.hidden = filterValue !== 'all' || !project || count <= rows.length;
-            target.actions.hidden = target.start.hidden && target.browse.hidden;
+            target.actions.hidden = target.browse.hidden;
             if (searching) target.element.open = true;
             rows.sort((left, right) => Number(right.record.pinned) - Number(left.record.pinned));
             placeChildren(target.list, rows.map(({ row }) => row));
