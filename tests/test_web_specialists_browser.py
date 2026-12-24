@@ -103,11 +103,17 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
     await waitFor(spec('works') + '.matches(":not([hidden])") && !' + spec('apply') + '.disabled', 'Trabalho indisponível.');
     await click(spec('apply'));
     if (await evaluate(input + '.value') !== 'Texto original\nRevisar . com NULL.') throw Error('Inserção incorreta do prompt.');
-    await click(spec('open'));
-    await waitFor(spec('current') + '.matches(":not([hidden])")', 'Seleção não foi mantida.');
-    await click(spec('remove'));
-    await click(spec('apply'));
-    if (await evaluate(input + '.value') !== 'Texto original\n') throw Error('A remoção alterou o texto manual.');
+    await set(input, 'Texto original\nRevisar . com NULL.\n@');
+    const agentOption = '[...document.querySelectorAll("[data-chat-specialist-option]")]'
+        + '.find(option => option.querySelector("strong").textContent === document.querySelector("[data-chat]").dataset.chatAgent)';
+    await waitFor(agentOption, 'O menu de @ não mostrou o nome do Shikigami.');
+    await evaluate(agentOption + '.click()');
+    await waitFor(spec('open') + '.title === "Especialistas" && ' + menu + '.hidden', 'O Shikigami não removeu o especialista.');
+    if (await evaluate(input + '.value') !== 'Texto original\n\n'
+        || await evaluate(spec('dialog') + '.open || document.activeElement !== ' + input + ' || '
+            + input + '.selectionStart !== ' + input + '.value.length'))
+        throw Error('O atalho deve retirar o prompt intacto sem alterar o texto manual ou abrir um diálogo.');
+    await set(input, 'Texto original\n');
     await click(spec('open'));
     await waitFor(spec('card') + '?.getClientRects().length', 'Galeria indisponível pelo botão.');
     await click(spec('card'));
@@ -145,8 +151,12 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
     await waitFor(spec('current') + '.matches(":not([hidden])")', 'Seleção indisponível após edição.');
     await click(spec('remove'));
     if (!await evaluate(spec('clean-option') + '.hidden && !' + spec('warning') + '.hidden')) throw Error('O prompt editado não foi protegido.');
-    await click(spec('apply'));
-    if (await evaluate(input + '.value') !== 'Revisar o relatório de hoje.') throw Error('O prompt editado foi apagado.');
+    await click(spec('cancel'));
+    await set(input, 'Revisar o relatório de hoje.\n@');
+    await waitFor(agentOption, 'O Shikigami não apareceu após editar o prompt.');
+    await evaluate(agentOption + '.click()');
+    if (await evaluate(input + '.value') !== 'Revisar o relatório de hoje.\n') throw Error('O prompt editado foi apagado.');
+    await set(input, 'Revisar o relatório de hoje.');
     await click(node('[data-chat-send]'));
     await waitFor(queue + '.options.length === 3 && !' + spec('open') + '.hasAttribute("data-specialist-selected")',
         'A mensagem após a remoção deveria ir ao Shikigami.');
@@ -185,6 +195,9 @@ def test_switch_remove_and_restore_specialist_per_conversation(tmp_path, monkeyp
     _catalog(tmp_path, "second", "Segundo especialista")
     root = tmp_path / "instancia"
     with execution_panel(root, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
+        (root / "configs/onmyoji-system.toml").write_text(
+            'schema_version = 2\n[shikigami]\nidentity = "Ákuma dos Testes"\ninstalled = true\n', encoding="utf-8",
+        )
         owner = json.loads((root / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
         catalog = SpecialistCatalog(root)
         catalog.save({"roots": [str(source)], "enabled": True, "revision": catalog.settings()["revision"]})
@@ -234,10 +247,11 @@ def test_switch_remove_and_restore_specialist_per_conversation(tmp_path, monkeyp
     await send('Segunda etapa', 2);
     await waitFor(recipient('Segundo especialista'), 'A troca não se manteve após o envio.');
     await send('Terceira etapa', 3);
-    await click('specialist-open');
-    await waitFor(field('specialist-current') + '.getClientRects().length', 'O especialista selecionado não abriu.');
-    await click('specialist-remove');
-    await click('specialist-apply');
+    await evaluate(input + '.focus()');
+    await command('Input.insertText', {text:'@akuma dos testes'});
+    await waitFor(field('chat-specialist-option="0"') + '?.querySelector("strong").textContent === "Ákuma dos Testes"',
+        'O nome configurado não foi encontrado ao digitá-lo sem acento.');
+    await command('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',windowsVirtualKeyCode:13});
     await waitFor(recipient('Especialistas') + ' && !' + field('chat-draft-files') + '.hasAttribute("aria-busy")',
         'A remoção não foi gravada.');
     await command('Page.reload');
@@ -446,7 +460,7 @@ def test_project_switch_ignores_late_specialists_and_keeps_distinct_origins(tmp_
     await waitFor(ready + ' && ' + open + '.title === "Especialistas"', 'O chat novo herdou a seleção local.');
     await type('@');
     await waitFor(menu + '.textContent.includes("Revisão técnica")', 'Catálogo global indisponível.');
-    if (await evaluate('document.querySelectorAll("[data-chat-specialist-option]").length') !== 2)
+    if (await evaluate('document.querySelectorAll("[data-chat-specialist-option]").length') !== 3)
         throw Error('A conversa sem projeto recebeu um especialista local.');
 """.replace("__FIRST__", first["id"]).replace("__SECOND__", second["id"]).replace("__PREVIOUS__", previous))
         queued = store.web_history(owner, current)["queued_messages"]

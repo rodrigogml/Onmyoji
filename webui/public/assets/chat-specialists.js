@@ -57,13 +57,20 @@ export function afterSpecialistSend(thread) {
     return {target: draftTarget(state.target, state.target.work_id)};
 }
 
-export function specialistMention(text, caret) {
+export function specialistMention(text, caret, agentName = '') {
     const prefix = text.slice(0, caret);
     if (/^\s*\/(?:goal|memor(?:y|ia))(?:\s|$)/i.test(text)) return null;
-    const match = /(?:^|\s)@([\p{L}\p{N}\p{M}_-]*)$/u.exec(prefix);
-    if (!match || (prefix.match(/(?<!\\)\x60+/g)?.length ?? 0) % 2) return null;
-    return {specialists: true, start: caret - match[1].length - 1,
-        end: caret + /^[\p{L}\p{N}\p{M}_-]*/u.exec(text.slice(caret))[0].length, query: match[1]};
+    const start = prefix.lastIndexOf('@');
+    if (start < 0 || (start > 0 && !/\s/u.test(prefix[start - 1]))
+        || (prefix.match(/(?<!\\)\x60+/g)?.length ?? 0) % 2) return null;
+    const query = prefix.slice(start + 1);
+    const name = fold(agentName);
+    if (!/^[\p{L}\p{N}\p{M}_-]*$/u.test(query) && !name.startsWith(fold(query))) return null;
+    const end = caret + /^[\p{L}\p{N}\p{M}_-]*/u.exec(text.slice(caret))[0].length;
+    const nameEnd = start + 1 + agentName.length;
+    const agentEnd = name && end <= nameEnd && name === fold(text.slice(start + 1, nameEnd))
+        && !/^[\p{L}\p{N}\p{M}_-]/u.test(text.slice(nameEnd)) ? nameEnd : end;
+    return {specialists: true, start, end, agentEnd, query};
 }
 
 // Só um trecho cuja posição e conteúdo permanecem verificáveis pode ser retirado.
@@ -85,6 +92,14 @@ export function updateSpecialistPrompt(thread, text) {
     }
 }
 
+function intactPrompt(state, text) {
+    return Boolean(state?.block && !state.edited && text.startsWith(state.block, state.start));
+}
+
+function removePrompt(state, text) {
+    return text.slice(0, state.start) + text.slice(state.start + state.block.length);
+}
+
 export function bindChatSpecialists(chat, {input, request, activeThread, projects, changeFilter, changed, profilesChanged, preserveSkills, refreshMention}) {
     const find = key => chat.querySelector('[data-specialist-' + key + ']');
     const button = find('open');
@@ -103,6 +118,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, project
     const withoutWork = find('without-work');
     const warning = find('warning');
     const sections = ['current', 'gallery', 'works', 'confirm-remove', 'recover'];
+    const agent = {agent: true, name: chat.dataset.chatAgent};
     let scope;
     let people = [];
     let enabled = false;
@@ -286,7 +302,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, project
     function previousPrompt() {
         const state = panel.owner.specialistDraft;
         if (!state?.block) return;
-        clean.checked = !state.edited && panel.text.startsWith(state.block, state.start);
+        clean.checked = intactPrompt(state, panel.text);
         find('clean-option').hidden = !clean.checked;
         if (!clean.checked) warn('O prompt anterior foi editado. Seu texto será preservado. Revise o pedido antes de enviar.');
     }
@@ -373,12 +389,24 @@ export function bindChatSpecialists(chat, {input, request, activeThread, project
     }
 
     function selectMention(mention, person) {
-        const {thread, text, start, end} = mention;
+        const {thread, text} = mention;
         if (thread !== activeThread() || text !== input.value || input.disabled || input.readOnly) {
             if (dialog.open) warn('O rascunho mudou. Cancele e abra os especialistas de novo.');
             return;
         }
-        setSelection(thread, person, text.slice(0, start) + text.slice(end), {caret: start});
+        let {start, end} = mention;
+        if (!person) end = mention.agentEnd;
+        const state = thread.specialistDraft;
+        const erase = !person && intactPrompt(state, text);
+        let value = text;
+        if (erase) {
+            value = removePrompt(state, text);
+            preserveSkills(thread, value);
+            const adjust = position => position - Math.min(state.block.length, Math.max(0, position - state.start));
+            start = adjust(start);
+            end = adjust(end);
+        }
+        setSelection(thread, person, value.slice(0, start) + value.slice(end), {erase, caret: start});
     }
 
     function setSelection(owner, person, value, {work, erase = false, caret} = {}) {
@@ -418,8 +446,8 @@ export function bindChatSpecialists(chat, {input, request, activeThread, project
         const remove = mode === 'confirm-remove';
         const useWork = !remove && event.currentTarget !== withoutWork;
         if (useWork && !panel.work) return;
-        const erase = !find('clean-option').hidden && clean.checked && text.startsWith(state.block, state.start);
-        const value = erase ? text.slice(0, state.start) + text.slice(state.start + state.block.length) : text;
+        const erase = !find('clean-option').hidden && clean.checked && intactPrompt(state, text);
+        const value = erase ? removePrompt(state, text) : text;
         setSelection(owner, remove ? null : person, value, {work: useWork ? panel.work : null, erase});
     }
 
@@ -505,19 +533,35 @@ export function bindChatSpecialists(chat, {input, request, activeThread, project
             filter.value = selected;
             find('filter-label').hidden = !enabled && !selected && !items.length;
         },
-        mention(text, caret) { return enabled ? specialistMention(text, caret) : null; },
+        mention(text, caret) {
+            const mention = specialistMention(text, caret, agent.name);
+            if (enabled || (mention && activeThread().specialistDraft?.target && fold(agent.name).includes(fold(mention.query)))) {
+                return mention;
+            }
+            return null;
+        },
         async suggestions(query) {
             await load(failed);
-            if (failed) return [{gallery:true, name:'Não foi possível carregar os especialistas. Tentar novamente'}];
-            return [...people.filter(person => matches(person, query)), {gallery:true, name:'Ver galeria e categorias'}];
+            const items = enabled && !failed ? people.filter(person => matches(person, query)) : [];
+            const name = fold(agent.name);
+            const search = fold(query);
+            if (name === search) items.unshift(agent);
+            else if (name.includes(search)) items.push(agent);
+            if (failed) items.push({gallery:true, name:'Não foi possível carregar os especialistas. Tentar novamente'});
+            else if (enabled) items.push({gallery:true, name:'Ver galeria e categorias'});
+            return items;
         },
         suggestion(option, item) {
-            if (item.gallery) option.append(element('strong', item.name));
+            if (item.agent) {
+                const detail = element('span', null, 'specialist-detail');
+                detail.append(element('strong', item.name), element('small', 'Remover especialista'));
+                option.append(detail);
+            } else if (item.gallery) option.append(element('strong', item.name));
             else option.append(...bio(item, item.works.length));
         },
         select(mention, item) {
             if (item.gallery) void open(mention);
-            else if (!dialog.open) selectMention(mention, item);
+            else if (!dialog.open) selectMention(mention, item.agent ? null : item);
         },
         author(entry, item) {
             const person = item.specialist;
