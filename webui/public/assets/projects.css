@@ -469,3 +469,12 @@
     background: var(--chat-selected-button-background);
     color: var(--gold);
 }
+
+.chat-skill-suggestions [data-chat-project-mention-option] {
+    grid-template-columns: 1rem minmax(0, 1fr);
+    align-items: center;
+}
+
+.chat-skill-suggestions [data-chat-project-mention-option] p {
+    grid-column: 2;
+}

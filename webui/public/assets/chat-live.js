@@ -311,7 +311,7 @@ export function initializeChat(chat) {
         },
     });
     const skills = bindChatSkills(chat, {
-        input, activeThread: composerThread, specialists,
+        input, activeThread: composerThread, specialists, projects, selectDraft,
         async loadCatalogue() {
             const project = composerThread().record.project_id || '';
             const key = `${project}:${projects.revision(project)}`;

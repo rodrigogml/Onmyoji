@@ -1,6 +1,8 @@
 import { positionChatPopover } from './chat-menu.js';
 import { paintProjectIcon } from './project-icons.js';
 
+const foldName = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
+
 export function bindChatProjects(chat, { request, changeFilter, selectDraft, openDraft, placeChildren }) {
     const filterPopup = chat.querySelector('[data-chat-project-filter]');
     const filterButton = chat.querySelector('[data-chat-filter-open]');
@@ -55,8 +57,13 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
         return [
             { text: 'Sem projeto', value: '' },
             ...[...projects.values()].filter(project => !project.archived)
-                .map(({ id, name, icon }) => ({ text: name, value: id, icon })),
+                .map(({ id, name, icon, workspace }) => ({ text: name, value: id, icon,
+                    workspace: workspace !== defaultWorkspace ? workspace : null })),
         ];
+    }
+
+    function canSelectDraft() {
+        return !button.hidden && !button.disabled;
     }
 
     function close() {
@@ -256,7 +263,7 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
     });
     options.addEventListener('click', (event) => {
         const choice = event.target.closest('[data-chat-project-option]');
-        if (!choice || button.disabled) return;
+        if (!choice || !canSelectDraft()) return;
         close();
         const id = choice.dataset.chatProjectOption;
         if (id !== button.dataset.chatProjectSelected) selectDraft(id);
@@ -272,7 +279,30 @@ export function bindChatProjects(chat, { request, changeFilter, selectDraft, ope
     return {
         get filterValue() { return selectedFilter; },
         get eventTypeFilter() { return eventType(selectedFilter); },
-        choices, close, chooseFilter, load, render, defaultProject, activeProject,
+        choices, close, chooseFilter, load, render, defaultProject, activeProject, canSelectDraft,
+        async suggestions(query) {
+            await load();
+            const search = foldName(query.trim());
+            const matches = choices().filter(item => foldName(item.text).includes(search));
+            if (!search) return matches;
+            const exact = matches.findIndex(item => foldName(item.text) === search);
+            if (exact > 0) matches.unshift(...matches.splice(exact, 1));
+            return matches;
+        },
+        suggestion(option, { text, value, icon, workspace }) {
+            const emblem = document.createElement('span');
+            emblem.className = 'chat-project-context-icon';
+            if (value) paintProjectIcon(emblem, icon);
+            else emblem.append(buttonDefault.firstElementChild.cloneNode(true));
+            const name = document.createElement('strong');
+            name.textContent = text;
+            option.append(emblem, name);
+            if (workspace) {
+                const directory = document.createElement('p');
+                directory.textContent = workspace;
+                option.append(directory);
+            }
+        },
         revision: (id) => lookup(id)?.revision ?? 0,
         name: (id) => lookup(id)?.name,
         specialistScope(id) {

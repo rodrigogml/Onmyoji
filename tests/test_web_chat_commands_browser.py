@@ -9,6 +9,7 @@ import pytest
 
 from onmyoji_daemon.web_conversations.service import start_web_conversations
 from tests.test_web_conversations_http import gateway_for, panel
+from tests.test_web_execution_controls import execution_panel
 from tests.web_admin_http import create_admin, new_browser, sign_in
 from tests.web_chromium import run_browser_check
 
@@ -30,6 +31,74 @@ COMMAND_ACTIONS = r"""
         field.dispatchEvent(new Event('input', {bubbles: true}));
     })()`);
 """
+
+
+def test_project_shortcut_routes_only_new_conversations(tmp_path, monkeypatch):
+    root = tmp_path / "instancia"
+    with execution_panel(root, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
+        owner = json.loads((root / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+        workspace = root / "Pesquisa local"
+        workspace.mkdir()
+        projects = gateway.store.projects
+        project = projects.create(owner, "Área de pesquisa", workspace=str(workspace), icon=31)
+        projects.create(owner, "Workspace herdado", icon=6)
+        projects.create(owner, "Workspace padrão", workspace=str(gateway.settings.project), icon=7)
+        archived = projects.create(owner, "Projeto arquivado")
+        projects.update(owner, archived["id"], revision=archived["revision"], changes={"archived": True})
+        fixture = f"const projectId = {json.dumps(project['id'])}, workspace = {json.dumps(str(workspace))};\n"
+        run_browser_check(tmp_path, url, cookies, COMMAND_ACTIONS + fixture + r"""
+    const menu = node('[data-chat-skill-panel]');
+    const options = '[data-chat-project-mention-option]';
+    const projectButton = node('[data-chat-project-open]');
+    const selected = `${projectButton}.dataset.chatProjectSelected === ${JSON.stringify(projectId)}`;
+    const ready = `!${node(input)}.disabled && !${node(input)}.readOnly`;
+    const key = (name, code) => command('Input.dispatchKeyEvent', {type: 'keyDown', key: name, windowsVirtualKeyCode: code});
+    await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 640, deviceScaleFactor: 1, mobile: false});
+    await command('Page.navigate', {url: base + '/?section=conversas'});
+    await waitFor(`${node('[data-chat-new]')}?.matches(':enabled')`, 'O botão de nova conversa não ficou disponível.');
+    await click('[data-chat-new]');
+    await waitFor(`${ready} && !${projectButton}.hidden`, 'O rascunho de nova conversa não abriu.');
+    await setText(input, 'Rascunho geral\n#');
+    await waitFor(`(() => {
+        const entries = [...document.querySelectorAll(${JSON.stringify(options)})];
+        const target = entries.find(option => option.querySelector('strong').textContent === 'Área de pesquisa');
+        const standard = entries.filter(option => option.querySelector('strong').textContent.startsWith('Workspace'));
+        return !${menu}.hidden && ${node('[data-chat-skill-options]')}.getAttribute('aria-label') === 'Sugestões de projetos'
+            && target?.querySelector('[data-project-icon="31"]') && target.querySelector('p')?.textContent === ${JSON.stringify(workspace)}
+            && standard.length === 2 && standard.every(option => option.querySelector('svg') && !option.querySelector('p'))
+            && entries.length === 4 && ${menu}.getBoundingClientRect().right <= innerWidth + 1;
+    })()`, 'O menu deve mostrar os projetos ativos, seus ícones e apenas o diretório personalizado.');
+    await key('Escape', 27);
+    await waitFor(`${menu}.hidden && ${node(input)}.value === 'Rascunho geral\\n#'`, 'Escape alterou o rascunho.');
+    await setText(input, 'Rascunho geral\n#area de pesq');
+    await waitFor(`document.querySelectorAll(${JSON.stringify(options)}).length === 1 && ${node(options)}.textContent.includes('Área de pesquisa')`,
+        'A busca por nome composto e sem acento falhou.');
+    await key('ArrowDown', 40);
+    await waitFor(`${node(options)}.getAttribute('aria-selected') === 'true'`, 'A seta não destacou o projeto.');
+    await key('Enter', 13);
+    await waitFor(`${selected} && ${ready} && ${menu}.hidden && ${node(input)}.value === ''`, 'O projeto não abriu seu próprio rascunho.');
+    await setText(input, '#sem projeto');
+    await waitFor(`${node(options)}?.textContent.trim() === 'Sem projeto'`, 'O menu não permitiu voltar a Sem projeto.');
+    await click(options);
+    await waitFor(`${ready} && !(${selected}) && ${node(input)}.value === 'Rascunho geral\\n'`,
+        'O rascunho anterior voltou com o comando ou perdeu o texto.');
+    await setText(input, '# Título Markdown');
+    if (!await evaluate(`${menu}.hidden`)) throw Error('O título Markdown acionou o menu de projeto.');
+    await setText(input, '#Área de pesquisa');
+    await waitFor(`${node(options)}?.textContent.includes('Área de pesquisa')`, 'O nome completo não encontrou o projeto.');
+    await key('Enter', 13);
+    await waitFor(`${selected} && ${ready} && ${node(input)}.value === '' && !${node('[data-chat-has-conversation]')}`,
+        'A seleção deve apontar o projeto sem criar nem enviar uma conversa.');
+    await setText(input, 'Revisar as fontes');
+    await click(enter);
+    await waitFor(`${node('[data-chat-has-conversation]')} && ${ready} && ${node(input)}.value === ''`, 'O envio não criou a conversa.');
+    await setText(input, '#Área de pesquisa');
+    if (!await evaluate(`${menu}.hidden && ${projectButton}.hidden`)) throw Error('O # apareceu em uma conversa existente.');
+""")
+        conversation, = gateway.store.web_catalog(owner)["conversations"]
+        assert conversation["project_id"] == project["id"]
+        message, = gateway.store.web_history(owner, conversation["id"])["messages"]
+        assert message["text"] == "Revisar as fontes"
 
 
 COMMAND_CHECK = COMMAND_ACTIONS + r"""
