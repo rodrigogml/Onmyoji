@@ -72,7 +72,7 @@ function commandAt(text, caret, memory) {
                 draft: item.freeText ? `${exact.name} ` : undefined,
             }));
     }
-    return matches?.length ? { start: leading.length, end, commands: matches, rootQuery: argument === undefined ? query : null } : null;
+    return matches?.length ? { start: leading.length, end, commands: matches } : null;
 }
 
 function updateSelection(thread, text) {
@@ -109,7 +109,7 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue, speci
     let dismissed;
     let argumentPrefix;
     let choices = [];
-    let selected = -1;
+    let navigatedIndex;
     let composing = false;
 
     function draftKey(owner) {
@@ -119,18 +119,17 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue, speci
     function hide() {
         context = undefined;
         choices = [];
-        selected = -1;
+        navigatedIndex = undefined;
         panel.hidden = true;
         options.replaceChildren();
         input.removeAttribute('aria-activedescendant');
     }
 
     function setHighlight(index) {
-        selected = index;
-        for (const option of options.children) {
-            option.setAttribute('aria-selected', String(option === options.children[index]));
-        }
         const option = options.children[index];
+        for (const entry of options.children) {
+            entry.setAttribute('aria-selected', String(entry === option));
+        }
         if (!option) {
             input.removeAttribute('aria-activedescendant');
             return;
@@ -184,7 +183,6 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue, speci
             option.id = `chat-${kind}-option-${index}`;
             option.setAttribute(`data-chat-${kind}-option`, index);
             option.setAttribute('role', 'option');
-            option.setAttribute('aria-selected', 'false');
             if (kind === 'project-mention') {
                 projects.suggestion(option, item);
                 return option;
@@ -209,6 +207,7 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue, speci
             }
             return option;
         }));
+        setHighlight(0);
     }
 
     async function show(current) {
@@ -292,20 +291,16 @@ export function bindChatSkills(chat, { input, activeThread, loadCatalogue, speci
     function keydown(event) {
         if (!context || composing || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
         const { key } = event;
+        const index = navigatedIndex ?? 0;
         if (key === 'Escape') {
             dismissed = context.key;
             hide();
         } else if (choices.length && (key === 'ArrowDown' || key === 'ArrowUp')) {
-            setHighlight((selected < 0 ? (key === 'ArrowDown' ? 0 : choices.length - 1)
-                : selected + choices.length + (key === 'ArrowDown' ? 1 : -1)) % choices.length);
-        } else if (key === 'Enter' && selected < 0 && choices.length && (context.specialists || (context.project && context.query.trim()))) {
-            select(0);
-        } else if (key === 'Enter' && selected < 0 && context.rootQuery) {
-            const exact = choices.findIndex((item) => item.name === context.rootQuery);
-            if (exact < 0 && choices.length !== 1) return false;
-            select(Math.max(exact, 0));
-        } else if (selected >= 0 && (key === 'Enter' || key === 'Tab')) {
-            select(selected);
+            const offset = key === 'ArrowDown' ? 1 : -1;
+            navigatedIndex = (index + choices.length + offset) % choices.length;
+            setHighlight(navigatedIndex);
+        } else if (choices.length && (key === 'Enter' || (key === 'Tab' && navigatedIndex !== undefined))) {
+            select(index);
         } else return false;
         event.preventDefault();
         return true;

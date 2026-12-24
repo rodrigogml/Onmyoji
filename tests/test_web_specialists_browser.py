@@ -115,7 +115,9 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
     if (!await evaluate(menu + '.hidden')) throw Error('E-mail abriu sugestões.');
     await set(input, 'Texto original\n@revisao');
     const suggestion = node('[data-chat-specialist-option="0"]');
-    await waitFor(suggestion + '?.textContent.includes("Revisão técnica")', 'Busca por nome sem acento.');
+    await waitFor(`${suggestion}?.textContent.includes('Revisão técnica') && ${suggestion}.getAttribute('aria-selected') === 'true'
+        && ${input}.getAttribute('aria-activedescendant') === ${suggestion}.id`,
+        'A busca sem acento deve destacar o primeiro especialista.');
     await command('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',windowsVirtualKeyCode:13});
     await waitFor(spec('open') + '.title === "Revisão técnica" && ' + menu + '.hidden', 'Enter não selecionou o especialista sem trabalho.');
     if (await evaluate(spec('dialog') + '.open || document.activeElement !== ' + input)

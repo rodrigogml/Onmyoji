@@ -23,6 +23,8 @@ COMMAND_ACTIONS = r"""
     const goalStatus = node('[data-chat-goal-status]');
     const confirm = node('[data-chat-goal-confirm-submit]');
     const enter = '[data-chat-send]';
+    const highlighted = option => `${option}?.getAttribute('aria-selected') === 'true'
+        && ${node(input)}.getAttribute('aria-activedescendant') === ${option}.id`;
     const setText = (selector, text, caret = text.length) => evaluate(`(() => {
         const field = ${node(selector)};
         field.focus();
@@ -49,6 +51,7 @@ def test_project_shortcut_routes_only_new_conversations(tmp_path, monkeypatch):
         run_browser_check(tmp_path, url, cookies, COMMAND_ACTIONS + fixture + r"""
     const menu = node('[data-chat-skill-panel]');
     const options = '[data-chat-project-mention-option]';
+    const option = index => node(`[data-chat-project-mention-option="${index}"]`);
     const projectButton = node('[data-chat-project-open]');
     const selected = `${projectButton}.dataset.chatProjectSelected === ${JSON.stringify(projectId)}`;
     const ready = `!${node(input)}.disabled && !${node(input)}.readOnly`;
@@ -68,8 +71,18 @@ def test_project_shortcut_routes_only_new_conversations(tmp_path, monkeypatch):
             && standard.length === 2 && standard.every(option => option.querySelector('svg') && !option.querySelector('p'))
             && entries.length === 4 && ${menu}.getBoundingClientRect().right <= innerWidth + 1;
     })()`, 'O menu deve mostrar os projetos ativos, seus ícones e apenas o diretório personalizado.');
+    await waitFor(highlighted(option(0)), 'A primeira opção de projeto deve abrir destacada.');
+    await key('Enter', 13);
+    await waitFor(`${menu}.hidden && ${node(input)}.value === 'Rascunho geral\\n' && !(${selected})`,
+        'Enter após # deve confirmar a primeira opção, Sem projeto.');
+    await setText(input, '#workspace');
+    await waitFor(`${highlighted(option(0))} && ${option(1)}`, 'A busca deve destacar o primeiro projeto.');
+    await key('ArrowDown', 40);
+    await waitFor(highlighted(option(1)), 'A seta para baixo deve avançar para a segunda opção.');
+    await key('ArrowUp', 38);
+    await waitFor(highlighted(option(0)), 'A seta para cima deve voltar à primeira opção.');
     await key('Escape', 27);
-    await waitFor(`${menu}.hidden && ${node(input)}.value === 'Rascunho geral\\n#'`, 'Escape alterou o rascunho.');
+    await waitFor(`${menu}.hidden && ${node(input)}.value === '#workspace'`, 'Escape alterou o rascunho.');
     for (const [prefix, punctuation] of [['#', ','], ['#Área de pesquisa', '.'], ['#Área', '!'], ['#Área', '—']]) {
         await setText(input, prefix);
         await waitFor(`!${menu}.hidden && ${node(options)}`, `O menu não abriu para ${prefix}.`);
@@ -80,8 +93,7 @@ def test_project_shortcut_routes_only_new_conversations(tmp_path, monkeypatch):
     await setText(input, 'Rascunho geral\n#area de pesq');
     await waitFor(`document.querySelectorAll(${JSON.stringify(options)}).length === 1 && ${node(options)}.textContent.includes('Área de pesquisa')`,
         'A busca por nome composto e sem acento falhou.');
-    await key('ArrowDown', 40);
-    await waitFor(`${node(options)}.getAttribute('aria-selected') === 'true'`, 'A seta não destacou o projeto.');
+    await waitFor(highlighted(option(0)), 'A busca deve destacar o primeiro resultado.');
     await key('Enter', 13);
     await waitFor(`${selected} && ${ready} && ${menu}.hidden && ${node(input)}.value === ''`, 'O projeto não abriu seu próprio rascunho.');
     await setText(input, '#sem projeto');
@@ -130,11 +142,10 @@ COMMAND_CHECK = COMMAND_ACTIONS + r"""
         'Fechar o menu deve preservar o rascunho e o foco.');
     await setText(input, '/go');
     await waitFor(`${slashOptions}.length === 1`, 'O prefixo deve oferecer o comando principal.');
-    await key('ArrowDown', 40);
     await key('Enter', 13);
     const submenu = `${slashOptions}.length === 5 && [...${slashOptions}].map(option => option.querySelector('strong').textContent).join('|')
         === '/goal [meta]|/goal edit|/goal pause|/goal resume|/goal clear'`;
-    await waitFor(`${submenu} && ${node(input)}.value === '/goal ' && !${node(input)}.hasAttribute('aria-activedescendant') && ${goal}.hidden`,
+    await waitFor(`${submenu} && ${node(input)}.value === '/goal ' && ${highlighted(`${slashOptions}[0]`)} && ${goal}.hidden`,
         'Selecionar o comando com Enter deve abrir seus parâmetros sem enviar.');
     await setText(input, '/goal  ', '/goal'.length);
     await waitFor(`${mainOption}`, 'O menu deve permanecer no comando enquanto o cursor estiver antes do espaço.');
@@ -148,7 +159,6 @@ COMMAND_CHECK = COMMAND_ACTIONS + r"""
     await setText(input, '/goal');
     await command('Input.insertText', {text: ' '});
     await waitFor(`${submenu}`, 'O espaço após o comando deve abrir o submenu.');
-    await key('ArrowDown', 40);
     await key('Enter', 13);
     await waitFor(`${suggestions}.hidden && ${node(input)}.value === '/goal '
         && ${node(input)}.selectionStart === ${node(input)}.value.length && ${goal}.hidden`,
@@ -159,7 +169,6 @@ COMMAND_CHECK = COMMAND_ACTIONS + r"""
     await waitFor(`${mainOption}`, 'Apagar o separador deve voltar ao menu principal.');
     await setText(input, '/goal pa');
     await waitFor(`${slashOptions}.length === 1 && ${slashOptions}[0].textContent.includes('/goal pause')`, 'O menu não filtrou a ação.');
-    await key('ArrowDown', 40);
     await key('Enter', 13);
     await waitFor(`${suggestions}.hidden && ${node(input)}.value === '/goal pause' && ${goal}.hidden`,
         'Selecionar com o teclado deve preencher o rascunho sem enviar o comando.');
@@ -186,8 +195,10 @@ COMMAND_CHECK = COMMAND_ACTIONS + r"""
     await command('Input.insertText', {text: ','});
     await waitFor(`${suggestions}.hidden && ${node(input)}.value === '$revi,'`, 'A vírgula deve fechar o menu de skills.');
     await setText(input, 'Confira $revi hoje', 'Confira $revi'.length);
-    await waitFor(`${node('[data-chat-skill-option]')}?.textContent.includes('revisao')`, 'As skills do Codex não apareceram ao digitar $.');
-    await click('[data-chat-skill-option]');
+    const skillOption = node('[data-chat-skill-option]');
+    await waitFor(`${skillOption}?.textContent.includes('revisao') && ${highlighted(skillOption)}`,
+        'A primeira skill deve abrir destacada.');
+    await key('Enter', 13);
     await waitFor(`${node(input)}.value === 'Confira $revisao hoje' && document.activeElement === ${node(input)}`,
         'A seleção deve completar a menção no cursor e preservar o restante do rascunho.');
     await click(enter);
