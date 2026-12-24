@@ -600,7 +600,7 @@ def test_v25_migration_preserves_an_existing_conversation_and_its_queue(store):
     assert store.db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
-@pytest.mark.parametrize("previous_version,max_icon", [(27, None), (28, 18), (30, 28), (31, 29), (37, 30), (40, 31)])
+@pytest.mark.parametrize("previous_version,max_icon", [(27, None), (28, 18), (30, 28), (31, 29), (37, 30), (40, 31), (42, 206)])
 def test_project_icon_collection_migration_preserves_project_binding(store, previous_version, max_icon):
     project = store.projects.create(OWNER, "Projeto anterior", icon=max_icon or 15)
     conversation = store.web_create(OWNER, "Histórico anterior", project_id=project["id"])
@@ -616,19 +616,19 @@ def test_project_icon_collection_migration_preserves_project_binding(store, prev
     restored = GatewayStore(store.db, store.lock)
     assert restored.projects.get(OWNER, project["id"]) == {**project, "icon": max_icon or 1}
     assert restored.web_history(OWNER, conversation["id"])["conversation"]["project_id"] == project["id"]
-    assert restored.projects.update(OWNER, project["id"], revision=project["revision"], changes={"icon": 206})["icon"] == 206
+    assert restored.projects.update(OWNER, project["id"], revision=project["revision"], changes={"icon": 207})["icon"] == 207
     assert restored.db.execute("PRAGMA foreign_key_check").fetchall() == []
     with pytest.raises(sqlite3.IntegrityError), restored.db:
-        restored.db.execute("UPDATE web_projects SET icon=207 WHERE id=?", (project["id"],))
+        restored.db.execute("UPDATE web_projects SET icon=208 WHERE id=?", (project["id"],))
 
 
 def test_project_icon_collection_accepts_all_ids_and_preserves_them_on_reopening(store):
-    expected = {store.projects.create(OWNER, f"Projeto {icon}", icon=icon)["id"]: icon for icon in range(1, 207)}
+    expected = {store.projects.create(OWNER, f"Projeto {icon}", icon=icon)["id"]: icon for icon in range(1, 208)}
     reopened = GatewayStore(store.db, store.lock)
     assert {project["id"]: project["icon"] for project in reopened.projects.list(OWNER)} == expected
 
 
-@pytest.mark.parametrize("icon", [None, True, "32", 32.0, 0, 207])
+@pytest.mark.parametrize("icon", [None, True, "32", 32.0, 0, 208])
 def test_invalid_project_icon_does_not_create_or_change_a_project(store, icon):
     with pytest.raises(WebConversationError) as invalid_create:
         store.projects.create(OWNER, "Inválido", icon=icon)

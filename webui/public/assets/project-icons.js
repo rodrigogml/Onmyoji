@@ -208,6 +208,31 @@ export const PROJECT_ICONS = [
     { label: 'Bandeja SMTP', path: 'M3 13h5l1 3h6l1-3h5v7H3ZM3 13l3-7h1m14 7-3-7h-1M12 2v9m-3-3 3 3 3-3' },
     { label: 'Carta sob lupa', path: 'M11 17H3V5h17v5M3 5l8 6 9-6M19.6 15.6a3.8 3.8 0 1 1-7.6 0 3.8 3.8 0 1 1 7.6 0Zm-1 2.7 3.2 3.2' },
     { label: 'Avião de papel', path: 'M2 10 22 3l-6.5 18-4-7-4.5 4v-6ZM7 12 22 3 11.5 14' },
+    {
+        label: 'MadHive',
+        attributes: { viewBox: '0 0 1254 1254', fill: '#FCBB01', 'fill-rule': 'evenodd', stroke: 'none' },
+        path: `M627 124.6 1063.1 390.2V863.5L627 1130 190.9 863.5V390.2Z M627 188 1014.8 418.1V835L627 1072 239.2 835V418.1Z
+            M627 647.5 C532.5 615.4 530.8 531.2 581.5 496 C561.2 456.5 534.9 425.4 489 410.5
+            C472 404.7 459.3 405.6 440.2 389.3 C510.2 338.8 575.2 416.1 600.7 486.3 C609.2 483.4 617.9 482 627 482
+            C636.1 482 644.8 483.4 653.3 486.3 C678.8 416.1 743.8 338.8 813.8 389.3 C794.7 405.6 782 404.7 765 410.5
+            C719.1 425.4 692.8 456.5 672.5 496 C723.2 531.2 721.5 615.4 627 647.5Z M577.5 539
+            A8.75 12.85 -15 1 0 584.15 563.82 A8.75 12.85 -15 1 0 577.5 539Z M676.5 539 A8.75 12.85 15 1 0 669.85 563.82
+            A8.75 12.85 15 1 0 676.5 539Z
+            M318 479.7 C372.1 458.7 473.8 489 526.8 554.6 L528.4 577.7 C455.2 527.1 391.6 507.4 350 511.4
+            C352.8 554.5 374.1 581.8 405.4 599.9 C445.1 592.6 485.9 590.3 532.9 595.2 C500.1 614.4 455 625.9 406 634.6
+            C356.2 621.8 307 570.6 318 479.7Z M378.8 661 C445.9 672.3 503 636.2 553.4 621.4
+            C480.7 692.4 460.5 741.2 501.6 815.2 C462.3 795.5 427.1 753.3 439.7 712.7 C402.2 711.4 384.7 684.9 378.8 661Z
+            M936 479.7 C881.9 458.7 780.2 489 727.2 554.6 L725.6 577.7 C798.8 527.1 862.4 507.4 904 511.4
+            C901.2 554.5 879.9 581.8 848.6 599.9 C808.9 592.6 768.1 590.3 721.1 595.2 C753.9 614.4 799 625.9 848 634.6
+            C897.8 621.8 947 570.6 936 479.7Z M875.2 661 C808.1 672.3 751 636.2 700.6 621.4
+            C773.3 692.4 793.5 741.2 752.4 815.2 C791.7 795.5 826.9 753.3 814.3 712.7 C851.8 711.4 869.3 684.9 875.2 661Z
+            M627 671.3 C608.9 667.7 592.2 658.1 579 646.8 C543 672.2 523.2 708 522.6 748.7
+            C521.7 796.2 546.3 833.4 571.1 870 C590.8 899.4 612.2 933.2 627 951.6 C641.8 933.2 663.2 899.4 682.9 870
+            C707.7 833.4 732.3 796.2 731.4 748.7 C730.8 708 711 672.2 675 646.8 C661.8 658.1 645.1 667.7 627 671.3Z
+            M545.8 709.7H708.2 C711 720.2 712.4 733.8 711.9 746.1 H542.1 C541.6 733.8 543 720.2 545.8 709.7Z
+            M547.6 795.5H706.4 C699 812 691.4 825.2 682.9 836.1 H571.1 C562.6 825.2 555 812 547.6 795.5Z
+            M595.1 879H658.9 C649.1 892.1 637.6 906.7 627 919.1 C616.4 906.7 604.9 892.1 595.1 879Z`,
+    },
 ];
 
 export const PROJECT_ICON_COUNT = PROJECT_ICONS.length;
@@ -216,14 +241,16 @@ export const DEFAULT_PROJECT_ICON = 1;
 export function paintProjectIcon(container, value) {
     const icon = Number.isInteger(value) && value >= 1 && value <= PROJECT_ICON_COUNT ? value : DEFAULT_PROJECT_ICON;
     if (container.firstElementChild?.dataset.projectIcon === String(icon)) return;
+    const glyph = PROJECT_ICONS[icon - 1];
     const namespace = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(namespace, 'svg');
     const attributes = { width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
-        'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', focusable: 'false' };
+        'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+        ...glyph.attributes, 'aria-hidden': 'true', focusable: 'false' };
     for (const [key, attribute] of Object.entries(attributes)) svg.setAttribute(key, attribute);
     svg.dataset.projectIcon = icon;
     const path = document.createElementNS(namespace, 'path');
-    path.setAttribute('d', PROJECT_ICONS[icon - 1].path);
+    path.setAttribute('d', glyph.path);
     svg.append(path);
     container.replaceChildren(svg);
 }

@@ -961,15 +961,22 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                     const options = [...grid.querySelectorAll('[name=icon]')];
                     const names = options.map(input => input.getAttribute('aria-label'));
                     const system = [...document.querySelectorAll('svg:not([data-project-icon])')].map(icon => icon.innerHTML);
-                    return collection.length === 206 && new Set(collection).size === 206
+                    return collection.length === 207 && new Set(collection).size === 207
                         && collection.every(glyph => !system.includes(glyph))
-                        && options.length === 206 && new Set(names).size === 206 && options[0].checked
+                        && options.length === 207 && new Set(names).size === 207 && options[0].checked
                         && options.every((input, i) => names[i] && input.parentElement.title === names[i]
                             && Number(input.value) === i + 1
                             && input.parentElement.querySelector('svg').dataset.projectIcon === input.value)
                         && names[31] === 'Rinoceronte' && names[35] === 'Drive com chifre'
-                        && names[76] === 'Selo Seimei' && names[116] === 'Setas BIS' && names[205] === 'Avião de papel';
-                })()`)) throw Error('O catálogo deve oferecer 206 símbolos distintos com nomes acessíveis e posições estáveis.');
+                        && names[76] === 'Selo Seimei' && names[116] === 'Setas BIS' && names[205] === 'Avião de papel'
+                        && names[206] === 'MadHive';
+                })()`)) throw Error('O catálogo deve oferecer 207 símbolos distintos com nomes acessíveis e posições estáveis.');
+                if (!await evaluate(`(() => {
+                    const icon = document.querySelector('[data-projects-icon-options] [data-project-icon="207"]');
+                    const style = getComputedStyle(icon.querySelector('path'));
+                    return icon.getAttribute('viewBox') === '0 0 1254 1254' && style.fill === 'rgb(252, 187, 1)'
+                        && style.fillRule === 'evenodd' && style.stroke === 'none';
+                })()`)) throw Error('O ícone MadHive deve manter o amarelo e os recortes do SVG original.');
                 await click('[name=icon][aria-label="Bobo da corte"][value="31"]');
                 await select('[name=workspace_mode]', 'custom');
                 const workspaceControlsFit = (stacked) => evaluate(`(() => {
@@ -1124,11 +1131,11 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 await select('[name=workspace_mode]', 'custom');
                 if (!await workspaceControlsFit(true)) throw Error('Em 320 px, a verificação deve ficar abaixo do campo e à direita.');
                 await select('[name=workspace_mode]', 'inherit');
-                await evaluate("document.querySelector('[name=icon][value=\"206\"]').focus()");
+                await evaluate("document.querySelector('[name=icon][value=\"207\"]').focus()");
                 await waitFor("document.querySelector('[data-projects-icon-options]').scrollTop > 0", 'O último ícone deve ser alcançável pelo teclado.');
-                await click('[name=icon][value="206"]');
+                await click('[name=icon][value="207"]');
                 await click('[data-projects-form] [type=submit]');
-                await waitFor("document.querySelector('[data-projects-list] [data-project-icon=\"206\"]')", 'O ícone atualizado não apareceu no cadastro.');
+                await waitFor("document.querySelector('[data-projects-list] [data-project-icon=\"207\"]')", 'O ícone atualizado não apareceu no cadastro.');
                 await click('[data-projects-create]');
                 await waitFor("document.querySelector('[name=icon][value=\"1\"]:checked') && document.querySelector('[data-projects-icon-options]').scrollTop === 0",
                     'Um novo projeto deve voltar ao esquadro no início da grade.');
@@ -1137,14 +1144,14 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 if (!await evaluate(`(() => {
                     const grid = document.querySelector('[data-projects-icon-options]');
                     const bounds = grid.getBoundingClientRect();
-                    const selected = grid.querySelector('[name=icon][value="206"]:checked')?.getBoundingClientRect();
+                    const selected = grid.querySelector('[name=icon][value="207"]:checked')?.getBoundingClientRect();
                     return selected && selected.top >= bounds.top && selected.bottom <= bounds.bottom
                         && document.activeElement.name === 'name';
                 })()`)) throw Error('Ao editar, a grade deve mostrar o ícone salvo sem deslocar o foco do nome.');
                 await click('[data-projects-cancel]');
                 await click(`[data-projects-list] a[href$="project=${projectId}&new=1"]`);
                 await waitFor(`${selected} && document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && !document.querySelector('[data-chat-has-conversation]')`, 'O atalho não abriu o rascunho de projeto na navegação do portal.');
-                await waitFor("document.querySelector('.chat-thread-avatar [data-project-icon=\"206\"]') && document.querySelector('[data-chat-project-button-icon]:not([hidden]) [data-project-icon=\"206\"]')", 'A lista de conversas e o botão retraído devem exibir o novo ícone.');
+                await waitFor("document.querySelector('.chat-thread-avatar [data-project-icon=\"207\"]') && document.querySelector('[data-chat-project-button-icon]:not([hidden]) [data-project-icon=\"207\"]')", 'A lista de conversas e o botão retraído devem exibir o novo ícone.');
             """)
         linked = gateway.store.web_catalog(owner, project=project["id"])["conversations"]
         assert {record["title"] for record in linked} == {"Rascunho Pesquisa", "Revisar fontes"}

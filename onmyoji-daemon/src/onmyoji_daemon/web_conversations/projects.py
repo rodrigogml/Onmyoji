@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 PROJECT_OPTIONS = ("model", "reasoning_effort", "service_tier")
 DEFAULT_PROJECT_ICON = 1
-PROJECT_ICON_COUNT = 206
+PROJECT_ICON_COUNT = 207
 _FIELDS = ("id", "name", "description", "workspace", "archived", "revision", *PROJECT_OPTIONS,
            "instructions", "icon", "specialists_folder")
 _CHANGES = frozenset(_FIELDS) - {"id", "revision"}

@@ -33,7 +33,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 42
+SCHEMA_VERSION = 43
 
 # Uma ação explícita de meta tem sua própria retomada e não consome a fila pausada.
 _QUEUE_READY = """NOT EXISTS (
@@ -296,6 +296,10 @@ class GatewayStore:
             if version <= 41:
                 migrate_project_specialists(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (42,?)", (time.time(),))
+
+            if version <= 42:
+                migrate_project_icon_collection(self.db, max_icon=207)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (43,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}

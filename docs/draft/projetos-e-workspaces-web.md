@@ -93,10 +93,10 @@ As superfícies de entrada são o menu e o roteamento em `webui/public/index.php
 
 `POST /api/projects/workspace/browse` recebe `workspace` nulo para apresentar as raízes locais ou um caminho para listar suas subpastas. A resposta traz a pasta atual, o pai, a possibilidade de seleção e o cursor `after` para carregar a próxima página. A escolha exige as permissões do modo de sandbox ativo. A gravação do projeto revalida o caminho.
 
-O campo `icon` do projeto aceita um inteiro de 1 a 206. A Web UI consulta o símbolo pelo `project_id` da conversa. Alterar o símbolo atualiza a identificação visual de todas as conversas vinculadas e do botão de projeto no compositor.
+O campo `icon` do projeto aceita um inteiro de 1 a 207. A Web UI consulta o símbolo pelo `project_id` da conversa. Alterar o símbolo atualiza a identificação visual de todas as conversas vinculadas e do botão de projeto no compositor.
 
 > [!IMPORTANT]
-> A posição no [catálogo de ícones](../../webui/public/assets/project-icons.js) é o identificador persistido. A migração 41 do Gateway preserva as posições 1 a 31 e libera as opções 32 a 206 para todos os projetos. Em futuras ampliações, acrescente os desenhos ao final da coleção e atualize a validação e a restrição do banco com uma nova migração.
+> A posição no [catálogo de ícones](../../webui/public/assets/project-icons.js) é o identificador persistido. A migração 43 do Gateway libera o ícone MadHive na posição 207 e preserva as posições 1 a 206. Em futuras ampliações, acrescente os desenhos ao final da coleção e atualize a validação e a restrição do banco com uma nova migração.
 
 ## 5. Sequência de implementação e critérios de aceite
 
