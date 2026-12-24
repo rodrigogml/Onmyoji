@@ -222,6 +222,21 @@ def test_chat_shortcuts_work_in_conversation_and_draft(tmp_path: Path, monkeypat
                     'Alt+Shift+N não desligou o aprendizado do rascunho.');
                 await evaluate(`${prompt}.value = 'Mensagem com aprendizado desligado';
                     ${prompt}.dispatchEvent(new InputEvent('input', {bubbles:true}))`);
+                await press('O', 'KeyO', 79, 9);
+                await waitFor(`${learning}.dataset.mode === 'auto' && ${prompt}.value === 'Mensagem com aprendizado desligado'`,
+                    'Alt+Shift+O não restaurou o modo herdado ou perdeu o texto do rascunho.');
+
+                await press('N', 'KeyN', 78, 9);
+                await waitFor(`${learning}.dataset.mode === 'off'`, 'O atalho não desligou o aprendizado novamente.');
+                await evaluate(`${select('[data-chat-thread="__SECOND__"]')}.click()`);
+                await waitFor(`${title}.textContent === 'Segunda na fila' && ${learning}.dataset.mode === 'auto'`,
+                    'O modo desligado afetou uma conversa existente.');
+                await press('Escape', 'Escape', 27);
+                await waitFor(`${title}.textContent === 'Conversas' && ${learning}.dataset.mode === 'auto'`,
+                    'Voltar a uma nova conversa manteve o modo desligado.');
+
+                await press('N', 'KeyN', 78, 9);
+                await waitFor(`${learning}.dataset.mode === 'off'`, 'O atalho não desligou o aprendizado antes do envio.');
                 await waitFor(`!${select('[data-chat-send]')}.disabled`, 'O rascunho não pôde ser enviado.');
                 await evaluate(`${select('[data-chat-send]')}.click()`);
                 await waitFor(`${select('[data-chat][data-chat-has-conversation]')} && !${prompt}.value && ${learning}.dataset.mode === 'off'`,
@@ -230,7 +245,16 @@ def test_chat_shortcuts_work_in_conversation_and_draft(tmp_path: Path, monkeypat
                 await press('O', 'KeyO', 79, 9);
                 await waitFor(`${title}.textContent === 'Conversas' && ${learning}.dataset.mode === 'auto'`,
                     'O modo desligado vazou para o rascunho seguinte.');
-            """.replace("__CONVERSATION__", current["id"]))
+
+                await evaluate(`(() => {
+                    const scope = ${select('[data-chat]')}.dataset.chatDraftScope;
+                    sessionStorage.setItem('onmyoji.chat.learning.' + scope + '.new.', 'off');
+                    window.beforeShortcutReload = true;
+                })()`);
+                await command('Page.reload');
+                await waitFor(`!window.beforeShortcutReload && ${learning}?.dataset.mode === 'auto'`,
+                    'O modo desligado da versão anterior continuou ativo após recarregar.');
+            """.replace("__CONVERSATION__", current["id"]).replace("__SECOND__", second["id"]))
             chat, = wakes
             assert store.learning.policy("chat:" + chat)["mode"] == "off"
             assert store.next_input(chat, 0)["text"] == "Mensagem com aprendizado desligado"

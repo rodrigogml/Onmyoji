@@ -231,18 +231,28 @@ export function initializeChat(chat) {
     }
 
     function learningKey(project) {
-        return `onmyoji.chat.learning.${chat.dataset.chatDraftScope}.new.${project || ''}`;
+        return `onmyoji.chat.learning-preference.${chat.dataset.chatDraftScope}.new.${project || ''}`;
     }
 
     function selectLearning(thread, mode) {
+        thread.shortcutLearningMode = undefined;
         thread.learningMode = mode;
         writeStorage(learningKey(thread.record.project_id), mode || null);
     }
 
     function draftFor(project) {
         if (!drafts.has(project)) {
+            const key = learningKey(project);
+            const legacyKey = `onmyoji.chat.learning.${chat.dataset.chatDraftScope}.new.${project}`;
+            const legacyMode = readStorage(legacyKey);
+            // A chave antiga também guardava o modo desligado aplicado pelo atalho.
+            const learningMode = readStorage(key) ?? (legacyMode === 'off' ? '' : legacyMode || '');
+            if (legacyMode !== null) {
+                writeStorage(key, learningMode || null);
+                writeStorage(legacyKey, null);
+            }
             drafts.set(project, { draft: readStorage(legacyDraftKey(undefined, project)) ?? '', attachmentDraft: [],
-                learningMode: readStorage(learningKey(project)) || '', record: { project_id: project || null } });
+                learningMode, record: { project_id: project || null } });
         }
         return drafts.get(project);
     }
@@ -1566,10 +1576,11 @@ export function initializeChat(chat) {
         else renderHistory();
     }
 
-    function clearSelection() {
+    function clearSelection(shortcutLearningMode) {
         saveAnchor();
         if (active) clearHistoryWindow(active);
         active = undefined;
+        newDraft.shortcutLearningMode = shortcutLearningMode;
         desktopFilesOpen = false;
         filesFromList = undefined;
         telemetrySelection = undefined;
@@ -1706,16 +1717,15 @@ export function initializeChat(chat) {
         }
     }
 
-    function selectDraft(project, learningMode) {
+    function selectDraft(project, shortcutLearningMode) {
         if (newDraft.sending || attachments.recorder.active(newDraft)) return;
         newDraft = draftFor(projects.activeProject(project));
-        if (learningMode) selectLearning(newDraft, learningMode);
-        clearSelection();
+        clearSelection(shortcutLearningMode);
     }
 
-    function openDraft(project = projects.defaultProject(), learningMode) {
+    function openDraft(project = projects.defaultProject(), shortcutLearningMode) {
         const draftBusy = newDraft.sending || attachments.recorder.active(newDraft);
-        if (learningMode && draftBusy) return;
+        if (shortcutLearningMode && draftBusy) return;
         closeConversationMenu();
         const url = new URL(location.href);
         if (url.searchParams.has('conversation')) {
@@ -1724,7 +1734,7 @@ export function initializeChat(chat) {
         }
         saveSelection(closedSelection);
         if (draftBusy) clearSelection();
-        else selectDraft(project, learningMode);
+        else selectDraft(project, shortcutLearningMode);
         showPanel('messages', false);
         input.focus({ preventScroll: true });
     }
@@ -1761,12 +1771,15 @@ export function initializeChat(chat) {
     }
 
     async function createConversation(draft, { navigate = true, adopt } = {}) {
+        const learningMode = draft.shortcutLearningMode ?? draft.learningMode;
         await attachments.restoreDraft(draft);
-        draft.creationId ??= newMessageId();
+        if (draft.creationAttempt?.learningMode !== learningMode) {
+            draft.creationAttempt = { id: newMessageId(), learningMode };
+        }
         const project = draft.record.project_id;
         const body = {
-            client_creation_id: draft.creationId,
-            ...(draft.learningMode ? {learning_mode: draft.learningMode} : {}),
+            client_creation_id: draft.creationAttempt.id,
+            ...(learningMode ? {learning_mode: learningMode} : {}),
             ...(project ? { project_id: project } : {}),
             ...draft.executionPreferences,
         };

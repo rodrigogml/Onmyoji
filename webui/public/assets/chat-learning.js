@@ -78,7 +78,7 @@ export function bindLearning(chat, getDraft, request, syncControls, selectLearni
     let timer, offered;
     let thread, state, loading = false, lastLoad = 0, sequence = 0;
     const available = draft => draft === thread && Boolean(state?.enabled);
-    const override = () => thread.id ? state.override : thread.learningMode || '';
+    const override = () => thread.id ? state.override : thread.shortcutLearningMode ?? thread.learningMode;
     const effective = () => override() || state.inherited;
     const enabled = () => available(getDraft()) && effective() !== 'isolated';
     const canSelect = () => enabled() && effective() !== 'off' && !!thread.id;
