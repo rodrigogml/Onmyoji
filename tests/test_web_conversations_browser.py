@@ -973,10 +973,21 @@ def test_operator_creates_projects_and_sends_from_a_project_section(tmp_path: Pa
                 })()`)) throw Error('O catálogo deve oferecer 207 símbolos distintos com nomes acessíveis e posições estáveis.');
                 if (!await evaluate(`(() => {
                     const icon = document.querySelector('[data-projects-icon-options] [data-project-icon="207"]');
-                    const style = getComputedStyle(icon.querySelector('path'));
-                    return icon.getAttribute('viewBox') === '0 0 1254 1254' && style.fill === 'rgb(252, 187, 1)'
-                        && style.fillRule === 'evenodd' && style.stroke === 'none';
-                })()`)) throw Error('O ícone MadHive deve manter o amarelo e os recortes do SVG original.');
+                    const bee = icon.querySelector('path');
+                    const style = getComputedStyle(bee);
+                    const inheritsColor = style.fill === getComputedStyle(icon.parentElement).color;
+                    icon.parentElement.style.color = 'rgb(17, 83, 149)';
+                    const followsColor = style.fill === 'rgb(17, 83, 149)';
+                    icon.parentElement.style.removeProperty('color');
+                    const canvas = icon.viewBox.baseVal;
+                    const bounds = bee.getBBox();
+                    const margins = [bounds.x - canvas.x, bounds.y - canvas.y,
+                        canvas.x + canvas.width - bounds.x - bounds.width,
+                        canvas.y + canvas.height - bounds.y - bounds.height];
+                    return inheritsColor && followsColor && style.fillRule === 'evenodd' && style.stroke === 'none'
+                        && canvas.width === canvas.height && margins.every(margin => margin > 0 && margin < canvas.width * 0.1)
+                        && !bee.isPointInFill(new DOMPoint(627, 725)) && bee.isPointInFill(new DOMPoint(627, 770));
+                })()`)) throw Error('O ícone MadHive deve herdar a cor e exibir a abelha sem moldura, com margem reduzida e recortes visíveis.');
                 await click('[name=icon][aria-label="Bobo da corte"][value="31"]');
                 await select('[name=workspace_mode]', 'custom');
                 const workspaceControlsFit = (stacked) => evaluate(`(() => {

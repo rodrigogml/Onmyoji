@@ -186,7 +186,7 @@ Abra **Notas** no menu principal para criar páginas e subpáginas, organizar a 
 
 Ao usar um diretório próprio, clique no ícone **Procurar pasta** à direita do campo para navegar pelas unidades locais no Windows ou pela raiz no Linux. Em telas estreitas, **Verificar diretório** fica abaixo do campo, alinhado à direita. O seletor mostra pastas que a conta do Gateway consegue ler. **Escolher esta pasta** fica disponível quando a pasta atende ao modo de execução configurado. Salve o projeto para aplicar a escolha.
 
-Em **Ícone do projeto**, escolha um dos 207 símbolos. O ícone **MadHive** é a abelha amarela dentro de um hexágono. Todos podem ser usados em qualquer projeto. A grade mostra até três linhas de cada vez e abre na seleção atual. Role para ver as demais opções ou use as setas do teclado com o foco na grade. Passe o ponteiro sobre um símbolo para consultar seu nome.
+Em **Ícone do projeto**, escolha um dos 207 símbolos. O ícone **MadHive** exibe a abelha na cor da interface. Todos podem ser usados em qualquer projeto. A grade mostra até três linhas de cada vez e abre na seleção atual. Role para ver as demais opções ou use as setas do teclado com o foco na grade. Passe o ponteiro sobre um símbolo para consultar seu nome.
 
 O esquadro é a opção padrão. O símbolo escolhido aparece no cadastro, no cabeçalho da seção e no lugar do balão nos cartões das conversas vinculadas.
 
