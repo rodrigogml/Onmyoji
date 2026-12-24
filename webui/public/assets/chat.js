@@ -15,7 +15,7 @@ export function initializeChat(chat) {
     const title = chat.querySelector('[data-chat-title]');
     const timeline = chat.querySelector('[data-chat-timeline]');
     const composer = chat.querySelector('[data-chat-composer]');
-    const input = composer?.querySelector('[data-chat-input]');
+    const field = composer?.querySelector('[data-chat-input]');
     const picker = composer?.querySelector('[data-chat-picker]');
     const attach = composer?.querySelector('[data-chat-attach]');
     const draftFiles = composer?.querySelector('[data-chat-draft-files]');
@@ -33,11 +33,11 @@ export function initializeChat(chat) {
     const renameDialog = chat.querySelector('[data-chat-rename-dialog]');
     const renameForm = chat.querySelector('[data-chat-rename-form]');
     const renameInput = chat.querySelector('[data-chat-rename-input]');
-    if (!search || !searchEmpty || !title || !timeline || !composer || !input || !picker || !attach
+    if (!search || !searchEmpty || !title || !timeline || !composer || !field || !picker || !attach
         || !draftFiles || !voice || !voicePreview || !dropOverlay || !send || !status) return;
 
     const codeTemplate = chat.querySelector('[data-chat-code-template]');
-    const refreshComposer = bindChatComposer(input, codeTemplate);
+    const input = bindChatComposer(field);
     const media = window.matchMedia('(max-width: 820px)');
     const navigatePanel = bindChatNavigation(chat, media, showPanel);
     const regions = new Map([...chat.querySelectorAll('[data-chat-region]')].map((region) => [region.dataset.chatRegion, region]));
@@ -216,7 +216,6 @@ export function initializeChat(chat) {
         }
         draftFiles.replaceChildren(chips);
         draftFiles.hidden = draft.files.length === 0;
-        refreshComposer();
     }
 
     function syncThreadSelection() {
@@ -641,14 +640,13 @@ export function initializeChat(chat) {
     });
     input.addEventListener('input', () => {
         currentDraft().text = input.value;
-        refreshComposer();
     });
     input.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
             event.preventDefault();
             sendMessage();
         }
-    });
+    }, true);
     composer.addEventListener('submit', (event) => {
         event.preventDefault();
         sendMessage();

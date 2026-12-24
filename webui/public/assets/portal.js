@@ -589,7 +589,10 @@ import { initializeDaemon } from './daemon-controls.js';
             keepass.observe(next);
             const busyButton = busyButtonId && document.getElementById(busyButtonId);
             if (busyButton) setButtonBusy(busyButton, true);
-            if (next.dataset.portalChat) chatView = next;
+            if (next.dataset.portalChat) {
+                if (cachedChat && cachedChat !== next) cachedChat.dispatchEvent(new Event('portal:chat-discard'));
+                chatView = next;
+            }
             if (push && location.href !== url.href) history.pushState(null, '', url);
             if (next.dataset.portalChat) {
                 const chat = next.querySelector('[data-chat]');

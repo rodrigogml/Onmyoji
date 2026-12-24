@@ -27,6 +27,21 @@ const visualStyles = new Map([
     ['InlineCode', 'code'], ['Link', 'link'], ['Autolink', 'link'], ['Image', 'image'],
 ]);
 const markers = new Set(['EmphasisMark', 'StrikethroughMark', 'CodeMark', 'HeaderMark', 'QuoteMark', 'LinkMark']);
+
+class MarkdownMarker extends WidgetType {
+    constructor(text) { super(); this.text = text; }
+
+    eq(other) { return this.text === other.text; }
+
+    toDOM() {
+        const marker = document.createElement('span');
+        marker.textContent = this.text;
+        return marker;
+    }
+}
+
+const bullet = new MarkdownMarker('•');
+const taskMarkers = [new MarkdownMarker('☐'), new MarkdownMarker('☑')];
 const sourceHighlighting = syntaxHighlighting(HighlightStyle.define([
     { tag: [tags.meta, tags.comment], color: 'var(--muted)' },
     { tag: tags.link, textDecoration: 'underline' },
@@ -263,7 +278,7 @@ const closedDetails = StateField.define({
     },
 });
 
-function markdownDecorations(state, file) {
+function markdownDecorations(state, file, compact) {
     const ranges = [];
     const decoratedLines = new Set();
     const alertMarkers = new Set();
@@ -271,6 +286,7 @@ function markdownDecorations(state, file) {
     const code = [];
     const underline = [];
     const touches = (from, to) => state.selection.ranges.some((range) => range.from <= to && range.to >= from);
+    const editingMarker = (from, to) => touches(from, to - 1);
     syntaxTree(state).iterate({
         enter(node) {
             if (['FencedCode', 'CodeBlock'].includes(node.name)) code.push([node.from, node.to]);
@@ -280,7 +296,7 @@ function markdownDecorations(state, file) {
                 if (html === '</u>' && underline.length) {
                     const start = underline.pop();
                     if (start.to < node.from) ranges.push(Decoration.mark({ class: 'skills-md-underline' }).range(start.to, node.from));
-                    if (!touches(start.from, node.to)) {
+                    if (compact ? !editingMarker(start.from, start.to) && !editingMarker(node.from, node.to) : !touches(start.from, node.to)) {
                         ranges.push(Decoration.replace({}).range(start.from, start.to), Decoration.replace({}).range(node.from, node.to));
                     }
                 }
@@ -302,7 +318,8 @@ function markdownDecorations(state, file) {
             if (node.name === 'TaskMarker' && !touches(node.from, node.to)) {
                 const checked = /x/i.test(state.sliceDoc(node.from, node.to));
                 const label = state.sliceDoc(node.to, state.doc.lineAt(node.to).to).trim();
-                ranges.push(Decoration.replace({ widget: new TaskToggle(node.from, checked, label) }).range(node.from, node.to));
+                const widget = compact ? taskMarkers[Number(checked)] : new TaskToggle(node.from, checked, label);
+                ranges.push(Decoration.replace({ widget }).range(node.from, node.to));
                 return false;
             }
             if (node.name === 'Link' && alertMarkers.has(node.from)) return false;
@@ -330,7 +347,8 @@ function markdownDecorations(state, file) {
                 ranges.push(Decoration.mark({ class: `skills-md-${style}`, attributes }).range(node.from, node.to));
             }
             const heading = /^(?:ATX|Setext)Heading([1-6])$/.exec(node.name);
-            if (heading || ['FencedCode', 'Blockquote', 'BulletList', 'OrderedList'].includes(node.name)) {
+            if (heading || ['FencedCode', 'Blockquote', 'BulletList', 'OrderedList'].includes(node.name)
+                || (compact && node.name === 'CodeBlock')) {
                 const first = state.doc.lineAt(node.from).number;
                 const last = heading ? first : state.doc.lineAt(Math.max(node.from, node.to - 1)).number;
                 const lineStyle = heading ? `heading-${heading[1]}` : node.name.toLowerCase();
@@ -346,19 +364,31 @@ function markdownDecorations(state, file) {
                 const parent = node.node.parent;
                 const prefix = state.sliceDoc(parent.from, node.from);
                 const destinationStart = prefix.lastIndexOf('](');
-                if (destinationStart >= 0 && !touches(parent.from, parent.to)) {
+                if (destinationStart >= 0 && !(compact ? editingMarker(parent.from + destinationStart + 1, parent.to) : touches(parent.from, parent.to))) {
                     ranges.push(Decoration.replace({}).range(parent.from + destinationStart + 1, parent.to));
                     return false;
                 }
             }
-            if (markers.has(node.name) && !touches(node.node.parent?.from ?? node.from, node.node.parent?.to ?? node.to)) {
+            if (compact && node.name === 'ListMark' && /^[-+*]$/.test(state.sliceDoc(node.from, node.to)) && !editingMarker(node.from, node.to)) {
+                ranges.push(Decoration.replace({ widget: bullet }).range(node.from, node.to));
+            }
+            if (compact && node.name === 'HorizontalRule' && !touches(node.from, node.to)) {
+                ranges.push(Decoration.line({ class: 'markdown-input-rule' }).range(state.doc.lineAt(node.from).from),
+                    Decoration.replace({}).range(node.from, node.to));
+            }
+            if (markers.has(node.name) && !(compact ? editingMarker(node.from, node.to) : touches(node.node.parent?.from ?? node.from, node.node.parent?.to ?? node.to))) {
                 const parent = node.node.parent?.name;
                 const source = state.sliceDoc(node.from, node.to);
                 if (node.name === 'LinkMark' && !(['[', '![', ']'].includes(source) && ['Link', 'Image'].includes(parent)
                     && destinationFrom(node.node.parent, state, references))) return;
-                if (node.name === 'CodeMark' && parent === 'FencedCode') return;
-                if (node.name === 'QuoteMark') return;
-                ranges.push(Decoration.replace({}).range(node.from, node.to));
+                if (node.name === 'CodeMark' && parent === 'FencedCode') {
+                    const line = state.doc.lineAt(node.from);
+                    if (!compact || touches(line.from, line.to)) return;
+                }
+                if (!compact && node.name === 'QuoteMark') return;
+                const to = compact && ['HeaderMark', 'QuoteMark'].includes(node.name) && state.sliceDoc(node.to, node.to + 1) === ' '
+                    ? node.to + 1 : node.to;
+                ranges.push(Decoration.replace({}).range(node.from, to));
             }
         },
     });
@@ -366,21 +396,29 @@ function markdownDecorations(state, file) {
     return Decoration.set(ranges, true);
 }
 
+function visualMarkdown(file, compact = false) {
+    const decorations = StateField.define({
+        create: (state) => markdownDecorations(state, file, compact),
+        update(decorations, transaction) {
+            if (transaction.docChanged || transaction.selection || transaction.effects.some((effect) => effect.is(toggleDetails))
+                || syntaxTree(transaction.startState) !== syntaxTree(transaction.state)) {
+                return markdownDecorations(transaction.state, file, compact);
+            }
+            return decorations;
+        },
+        provide: (field) => EditorView.decorations.from(field),
+    });
+    return [EditorView.editorAttributes.of({ class: 'skills-md-editor' }), sourceHighlighting, closedDetails, decorations];
+}
+
+export function compactMarkdown() {
+    return [markdown({ base: markdownLanguage, extensions: [GFM], codeLanguages: codeLanguage }), visualMarkdown({}, true)];
+}
+
 function modeFor(mode, file) {
     if (mode === 'md') {
-        file.visualMarkdown ??= StateField.define({
-            create: (state) => markdownDecorations(state, file),
-            update(decorations, transaction) {
-                if (transaction.docChanged || transaction.selection || transaction.effects.some((effect) => effect.is(toggleDetails))
-                    || syntaxTree(transaction.startState) !== syntaxTree(transaction.state)) {
-                    return markdownDecorations(transaction.state, file);
-                }
-                return decorations;
-            },
-            provide: (field) => EditorView.decorations.from(field),
-        });
-        return [EditorView.editorAttributes.of({ class: 'skills-md-editor' }), sourceHighlighting,
-            closedDetails, file.visualMarkdown, file.protectFrontmatter ? [hiddenFrontmatter, protectFrontmatter] : []];
+        file.visualMarkdown ??= visualMarkdown(file);
+        return [file.visualMarkdown, file.protectFrontmatter ? [hiddenFrontmatter, protectFrontmatter] : []];
     }
     return [lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), sourceHighlighting];
 }

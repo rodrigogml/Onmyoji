@@ -1755,30 +1755,24 @@ a.chat-file-card {
     outline: none;
 }
 
-.chat-markdown-preview {
+.chat-composer .markdown-input {
     min-inline-size: 0;
-    padding: 0.25rem 0.55rem;
-    border-block-start: 1px solid var(--border);
+    min-block-size: calc(1.45em + .8rem);
+    max-block-size: 35vh;
+    max-block-size: 35cqh;
 }
 
-.chat-markdown-preview > summary {
-    color: var(--muted);
-    font-size: 0.8125rem;
-    cursor: pointer;
-}
+.chat-composer .markdown-input.cm-focused { outline: none; }
 
-[data-chat-markdown-content] {
-    max-block-size: min(9rem, 19cqh);
-    margin-block-start: 0.35rem;
-    padding-inline-end: 0.35rem;
-    overflow: auto;
-    overflow-wrap: anywhere;
-    overscroll-behavior: contain;
+.chat-composer .markdown-input .cm-scroller {
+    font: inherit;
+    line-height: 1.45;
     scrollbar-width: thin;
+    overscroll-behavior: contain;
 }
 
-[data-chat-markdown-content] > :first-child { margin-block-start: 0; }
-[data-chat-markdown-content] > :last-child { margin-block-end: 0; }
+.chat-composer .markdown-input .cm-content { padding: .4rem .55rem; }
+.chat-composer .markdown-input .cm-line { padding: 0; }
 
 .chat-compose-tools, .chat-draft-files {
     display: flex;
@@ -2543,7 +2537,7 @@ a.chat-file-card {
         gap: 0.5rem;
     }
 
-    .chat-composer textarea {
+    .chat-composer textarea, .chat-composer .markdown-input .cm-content {
         padding-inline: 0.25rem;
     }
 }

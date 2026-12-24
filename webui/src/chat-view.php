@@ -189,13 +189,6 @@ $renderDraftFileTemplate = static function () use ($chatIcon): void { ?>
     </template>
 <?php };
 
-$renderMarkdownPreview = static function (): void { ?>
-    <details class="chat-markdown-preview" data-chat-markdown-preview open hidden>
-        <summary>Prévia Markdown</summary>
-        <div data-chat-markdown-content tabindex="0" role="region" aria-label="Mensagem formatada"></div>
-    </details>
-<?php };
-
 $renderUserMessageActions = static function () use ($chatIcon): void { ?>
     <div class="chat-message-actions" data-chat-user-message-actions role="group" aria-label="Ações da mensagem" hidden>
         <button class="chat-message-action" type="button" data-chat-message-action="copy" aria-label="Copiar mensagem" title="Copiar mensagem"><?= $chatIcon('copy') ?></button>
@@ -362,7 +355,6 @@ if ($chatLive ?? false) :
                 </div>
                 <textarea rows="1" data-chat-input aria-label="Mensagem" aria-controls="chat-skill-suggestions"
                           aria-autocomplete="list" placeholder="Mensagem…" disabled></textarea>
-                <?php $renderMarkdownPreview(); ?>
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools">
                         <button class="chat-icon-button" type="button" data-chat-project-open data-chat-project-selected=""
@@ -892,7 +884,6 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
                     <button class="chat-voice-add" type="button" data-chat-add-voice>Adicionar</button>
                 </div>
                 <textarea rows="1" data-chat-input aria-label="Mensagem" placeholder="Mensagem…"></textarea>
-                <?php $renderMarkdownPreview(); ?>
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools chat-compose-tools-end">
                         <input type="file" data-chat-picker multiple hidden>

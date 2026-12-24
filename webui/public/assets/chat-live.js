@@ -51,8 +51,7 @@ export function initializeChat(chat) {
     const newer = chat.querySelector('[data-chat-live-newer]');
     const latest = chat.querySelector('[data-chat-live-latest]');
     const form = chat.querySelector('[data-chat-composer]');
-    const input = form.querySelector('[data-chat-input]');
-    const refreshComposer = bindChatComposer(input, codeTemplate);
+    const input = bindChatComposer(form.querySelector('[data-chat-input]'));
     const send = form.querySelector('[data-chat-send]');
     const cancelUpload = chat.querySelector('[data-chat-cancel-upload]');
     const fileClose = chat.querySelector('[data-chat-close-files]');
@@ -377,7 +376,6 @@ export function initializeChat(chat) {
             forgetAttempt(thread);
             if (thread === composerThread() && input.value === command) {
                 input.value = '';
-                refreshComposer();
             }
         },
     });
@@ -596,7 +594,6 @@ export function initializeChat(chat) {
         form.hidden = isArchived;
         restoreArchived.hidden = !isArchived;
         restoreArchived.disabled = Boolean(active?.mutating);
-        refreshComposer();
         create.hidden = archivedCatalogue;
         create.disabled = Boolean(newDraft.sending);
         const destination = draftFor(projects.defaultProject());
@@ -2777,7 +2774,7 @@ export function initializeChat(chat) {
             event.preventDefault();
             form.requestSubmit(send);
         }
-    });
+    }, true);
     form.addEventListener('submit', submitMessage);
     planningToggle.addEventListener('click', () => {
         if (planningToggle.getAttribute('aria-disabled') === 'true') return;

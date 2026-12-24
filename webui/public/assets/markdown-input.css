@@ -1,0 +1,32 @@
+.markdown-input .cm-content:has(> .cm-line:only-child > br:only-child)::before {
+    position: absolute;
+    content: attr(data-placeholder);
+    color: var(--muted);
+    pointer-events: none;
+}
+
+.markdown-input .cm-line[class*='skills-md-line-heading-'] { font-weight: 700; }
+.markdown-input .skills-md-line-heading-1 { font-size: 1.45em; }
+.markdown-input .skills-md-line-heading-2 { font-size: 1.25em; }
+.markdown-input .skills-md-line-heading-3 { font-size: 1.12em; }
+.markdown-input .skills-md-line-blockquote {
+    border-inline-start: 2px solid var(--gold);
+    text-indent: .45em;
+    color: var(--muted);
+}
+.markdown-input :is(.skills-md-line-fencedcode, .skills-md-line-codeblock, .skills-md-code) {
+    background: var(--field);
+    font-family: ui-monospace, monospace;
+}
+.markdown-input .skills-md-strong { font-weight: 700; }
+.markdown-input .skills-md-emphasis { font-style: italic; }
+.markdown-input :is(.skills-md-underline, .skills-md-link) { text-decoration: underline; }
+.markdown-input .skills-md-link { color: var(--info); }
+.markdown-input .skills-md-strike { text-decoration: line-through; }
+.markdown-input .markdown-input-rule {
+    background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat;
+}
+.markdown-input .skills-md-table { max-inline-size: 100%; overflow-x: auto; }
+.markdown-input .skills-md-table table { border-collapse: collapse; margin-block: .3rem; }
+.markdown-input .skills-md-table :is(th, td) { border: 1px solid var(--border); padding: .2rem .45rem; }
+.markdown-input .skills-md-details { display: flex; gap: .4rem; }

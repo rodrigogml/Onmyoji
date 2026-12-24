@@ -2,35 +2,35 @@
     white-space: normal;
 }
 
-:is([data-chat-message-text], [data-chat-markdown-content]) {
+[data-chat-message-text] {
     min-width: 0;
     line-height: 1.55;
 }
 
-:is([data-chat-message-text], [data-chat-markdown-content]) :is(h1, h2, h3, h4, h5, h6) {
+[data-chat-message-text] :is(h1, h2, h3, h4, h5, h6) {
     margin: 0;
     line-height: 1.25;
     font-weight: 700;
     text-wrap: pretty;
 }
 
-:is([data-chat-message-text], [data-chat-markdown-content]) h1 { font-size: 1.4em; }
-:is([data-chat-message-text], [data-chat-markdown-content]) h2 { font-size: 1.22em; }
-:is([data-chat-message-text], [data-chat-markdown-content]) h3 { font-size: 1.1em; }
-:is([data-chat-message-text], [data-chat-markdown-content]) :is(h4, h5, h6) { font-size: 1em; }
+[data-chat-message-text] h1 { font-size: 1.4em; }
+[data-chat-message-text] h2 { font-size: 1.22em; }
+[data-chat-message-text] h3 { font-size: 1.1em; }
+[data-chat-message-text] :is(h4, h5, h6) { font-size: 1em; }
 
-:is([data-chat-message-text], [data-chat-markdown-content]) :is(ul, ol) { padding-inline-start: 1.5em; }
-:is([data-chat-message-text], [data-chat-markdown-content]) li + li { margin-block-start: 0.16em; }
-:is([data-chat-message-text], [data-chat-markdown-content]) blockquote {
+[data-chat-message-text] :is(ul, ol) { padding-inline-start: 1.5em; }
+[data-chat-message-text] li + li { margin-block-start: 0.16em; }
+[data-chat-message-text] blockquote {
     padding-inline: 0.8em;
     border-inline-start: 3px solid var(--gold);
     color: var(--muted);
 }
 
-:is([data-chat-message-text], [data-chat-markdown-content]) :is(blockquote, li) > :first-child { margin-block-start: 0; }
-:is([data-chat-message-text], [data-chat-markdown-content]) :is(blockquote, li) > :last-child { margin-block-end: 0; }
-:is([data-chat-message-text], [data-chat-markdown-content]) hr { width: 100%; border: 0; border-top: 1px solid var(--border); }
-:is([data-chat-message-text], [data-chat-markdown-content]) :is(:not(pre) > code, kbd) {
+[data-chat-message-text] :is(blockquote, li) > :first-child { margin-block-start: 0; }
+[data-chat-message-text] :is(blockquote, li) > :last-child { margin-block-end: 0; }
+[data-chat-message-text] hr { width: 100%; border: 0; border-top: 1px solid var(--border); }
+[data-chat-message-text] :is(:not(pre) > code, kbd) {
     border-radius: 0.25em;
     padding: 0.07em 0.3em;
     background: var(--field);

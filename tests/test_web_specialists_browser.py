@@ -472,7 +472,8 @@ def test_project_switch_ignores_late_specialists_and_keeps_distinct_origins(tmp_
     await evaluate('window.releasePrevious()');
     await waitFor('window.released', 'O primeiro catálogo não foi liberado.');
     await type('@');
-    await waitFor(menu + '.textContent.includes("Revisão técnica · Projeto")', 'A resposta atrasada substituiu o catálogo ativo.');
+    await waitFor(`${input}.value === '@' && ${menu}.textContent.includes("Revisão técnica · Projeto")`,
+        'A resposta atrasada substituiu o catálogo ativo.');
     if (await evaluate(menu + '.textContent.includes("Não exibir")')) throw Error('O @ misturou dois projetos.');
     await evaluate('[...document.querySelectorAll("[data-chat-specialist-option]")]'
         + '.find(option => option.textContent.includes("· Projeto")).click()');

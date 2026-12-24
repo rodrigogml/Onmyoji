@@ -19,7 +19,7 @@ def test_composer_wraps_only_when_visible_button_groups_no_longer_fit(tmp_path, 
             await command('Page.navigate', {url:base + '/?section=conversas'});
             await waitFor("document.querySelector('[data-chat-new]')?.matches(':enabled')", 'Chat indisponível.');
             await evaluate("document.querySelector('[data-chat-new]').click()");
-            await waitFor("document.querySelector('[data-chat-input]')?.matches(':enabled')", 'Campo indisponível.');
+            await waitFor("document.querySelector('[data-chat-input]')?.isContentEditable", 'Campo indisponível.');
             for (const width of [320, 375, 435, 600]) {
                 await command('Emulation.setDeviceMetricsOverride', {width, height:680, deviceScaleFactor:1, mobile:false});
                 await evaluate(`(() => {

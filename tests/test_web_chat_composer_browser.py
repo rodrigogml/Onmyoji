@@ -15,42 +15,59 @@ from tests.web_chromium import run_browser_check
 
 BROWSER_CHECK = r"""
     const input = 'document.querySelector("[data-chat-input]")';
-    const preview = 'document.querySelector("[data-chat-markdown-preview]")';
-    const content = 'document.querySelector("[data-chat-markdown-content]")';
     const chips = 'document.querySelector("[data-chat-draft-files]")';
     const pasteButton = `${chips}.querySelector('[data-chat-paste-file]:not([hidden])')`;
     const setText = text => evaluate(`${input}.value = ${JSON.stringify(text)};
         ${input}.dispatchEvent(new InputEvent('input', {bubbles:true}));`);
     const navigate = () => command('Page.navigate', {url:base + '/?section=conversas&conversation=' + threadId});
-    const ready = () => waitFor(`${input} && !${input}.readOnly && !${input}.disabled
+    const ready = () => waitFor(`${input}?.isContentEditable && !${input}.readOnly && !${input}.disabled
         && document.querySelector('[data-chat-title]').textContent === 'Teste do compositor'`, 'O rascunho não abriu.');
     const copyText = text => evaluate(`navigator.clipboard.writeText(${JSON.stringify(text)})`);
+    const press = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+        for (const type of ['keyDown', 'keyUp']) await command('Input.dispatchKeyEvent', {type, key, code, windowsVirtualKeyCode, modifiers});
+    };
     const paste = async (plain = false) => {
-        const key = {key:plain ? 'V' : 'v', code:'KeyV', windowsVirtualKeyCode:86, modifiers:plain ? 10 : 2};
         await evaluate(`${input}.focus()`);
-        await command('Input.dispatchKeyEvent', {type:'keyDown', ...key});
-        await command('Input.dispatchKeyEvent', {type:'keyUp', ...key});
+        await press(plain ? 'V' : 'v', 'KeyV', 86, plain ? 10 : 2);
     };
     await command('Emulation.setFocusEmulationEnabled', {enabled:true});
     await command('Browser.grantPermissions', {origin:base, permissions:['clipboardReadWrite', 'clipboardSanitizedWrite']});
     await navigate();
     await ready();
 
-    const markdown = '# Plano\n\n**forte** e <u>sublinhado</u> com `código`\n\n1. Primeiro\n2. Segundo\n\n- [x] Feito'
-        + '\n\n> Citação\n\n```js\n**literal**\n```\n\n~~rasura~~ e [link](https://example.com)'
+    await evaluate(`${input}.focus()`);
+    const type = text => command('Input.insertText', {text});
+    await type('# Plano');
+    await waitFor(`${input}.querySelector('.skills-md-line-heading-1')?.textContent === 'Plano'
+        && document.activeElement === ${input}`, 'O título não foi formatado no campo ativo.');
+    await type('\n\n**forte');
+    await waitFor(`${input}.value.endsWith('**forte') && !${input}.querySelector('.skills-md-strong')`, 'A marcação incompleta deve continuar editável.');
+    await type('**');
+    await waitFor(`${input}.querySelector('.skills-md-strong')?.textContent === 'forte'
+        && getComputedStyle(${input}.querySelector('.skills-md-strong')).fontWeight === '700'`, 'O negrito não apareceu ao fechar a marcação.');
+    const rest = ' e <u>sublinhado</u> com \x60código\x60\n\n1. Primeiro\n2. Segundo\n\n- [x] Feito'
+        + '\n\n> Citação\n\n\x60\x60\x60js\n**literal**\n\x60\x60\x60\n\n~~rasura~~ e [link](https://example.com)'
         + '\n\n<img src="/nao-carregar" onerror="window.composerHtmlRan = true">';
-    await setText(markdown);
-    await waitFor(`!${preview}.hidden && ${content}.querySelector('h1').textContent === 'Plano'
-        && ${content}.querySelector('strong').textContent === 'forte' && ${content}.querySelector('u').textContent === 'sublinhado'
-        && ${content}.querySelectorAll('ol li').length === 2 && ${content}.querySelector('ul li').textContent.includes('☑')
-        && ${content}.querySelector('blockquote').textContent.includes('Citação')
-        && ${content}.querySelector('pre code').textContent.trim() === '**literal**'
-        && ${content}.querySelector('del') && ${content}.querySelector('a') && !${content}.querySelector('img')
-        && !window.composerHtmlRan && ${input}.value === ${JSON.stringify(markdown)}`, 'A prévia não refletiu o Markdown original.');
-    await evaluate(`${preview}.querySelector('summary').click()`);
-    if (await evaluate(`${preview}.open`)) throw Error('O painel de prévia precisa poder ser recolhido.');
+    await type(rest);
+    await waitFor(`${input}.querySelector('.skills-md-underline')?.textContent === 'sublinhado'
+        && ${input}.querySelectorAll('.skills-md-line-orderedlist').length === 2
+        && ${input}.querySelector('.skills-md-line-bulletlist')?.textContent.includes('• ☑ Feito')
+        && ${input}.querySelector('.skills-md-line-blockquote')?.textContent.trim() === 'Citação'
+        && [...${input}.querySelectorAll('.skills-md-line-fencedcode')].some(line => line.textContent === '**literal**')
+        && ${input}.querySelector('.skills-md-strike') && ${input}.querySelector('.skills-md-link') && !${input}.querySelector('img[src]')
+        && !window.composerHtmlRan && ${input}.value === ${JSON.stringify('# Plano\n\n**forte**' + rest)}`,
+        'O editor não formatou o Markdown dentro do campo ou perdeu a fonte original.');
     await setText('');
-    await waitFor(`${preview}.hidden`, 'A prévia ficou visível sem formatação.');
+    await type('- um');
+    await press('Enter', 'Enter', 13);
+    await type('dois');
+    await waitFor(`${input}.value === ${JSON.stringify('- um\n- dois')} && ${input}.querySelectorAll('.skills-md-line-bulletlist').length === 2`,
+        'Enter não continuou a lista na linha seguinte.');
+    await evaluate(`${input}.select()`);
+    await type('Texto simples');
+    await waitFor(`${input}.value === 'Texto simples' && !${input}.querySelector('.skills-md-line-bulletlist')`,
+        'Substituir uma seleção de várias linhas deixou parte da lista no rascunho.');
+    await setText('');
 
     const boundary = '📝'.repeat(3000);
     await copyText(boundary);
@@ -100,13 +117,17 @@ BROWSER_CHECK = r"""
     await paste();
     await waitFor(`${chips}.querySelectorAll('img').length === 2 && [...${chips}.querySelectorAll('img')].some(image => image.naturalWidth === 2)
         && !document.querySelector('[data-chat-send]').disabled`, 'A colagem do navegador não anexou o PNG.');
-    await evaluate(`document.querySelector('[data-chat-send]').click()`);
+    await type('**Imagens coladas**');
+    await waitFor(`${input}.querySelector('.skills-md-strong')?.textContent === 'Imagens coladas'`, 'A formatação sumiu após colar a imagem.');
+    await press('Enter', 'Enter', 13, 2);
     await waitFor(`document.querySelectorAll('.chat-message-user [data-chat-image-open]').length === 2 && ${chips}.hidden`,
         'O gateway não recebeu os dois arquivos como imagens da mensagem.');
+    await waitFor(`document.querySelector('.chat-message-user [data-chat-message-text] strong')?.textContent === 'Imagens coladas'`,
+        'O envio não preservou o Markdown original.');
 """
 
 
-def test_composer_previews_markdown_and_handles_pasted_text_and_bitmap(tmp_path, monkeypatch):
+def test_composer_formats_markdown_while_typing_and_handles_clipboard(tmp_path, monkeypatch):
     php = shutil.which("php")
     if not php:
         pytest.skip("PHP CLI não disponível.")
