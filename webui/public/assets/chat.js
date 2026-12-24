@@ -1,5 +1,6 @@
 import { bindCodeActions, copyMessageText, renderMessageText } from './chat-format.js';
 import { bindComposerSize } from './chat-composer.js';
+import { bindChatShortcuts } from './keyboard-shortcuts.js';
 import { bindChatNavigation } from './chat-navigation.js';
 import { bindConversationExport, readDemoConversationForExport } from './chat-export.js';
 import { notifyChat } from './chat-notifications.js';
@@ -466,6 +467,9 @@ export function initializeChat(chat) {
     function chooseLifecycle(action, thread = active) {
         if (thread) openLifecycle(action, thread, threadTitle(thread));
     }
+    bindChatShortcuts(chat, input, {
+        archive: () => { if (!active?.archived) chooseLifecycle('archive'); },
+    });
 
     function openRename(thread = active) {
         if (!thread) return;

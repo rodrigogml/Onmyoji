@@ -29,11 +29,11 @@ from .web_conversations.repository import (
     OMITTED, ExecutionOptions, SkillSelection, WebConversationRepository, migrate_web_catalog, migrate_web_conversations,
     migrate_web_activity, migrate_web_execution_preferences, migrate_web_fork_boundaries, migrate_web_lifecycle,
     migrate_web_model_changes, migrate_web_output_preferences, migrate_web_queue_receipts, migrate_web_turn_details,
-    migrate_web_event_origins, migrate_web_read_state, migrate_web_specialists, SpecialistResolver,
+    migrate_web_event_origins, migrate_web_read_state, migrate_web_specialists, migrate_web_unread_since, SpecialistResolver,
 )
 
 
-SCHEMA_VERSION = 44
+SCHEMA_VERSION = 45
 
 # Uma ação explícita de meta tem sua própria retomada e não consome a fila pausada.
 _QUEUE_READY = """NOT EXISTS (
@@ -314,6 +314,10 @@ class GatewayStore:
                 migrate_web_interactions(self.db)
                 migrate_web_delegations(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (44,?)", (time.time(),))
+
+            if version <= 44:
+                migrate_web_unread_since(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (45,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}

@@ -340,6 +340,13 @@ def migrate_web_read_state(database: sqlite3.Connection) -> None:
         database.execute("ALTER TABLE web_conversations ADD COLUMN read_revision INTEGER NOT NULL DEFAULT 0 CHECK(read_revision>=0)")
 
 
+def migrate_web_unread_since(database: sqlite3.Connection) -> None:
+    if "unread_since" not in {row[1] for row in database.execute("PRAGMA table_info(web_conversations)")}:
+        database.execute("ALTER TABLE web_conversations ADD COLUMN unread_since REAL")
+    # As marcações legadas não gravavam data. Use a última atividade que existia na migração.
+    database.execute("UPDATE web_conversations SET unread_since=updated_at WHERE last_read_sequence IS NULL AND unread_since IS NULL")
+
+
 _CATALOG_FIELDS = ("id", "title", "created_at", "updated_at", "pinned", "revision", "model", "reasoning_effort",
                    "show_activity", "preview", "archived", "sync_pending", "reasoning_summary", "show_execution",
                    "service_tier", "project_id", "instructions", "notification", "event_type", "event_source",
@@ -1172,6 +1179,14 @@ class WebConversationRepository:
                 "participants": [json.loads(row[0]) for row in participants],
                 "next_cursor": _catalog_cursor(rows[limit - 1], query_key) if len(rows) > limit else None}
 
+    def oldest_manually_unread(self, owner: str) -> dict[str, Any] | None:
+        _validate_owner(owner)
+        with self.store.lock:
+            row = self.db.execute(f"""SELECT {_CATALOG_COLUMNS} FROM web_conversations w
+                WHERE w.owner=? AND w.archived=0 AND w.last_read_sequence IS NULL
+                ORDER BY w.unread_since, w.id LIMIT 1""", (owner,)).fetchone()
+            return self._conversation(row) if row is not None else None
+
     def set_read_state(self, owner: str, conversation: str, *, sequence: int | None = None,
                        revision: int | None = None) -> dict[str, int | None]:
         """Grava a leitura observada ou remarca a conversa quando o cursor é nulo.
@@ -1196,8 +1211,9 @@ class WebConversationRepository:
                     AND sequence=? AND role='assistant' AND log_only=0""", (conversation, sequence)).fetchone():
                     raise WebConversationError("invalid_request", "O cursor não identifica uma resposta da conversa.")
                 current_revision, current_sequence = current_revision + 1, sequence
-                self.db.execute("UPDATE web_conversations SET last_read_sequence=?,read_revision=? WHERE id=?",
-                                (current_sequence, current_revision, conversation))
+                self.db.execute("""UPDATE web_conversations SET last_read_sequence=?,read_revision=?,
+                    unread_since=CASE WHEN ? IS NULL THEN COALESCE(unread_since,?) END WHERE id=?""",
+                                (current_sequence, current_revision, current_sequence, time.time(), conversation))
             return {"revision": current_revision, "last_read_sequence": current_sequence}
 
     def update_preferences(self, owner: str, conversation: str, *, revision: int, title: str | None, pinned: bool | None,

@@ -810,6 +810,8 @@ class _Handler(BaseHTTPRequestHandler):
             return 200, self.server.options.public(refresh=bool(query))
         if path == "/api/conversations":
             if self.command == "GET":
+                if query == {"oldest_unread": "1"}:
+                    return 200, {"conversation": store.web.oldest_manually_unread(owner)}
                 archived = query.get("archived", "false")
                 if query.keys() - {"q", "cursor", "limit", "archived", "project", "pinned", "project_archived", "event_type",
                                    "specialist_id", "specialist_project_id", "has_specialist"} or any(

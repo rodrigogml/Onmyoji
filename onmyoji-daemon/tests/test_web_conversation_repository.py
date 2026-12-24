@@ -813,6 +813,37 @@ def test_read_state_survives_migration_and_reopening_and_keeps_new_replies_unrea
         assert store.web.set_read_state(OWNER, identifier, sequence=2, revision=2) == {"revision": 3, "last_read_sequence": 2}
         state = store.web_list(OWNER)[0]
         assert state["last_reply_sequence"] == 4 > state["read_state"]["last_read_sequence"]
+        assert store.web.oldest_manually_unread(OWNER) is None
+
+
+def test_oldest_manually_unread_preserves_legacy_marks_and_waiting_order(tmp_path):
+    path = tmp_path / "gateway.sqlite"
+    with closing(sqlite3.connect(path)) as db:
+        store = create_store(db)
+        legacy = store.web_create(OWNER, "Marcação antiga")["id"]
+        archived = store.web_create(OWNER, "Arquivada")["id"]
+        other = store.web_create(OTHER, "Outro titular")["id"]
+        for owner, identifier in ((OWNER, legacy), (OWNER, archived), (OTHER, other)):
+            store.web.set_read_state(owner, identifier)
+        with db:
+            db.execute("UPDATE web_conversations SET updated_at=1,archived=1 WHERE id=?", (archived,))
+            db.execute("UPDATE web_conversations SET updated_at=2 WHERE id=?", (other,))
+            db.execute("UPDATE web_conversations SET updated_at=3 WHERE id=?", (legacy,))
+            db.execute("DELETE FROM gateway_schema_migrations WHERE version=45")
+            db.execute("ALTER TABLE web_conversations DROP COLUMN unread_since")
+
+    with closing(sqlite3.connect(path)) as db:
+        store = GatewayStore(db, threading.RLock())
+        newest = store.web_create(OWNER, "Marcação nova")["id"]
+        store.web.set_read_state(OWNER, newest)
+        legacy_state = store.web.set_read_state(OWNER, legacy)
+        with db:
+            db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (time.time(), legacy))
+        assert store.web.oldest_manually_unread(OWNER)["id"] == legacy
+        assert store.web.oldest_manually_unread(OTHER)["id"] == other
+        store.web.set_read_state(OWNER, legacy, sequence=0, revision=legacy_state["revision"])
+        store.web.set_read_state(OWNER, legacy)
+        assert store.web.oldest_manually_unread(OWNER)["id"] == newest
 
 
 def test_catalog_tracks_execution_without_opening_history_and_retains_last_reply(store):

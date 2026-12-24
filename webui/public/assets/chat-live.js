@@ -1,6 +1,7 @@
 import { renderMessageText, messageDaySeparator, bindCodeActions, copyMessageText } from './chat-format.js';
 import { renderResponseBlocks } from './chat-response-blocks.js';
 import { bindComposerSize } from './chat-composer.js';
+import { bindChatShortcuts } from './keyboard-shortcuts.js';
 import { bindChatGoals } from './chat-goals.js';
 import { bindTurnControls } from './chat-turn-controls.js';
 import { bindExecutionTimers, executionClock } from './chat-execution-time.js';
@@ -1918,6 +1919,27 @@ export function initializeChat(chat) {
         }
     }
 
+    let findingUnread = false;
+    async function openOldestUnread() {
+        if (findingUnread || sharing.isSelecting()) return;
+        findingUnread = true;
+        const previous = composerThread();
+        try {
+            const { conversation } = await request('/api/conversations?oldest_unread=1');
+            if (!chat.isConnected || composerThread() !== previous || document.querySelector('dialog:modal')) return;
+            if (!conversation) {
+                notifyChat(searchOpen, { kind: 'info', text: 'Nenhuma conversa marcada como não lida.' }, { key: 'chat-oldest-unread' });
+                return;
+            }
+            if (archivedCatalogue) changeCatalogue(false, false);
+            rememberThread(register(conversation), true);
+        } catch (error) {
+            notifyChat(searchOpen, { kind: 'error', text: connectionMessage(error) }, { key: 'chat-oldest-unread' });
+        } finally {
+            findingUnread = false;
+        }
+    }
+
     function renameNotice(text = '', kind = 'error') {
         notifyChat(renameInput, { kind, text }, { key: 'chat-rename', dialog: renameDialog });
     }
@@ -2663,6 +2685,11 @@ export function initializeChat(chat) {
         if (!thread || thread.deleted || thread.mutating || thread.sending || thread.recoveringDraft) return;
         openLifecycle(action, thread, thread.title, thread.record.revision);
     }
+    bindChatShortcuts(chat, input, {
+        archive: () => { if (!active?.record.archived) chooseLifecycle('archive'); },
+        model: () => modelShortcut.click(),
+        'oldest-unread': openOldestUnread,
+    });
     const exportConversation = bindConversationExport(chat, () => active && readConversationForExport(endpoint(active), request));
     const closeConversationMenu = bindConversationMenu(chat, {
         export: exportConversation,
