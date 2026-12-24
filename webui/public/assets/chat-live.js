@@ -1704,13 +1704,16 @@ export function initializeChat(chat) {
         }
     }
 
-    function selectDraft(project) {
+    function selectDraft(project, learningMode) {
         if (newDraft.sending || attachments.recorder.active(newDraft)) return;
         newDraft = draftFor(projects.activeProject(project));
+        if (learningMode) selectLearning(newDraft, learningMode);
         clearSelection();
     }
 
-    function openDraft(project = projects.defaultProject()) {
+    function openDraft(project = projects.defaultProject(), learningMode) {
+        const draftBusy = newDraft.sending || attachments.recorder.active(newDraft);
+        if (learningMode && draftBusy) return;
         closeConversationMenu();
         const url = new URL(location.href);
         if (url.searchParams.has('conversation')) {
@@ -1718,8 +1721,8 @@ export function initializeChat(chat) {
             window.history.replaceState(window.history.state, '', url);
         }
         saveSelection(closedSelection);
-        if (newDraft.sending || attachments.recorder.active(newDraft)) clearSelection();
-        else selectDraft(project);
+        if (draftBusy) clearSelection();
+        else selectDraft(project, learningMode);
         showPanel('messages', false);
         input.focus({ preventScroll: true });
     }
@@ -2689,6 +2692,8 @@ export function initializeChat(chat) {
         archive: () => { if (!active?.record.archived) chooseLifecycle('archive'); },
         model: () => modelShortcut.click(),
         'oldest-unread': openOldestUnread,
+        'new-conversation': () => openDraft(),
+        'new-conversation-learning-off': () => openDraft(undefined, 'off'),
     });
     const exportConversation = bindConversationExport(chat, () => active && readConversationForExport(endpoint(active), request));
     const closeConversationMenu = bindConversationMenu(chat, {

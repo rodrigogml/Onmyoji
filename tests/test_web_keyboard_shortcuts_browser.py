@@ -27,12 +27,16 @@ def test_keyboard_shortcuts_dialog(tmp_path: Path, monkeypatch) -> None:
             const trigger = 'document.querySelector(".topbar-shortcuts-button")';
             const dialog = 'document.querySelector("#keyboard-shortcuts")';
             const composer = 'document.querySelector("[data-chat-input]")';
+            const menu = 'document.querySelector("#keyboard-navigation")';
+            const section = 'document.querySelector("#portal-view").dataset.portalView';
             const press = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
                 for (const type of ['keyDown', 'keyUp']) {
                     await command('Input.dispatchKeyEvent', {type, key, code, windowsVirtualKeyCode, modifiers});
                 }
             };
 
+            await command('Emulation.setFocusEmulationEnabled', {enabled: true});
+            await command('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
             await command('Page.navigate', {url: base + '/?section=conversas'});
             await waitFor(`${trigger}?.hasAttribute('aria-keyshortcuts') && ${composer}`, 'A topbar ou o chat não carregou.');
             if (!await evaluate(`${trigger}.parentElement.firstElementChild === ${trigger}
@@ -48,8 +52,10 @@ def test_keyboard_shortcuts_dialog(tmp_path: Path, monkeypatch) -> None:
             if (!await evaluate(`${dialog}.querySelector('h3').textContent === 'Geral'
                 && ${dialog}.querySelector('dt').textContent === 'Abrir a ajuda de atalhos'
                 && Array.from(${dialog}.querySelectorAll('[data-shortcut-action="open-help"] kbd'), key => key.textContent).join(' ') === 'Ctrl / Ctrl ?'
-                && ${dialog}.querySelectorAll('h3')[1].textContent === 'Conversas'`)) {
-                throw Error('A seção Geral não lista as duas combinações na mesma ação.');
+                && ${dialog}.querySelectorAll('h3')[1].textContent === 'Conversas'
+                && ${dialog}.querySelectorAll('h3')[2].textContent === 'Navegação'
+                && Array.from(${dialog}.querySelectorAll('.shortcuts-list:last-child kbd'), key => key.textContent).join(' ') === 'Alt G Alt G C Alt G T Alt G N'`)) {
+                throw Error('A ajuda não lista as alternativas de Geral ou as sequências de Navegação.');
             }
             await evaluate('document.activeElement.click()');
             await waitFor(`!${dialog}.open && document.activeElement === ${trigger}`, 'Fechar não devolveu o foco à topbar.');
@@ -73,6 +79,52 @@ def test_keyboard_shortcuts_dialog(tmp_path: Path, monkeypatch) -> None:
             }
             await evaluate("document.getElementById('portal-discard-changes').showModal()");
             if (!await checkIgnored({})) throw Error('O atalho abriu a ajuda por cima de outro diálogo.');
+            await press('g', 'KeyG', 71, 1);
+            if (!await evaluate(`!${menu}.open`)) throw Error('A navegação abriu por cima de outro diálogo.');
+            await press('Escape', 'Escape', 27);
+            const openMenu = async () => {
+                await press('g', 'KeyG', 71, 1);
+                await waitFor(`${menu}.matches(':modal') && document.activeElement.dataset.navigationKey === 'C'`,
+                    'Alt+G não abriu a navegação com foco inicial em Conversas.');
+            };
+            await evaluate(`${composer}.focus()`);
+            await openMenu();
+            const menuBounds = await evaluate(`(() => {
+                const bounds = ${menu}.firstElementChild.getBoundingClientRect();
+                return {width: bounds.width, height: bounds.height, right: innerWidth - bounds.right,
+                    bottom: innerHeight - bounds.bottom, viewportWidth: innerWidth, viewportHeight: innerHeight};
+            })()`);
+            if (menuBounds.width >= menuBounds.viewportWidth / 2 || menuBounds.height >= menuBounds.viewportHeight / 2
+                || menuBounds.right > 32 || menuBounds.bottom > 24) {
+                throw Error('O menu não ficou compacto no canto direito inferior. ' + JSON.stringify(menuBounds));
+            }
+            await press('Escape', 'Escape', 27);
+            await waitFor(`!${menu}.open && document.activeElement === ${composer}`, 'Esc não cancelou e devolveu o foco.');
+            await openMenu();
+            for (const type of ['mousePressed', 'mouseReleased']) {
+                await command('Input.dispatchMouseEvent', {type, x: 100, y: 50, button: 'left', clickCount: 1});
+            }
+            await waitFor(`!${menu}.open && ${section} === 'conversas' && document.activeElement === ${composer}`,
+                'O clique fora não cancelou o menu e devolveu o foco.');
+
+            await openMenu();
+            await press('ArrowUp', 'ArrowUp', 38);
+            await waitFor(`document.activeElement.dataset.navigationKey === 'N'`, 'Seta para cima não selecionou Notas.');
+            await press('ArrowDown', 'ArrowDown', 40);
+            await press('ArrowDown', 'ArrowDown', 40);
+            await waitFor(`document.activeElement.dataset.navigationKey === 'T'`, 'Seta para baixo não selecionou Tarefas.');
+            await press('Enter', 'Enter', 13);
+            await waitFor(`!${menu}.open && ${section} === 'tarefas'`, 'Enter não abriu Tarefas.');
+            await openMenu();
+            await press('n', 'KeyN', 78);
+            await waitFor(`!${menu}.open && ${section} === 'notas'`, 'A letra N não abriu Notas.');
+            await openMenu();
+            await press('c', 'KeyC', 67);
+            await waitFor(`!${menu}.open && ${section} === 'conversas' && !${composer}.value`,
+                'A letra C não abriu Conversas ou vazou para o prompt.');
+            await openMenu();
+            await evaluate(`${menu}.querySelector('[data-navigation-key="T"]').click()`);
+            await waitFor(`!${menu}.open && ${section} === 'tarefas'`, 'O clique na opção não abriu Tarefas.');
         """)
 
 
@@ -85,6 +137,9 @@ def test_chat_shortcuts_work_in_conversation_and_draft(tmp_path: Path, monkeypat
     owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
     (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
     gateway = gateway_for(tmp_path)
+    gateway.learning.queue.configuration.save_memory({"schema_version": 1, "enabled": True, "max_results": 9})
+    wakes = []
+    monkeypatch.setattr(gateway, "_wake_worker", wakes.append)
     install_model_catalog(gateway, monkeypatch)
     monkeypatch.setattr(WebCodexUsage, "public", lambda *_args, **_kwargs: {"status": "unavailable"})
     store = gateway.store
@@ -104,6 +159,7 @@ def test_chat_shortcuts_work_in_conversation_and_draft(tmp_path: Path, monkeypat
                 const title = select('[data-chat-title]');
                 const model = select('[data-chat-model-dialog]');
                 const archive = select('[data-chat-lifecycle-dialog]');
+                const learning = select('[data-chat-learning-open]');
                 const press = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
                     for (const type of ['keyDown', 'keyUp']) {
                         await command('Input.dispatchKeyEvent', {type, key, code, windowsVirtualKeyCode, modifiers});
@@ -157,4 +213,24 @@ def test_chat_shortcuts_work_in_conversation_and_draft(tmp_path: Path, monkeypat
                 await waitFor(`!${select('[data-chat-thread][aria-current="true"] .chat-thread-unread')}`, 'A conversa aberta continuou não lida.');
                 await press('L', 'KeyL', 76, 9);
                 await waitFor(`${title}.textContent === 'Segunda na fila'`, 'O atalho não avançou para a próxima não lida.');
+
+                await press('O', 'KeyO', 79, 9);
+                await waitFor(`${title}.textContent === 'Conversas' && document.activeElement === ${prompt}
+                    && ${learning}.dataset.mode === 'auto'`, 'Alt+Shift+O não abriu o rascunho com o modo herdado.');
+                await press('N', 'KeyN', 78, 9);
+                await waitFor(`document.activeElement === ${prompt} && ${learning}.dataset.mode === 'off'`,
+                    'Alt+Shift+N não desligou o aprendizado do rascunho.');
+                await evaluate(`${prompt}.value = 'Mensagem com aprendizado desligado';
+                    ${prompt}.dispatchEvent(new InputEvent('input', {bubbles:true}))`);
+                await waitFor(`!${select('[data-chat-send]')}.disabled`, 'O rascunho não pôde ser enviado.');
+                await evaluate(`${select('[data-chat-send]')}.click()`);
+                await waitFor(`${select('[data-chat][data-chat-has-conversation]')} && !${prompt}.value && ${learning}.dataset.mode === 'off'`,
+                    'A primeira mensagem não abriu uma conversa com o aprendizado desligado.');
+
+                await press('O', 'KeyO', 79, 9);
+                await waitFor(`${title}.textContent === 'Conversas' && ${learning}.dataset.mode === 'auto'`,
+                    'O modo desligado vazou para o rascunho seguinte.');
             """.replace("__CONVERSATION__", current["id"]))
+            chat, = wakes
+            assert store.learning.policy("chat:" + chat)["mode"] == "off"
+            assert store.next_input(chat, 0)["text"] == "Mensagem com aprendizado desligado"

@@ -1,5 +1,7 @@
 const dialog = document.getElementById('keyboard-shortcuts');
 const trigger = document.querySelector('[data-keyboard-shortcuts-trigger]');
+const navigation = document.getElementById('keyboard-navigation');
+const destinations = [...(navigation?.querySelectorAll('[data-navigation-key]') ?? [])];
 const combinations = new Map();
 const chatShortcuts = new WeakMap();
 
@@ -9,6 +11,26 @@ for (const row of dialog?.querySelectorAll('[data-shortcut-combinations]') ?? []
     if (shortcutAction === 'open-help') trigger.setAttribute('aria-keyshortcuts', shortcutCombinations);
 }
 trigger?.addEventListener('click', () => dialog.showModal());
+
+navigation?.addEventListener('click', (event) => {
+    if (event.target === navigation || event.target.closest('[data-navigation-key]')) navigation.close();
+});
+
+navigation?.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const current = destinations.indexOf(document.activeElement);
+        const next = event.key === 'ArrowDown' ? (current + 1) % destinations.length
+            : (current <= 0 ? destinations.length - 1 : current - 1);
+        event.preventDefault();
+        destinations[next].focus();
+        return;
+    }
+    const destination = destinations.find((link) => link.dataset.navigationKey === event.key.toUpperCase());
+    if (!destination) return;
+    event.preventDefault();
+    if (!event.repeat) destination.click();
+});
 
 export function bindChatShortcuts(chat, input, actions) {
     chatShortcuts.set(chat, { input, actions });
@@ -50,6 +72,11 @@ document.addEventListener('keydown', (event) => {
     if (action === 'open-help' && !event.repeat) {
         event.preventDefault();
         dialog.showModal();
+        return;
+    }
+    if (action === 'open-navigation' && navigation && !event.repeat) {
+        event.preventDefault();
+        navigation.showModal();
         return;
     }
 

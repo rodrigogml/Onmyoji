@@ -418,12 +418,85 @@ svg {
     padding: 0.35rem 0;
 }
 
-.shortcuts-list kbd {
+:is(.shortcuts-list, .keyboard-navigation-panel) kbd {
     display: inline-block;
     padding: 0.1em 0.4em;
     border: 1px solid var(--border-strong);
     border-radius: 0.3rem;
     font-size: 0.875em;
+}
+
+#keyboard-navigation {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0.75rem;
+    padding-right: max(0.75rem, env(safe-area-inset-right));
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    align-items: flex-end;
+    justify-content: flex-end;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+
+#keyboard-navigation::backdrop {
+    background: transparent;
+}
+
+.keyboard-navigation-panel {
+    box-sizing: border-box;
+    width: min(21rem, 100%);
+    max-height: 100%;
+    overflow: auto;
+    padding: 0.75rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.85rem;
+    background: var(--surface);
+    box-shadow: 0 0.5rem 1.75rem var(--popover-shadow);
+}
+
+.keyboard-navigation-panel h2 {
+    margin: 0 0 0.25rem;
+    font-size: 1rem;
+}
+
+.keyboard-navigation-panel p {
+    margin: 0 0 0.625rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+}
+
+.keyboard-navigation-panel ul {
+    display: grid;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.keyboard-navigation-panel a {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.45rem 0.625rem;
+    border-radius: var(--button-radius);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.keyboard-navigation-panel a:is(:focus, :hover) {
+    background: var(--surface-hover);
+}
+
+.keyboard-navigation-panel a span span {
+    display: block;
+    color: var(--muted);
+    font-size: 0.875rem;
 }
 
 .topbar-codex-usage-button [data-topbar-usage-track] {

@@ -469,6 +469,8 @@ export function initializeChat(chat) {
     }
     bindChatShortcuts(chat, input, {
         archive: () => { if (!active?.archived) chooseLifecycle('archive'); },
+        'new-conversation': prepareNewConversation,
+        'new-conversation-learning-off': prepareNewConversation,
     });
 
     function openRename(thread = active) {
