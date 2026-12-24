@@ -1,5 +1,5 @@
 const skillName = /^[A-Za-z0-9][A-Za-z0-9_-]*(?::[A-Za-z0-9][A-Za-z0-9_-]*)*$/;
-const tokenStart = /(?<![\p{L}\p{N}_$/\\.'"-])\$([A-Za-z0-9_:-]*)$/u;
+const tokenStart = /(?<![\p{L}\p{N}_$/\\.'"-])\$((?:[A-Za-z0-9][A-Za-z0-9_-]*:)*[A-Za-z0-9_-]*)$/u;
 const tokenSuffix = /^(?:[A-Za-z0-9_-]|:(?=[A-Za-z0-9]))*/;
 const emptySelection = { text: '', picks: [] };
 const commands = [
@@ -43,7 +43,7 @@ function tokenAt(text, caret) {
 function projectAt(text, caret) {
     if (/^\s*\/(?:goal|memor(?:y|ia))(?:\s|$)/i.test(text)) return null;
     const prefix = text.slice(0, caret);
-    const match = /(?:^|\s)#((?:[^\s#@$\x60][^#@$\x60\r\n]*)?)$/u.exec(prefix);
+    const match = /(?:^|\s)#((?:[\p{L}\p{N}\p{M}_-][\p{L}\p{N}\p{M}\p{Zs}\t_-]*)?)$/u.exec(prefix);
     if (!match || (prefix.match(/(?<!\\)\x60+/g)?.length ?? 0) % 2) return null;
     return { project: true, start: caret - match[1].length - 1,
         end: caret + /^[\p{L}\p{N}\p{M}_-]*/u.exec(text.slice(caret))[0].length, query: match[1] };

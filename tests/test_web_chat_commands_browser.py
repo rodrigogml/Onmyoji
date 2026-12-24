@@ -70,6 +70,13 @@ def test_project_shortcut_routes_only_new_conversations(tmp_path, monkeypatch):
     })()`, 'O menu deve mostrar os projetos ativos, seus ícones e apenas o diretório personalizado.');
     await key('Escape', 27);
     await waitFor(`${menu}.hidden && ${node(input)}.value === 'Rascunho geral\\n#'`, 'Escape alterou o rascunho.');
+    for (const [prefix, punctuation] of [['#', ','], ['#Área de pesquisa', '.'], ['#Área', '!'], ['#Área', '—']]) {
+        await setText(input, prefix);
+        await waitFor(`!${menu}.hidden && ${node(options)}`, `O menu não abriu para ${prefix}.`);
+        await command('Input.insertText', {text: punctuation});
+        await waitFor(`${menu}.hidden && ${node(input)}.value === ${JSON.stringify(prefix + punctuation)}`,
+            `A pontuação ${punctuation} deve fechar o menu e permanecer no rascunho.`);
+    }
     await setText(input, 'Rascunho geral\n#area de pesq');
     await waitFor(`document.querySelectorAll(${JSON.stringify(options)}).length === 1 && ${node(options)}.textContent.includes('Área de pesquisa')`,
         'A busca por nome composto e sem acento falhou.');
@@ -113,6 +120,10 @@ COMMAND_CHECK = COMMAND_ACTIONS + r"""
     const mainOption = `${slashOptions}.length === 1 && ${slashOptions}[0].querySelector('strong').textContent === '/goal'`;
     await setText(input, '/');
     await waitFor(`!${suggestions}.hidden && ${mainOption}`, 'Digitar / deve mostrar só o comando principal.');
+    await command('Input.insertText', {text: '.'});
+    await waitFor(`${suggestions}.hidden && ${node(input)}.value === '/.'`, 'O ponto deve fechar o menu de comandos.');
+    await setText(input, '/');
+    await waitFor(`${mainOption}`, 'Remover o ponto deve voltar ao menu de comandos.');
     if (!await evaluate(`${suggestions}.getBoundingClientRect().width <= innerWidth`)) throw Error('O menu excedeu a largura do celular.');
     await key('Escape', 27);
     await waitFor(`${suggestions}.hidden && ${node(input)}.value === '/' && document.activeElement === ${node(input)}`,
@@ -166,6 +177,14 @@ COMMAND_CHECK = COMMAND_ACTIONS + r"""
     await setText(input, 'Abra /docs/guia');
     if (!await evaluate(`${suggestions}.hidden`)) throw Error('Uma barra no meio do texto abriu o menu.');
 
+    await setText(input, '$:');
+    if (!await evaluate(`${suggestions}.hidden`)) throw Error('Dois-pontos após $ abriu o menu sem um nome.');
+    await setText(input, '$plugin:');
+    if (!await evaluate(`!${suggestions}.hidden`)) throw Error('Dois-pontos deve permitir um prefixo de plugin.');
+    await setText(input, '$revi');
+    await waitFor(`${node('[data-chat-skill-option]')}`, 'O menu de skills não abriu.');
+    await command('Input.insertText', {text: ','});
+    await waitFor(`${suggestions}.hidden && ${node(input)}.value === '$revi,'`, 'A vírgula deve fechar o menu de skills.');
     await setText(input, 'Confira $revi hoje', 'Confira $revi'.length);
     await waitFor(`${node('[data-chat-skill-option]')}?.textContent.includes('revisao')`, 'As skills do Codex não apareceram ao digitar $.');
     await click('[data-chat-skill-option]');

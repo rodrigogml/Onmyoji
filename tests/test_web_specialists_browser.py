@@ -226,7 +226,7 @@ def test_switch_remove_and_restore_specialist_per_conversation(tmp_path, monkeyp
     root = tmp_path / "instancia"
     with execution_panel(root, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
         (root / "configs/onmyoji-system.toml").write_text(
-            'schema_version = 2\n[shikigami]\nidentity = "Ákuma dos Testes"\ninstalled = true\n', encoding="utf-8",
+            'schema_version = 2\n[shikigami]\nidentity = "Ákuma dos Testes, QA"\ninstalled = true\n', encoding="utf-8",
         )
         owner = json.loads((root / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
         catalog = SpecialistCatalog(root)
@@ -278,9 +278,17 @@ def test_switch_remove_and_restore_specialist_per_conversation(tmp_path, monkeyp
     await waitFor(recipient('Segundo especialista'), 'A troca não se manteve após o envio.');
     await send('Terceira etapa', 3);
     await evaluate(input + '.focus()');
-    await command('Input.insertText', {text:'@akuma dos testes'});
-    await waitFor(field('chat-specialist-option="0"') + '?.querySelector("strong").textContent === "Ákuma dos Testes"',
+    const mention = '@akuma dos testes';
+    await command('Input.insertText', {text:mention});
+    const agentOption = field('chat-specialist-option="0"') + '?.querySelector("strong").textContent === "Ákuma dos Testes, QA"';
+    await waitFor(agentOption,
         'O nome configurado não foi encontrado ao digitá-lo sem acento.');
+    await command('Input.insertText', {text:','});
+    await waitFor(field('chat-skill-panel') + '.hidden && ' + input + '.value === ' + JSON.stringify(mention + ','),
+        'A vírgula deve fechar o menu de especialistas mesmo quando consta no nome configurado.');
+    await evaluate(input + '.select()');
+    await command('Input.insertText', {text:mention});
+    await waitFor(agentOption, 'A busca deve voltar ao remover a vírgula.');
     await command('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',windowsVirtualKeyCode:13});
     await waitFor(recipient('Especialistas') + ' && !' + field('chat-draft-files') + '.hasAttribute("aria-busy")',
         'A remoção não foi gravada.');

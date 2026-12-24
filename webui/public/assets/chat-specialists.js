@@ -5,6 +5,7 @@ const matches = (person, query) => fold(person.name + ' ' + person.specialist_id
 const typeName = type => ({production: 'Produção', audit: 'Auditoria'})[type] || type;
 const category = person => person.category || 'Sem categoria';
 const samePerson = (a, b) => a?.specialist_id === b?.specialist_id && a?.specialist_project_id === b?.specialist_project_id;
+const mentionName = /^[\p{L}\p{N}\p{M}\p{Zs}\t_-]*$/u;
 
 export const sameSpecialist = (a, b) => samePerson(a, b) && a?.work_id === b?.work_id;
 
@@ -64,11 +65,12 @@ export function specialistMention(text, caret, agentName = '') {
     if (start < 0 || (start > 0 && !/\s/u.test(prefix[start - 1]))
         || (prefix.match(/(?<!\\)\x60+/g)?.length ?? 0) % 2) return null;
     const query = prefix.slice(start + 1);
+    if (!mentionName.test(query)) return null;
     const name = fold(agentName);
     if (!/^[\p{L}\p{N}\p{M}_-]*$/u.test(query) && !name.startsWith(fold(query))) return null;
     const end = caret + /^[\p{L}\p{N}\p{M}_-]*/u.exec(text.slice(caret))[0].length;
     const nameEnd = start + 1 + agentName.length;
-    const agentEnd = name && end <= nameEnd && name === fold(text.slice(start + 1, nameEnd))
+    const agentEnd = name && mentionName.test(agentName) && end <= nameEnd && name === fold(text.slice(start + 1, nameEnd))
         && !/^[\p{L}\p{N}\p{M}_-]/u.test(text.slice(nameEnd)) ? nameEnd : end;
     return {specialists: true, start, end, agentEnd, query};
 }
