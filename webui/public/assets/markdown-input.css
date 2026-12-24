@@ -1,3 +1,5 @@
+.markdown-input.cm-editor .cm-content { caret-color: var(--text); }
+
 .markdown-input .cm-content:has(> .cm-line:only-child > br:only-child)::before {
     position: absolute;
     content: attr(data-placeholder);

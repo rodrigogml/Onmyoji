@@ -36,10 +36,13 @@ BROWSER_CHECK = r"""
     await ready();
 
     await evaluate(`${input}.focus()`);
+    const visibleCaret = `document.activeElement === ${input}
+        && getComputedStyle(${input}).caretColor === getComputedStyle(${input}).color`;
+    await waitFor(`${visibleCaret} && ${input}.selectionStart === 0`, 'O cursor do prompt vazio deve usar a cor do texto.');
     const type = text => command('Input.insertText', {text});
     await type('# Plano');
     await waitFor(`${input}.querySelector('.skills-md-line-heading-1')?.textContent === 'Plano'
-        && document.activeElement === ${input}`, 'O título não foi formatado no campo ativo.');
+        && ${visibleCaret} && ${input}.selectionStart === '# Plano'.length`, 'O título formatado deve manter o cursor visível no fim.');
     await type('\n\n**forte');
     await waitFor(`${input}.value.endsWith('**forte') && !${input}.querySelector('.skills-md-strong')`, 'A marcação incompleta deve continuar editável.');
     await type('**');
