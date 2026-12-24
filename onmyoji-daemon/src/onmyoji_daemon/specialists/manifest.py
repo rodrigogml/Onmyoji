@@ -63,9 +63,9 @@ class Package:
     profile: bytes
     contracts: dict[str, WorkContract]
 
-    def invocation(self, work_id: str | None) -> SpecialistInvocation:
+    def invocation(self, work_id: str | None, *, structured: bool = False) -> SpecialistInvocation:
         """Sem trabalho, aplica a especialidade ao pedido livre sem adotar um contrato do catálogo."""
-        if work_id is not None and (not isinstance(work_id, str) or work_id not in self.contracts):
+        if (structured or work_id is not None) and (not isinstance(work_id, str) or work_id not in self.contracts):
             raise SpecialistError("specialist_work_unavailable", "Este trabalho não está disponível para o especialista.")
         selection = (
             "Nenhum trabalho do catálogo foi selecionado para esta chamada. "
@@ -82,14 +82,27 @@ class Package:
             "Use o catálogo apenas para leitura, sem mudar a pasta de trabalho do projeto ou as permissões. "
             "Se faltar um recurso indispensável, informe o impedimento antes de executar a etapa afetada. "
         )
-        if work_id is None:
+        contract = self.contracts[work_id] if work_id is not None else None
+        if structured:
+            instructions += (
+                "Execute somente o trabalho indicado com o objeto JSON recebido como mensagem. "
+                "Responda com um único objeto JSON no formato do esquema de saída, sem Markdown. "
+                "Use summary para o resumo e result para o estado e os dados da execução. "
+                "Quando precisar de uma decisão ou aprovação, use needs_creator e message_to_creator "
+                "se previstos no esquema. Não infira uma aprovação de uma entrada incompleta. "
+                "Para completed, use apenas o outcome e as chaves de outputs declarados para este trabalho.\n"
+                f"Outcomes: {json.dumps(dict(contract.outcomes), ensure_ascii=False)}\n"
+                f"Outputs: {json.dumps(dict(contract.outputs), ensure_ascii=False)}\n"
+                f"Esquema de entrada: {contract.input_schema.decode('utf-8')}\n"
+                f"Esquema de saída: {contract.output_schema.decode('utf-8')}"
+            )
+        elif work_id is None:
             instructions += "Converse em linguagem natural e respeite o formato de entrega do canal."
         else:
             instructions += (
                 "O trabalho é em linguagem natural. Comunique o estado e o resultado conforme o trabalho, "
                 "respeitando o formato de entrega do canal, sem impor o esquema de saída estruturada do BigHeads."
             )
-        contract = self.contracts[work_id] if work_id is not None else None
         return SpecialistInvocation(self.card["specialist_id"], work_id, self.card["name"], self.card["version"],
                                     self.card["revision"], instructions, contract)
 

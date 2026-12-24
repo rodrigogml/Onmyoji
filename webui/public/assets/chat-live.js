@@ -8,6 +8,7 @@ import { bindLearning } from './chat-learning.js';
 import { bindPlanningQuestions } from './chat-planning.js';
 import { bindChatSkills } from './chat-skills.js';
 import { afterSpecialistSend, bindChatSpecialists, sameSpecialist, specialistFields, specialistName, updateSpecialistPrompt } from './chat-specialists.js';
+import { participants, renderInteraction } from './chat-specialist-interactions.js';
 import { bindChatProjects } from './chat-projects.js';
 import { bindChatBrowser } from './browser-viewer.js';
 import { bindThreadSwipe } from './chat-swipe.js';
@@ -304,6 +305,7 @@ export function initializeChat(chat) {
         profilesChanged() {
             if (!active) return;
             for (const entry of active.messageNodes.values()) {
+                if (entry.item?.interaction) specialists.avatar(entry.node, participants(entry.item.interaction)[0]);
                 if (!entry.item?.specialist) continue;
                 specialists.author(entry, entry.item);
                 if (entry.comments) specialists.activity(entry.comments.node, entry.item.specialist);
@@ -407,7 +409,7 @@ export function initializeChat(chat) {
         thread.record = record;
         if (activityChanged) {
             const activityEnabled = visibleActivityKinds(record).length > 0;
-            thread.reloadComments = activityEnabled && thread.messages.size > 0;
+            thread.reloadVisible = activityEnabled && thread.messages.size > 0;
             if (!activityEnabled) {
                 for (const message of thread.messages.values()) {
                     delete message.activity;
@@ -935,9 +937,18 @@ export function initializeChat(chat) {
         let previousTime = null;
         for (const item of items) {
             if (isQueuedMessage(item) || item.queue_removed) continue;
-            if (item.role === 'model_change') {
+            if (item.role === 'model_change' || item.role === 'specialist_interaction') {
                 let entry = thread.messageNodes.get(item.id);
-                if (!entry) {
+                if (item.role === 'specialist_interaction' && entry?.item !== item) {
+                    const node = clone('[data-chat-interaction-template]');
+                    node.dataset.chatSequence = item.sequence;
+                    node.dataset.chatMessage = item.id;
+                    setTime(node.querySelector('[data-chat-message-time]'), item.created_at);
+                    renderInteraction(node, item.interaction, chat.dataset.chatAgent, Boolean(thread.record.project_id));
+                    specialists.avatar(node, participants(item.interaction)[0]);
+                    entry = { node, turn: node, item };
+                    thread.messageNodes.set(item.id, entry);
+                } else if (!entry) {
                     const node = document.createElement('p');
                     node.className = 'chat-model-change';
                     node.dataset.chatSequence = item.sequence;
@@ -1112,7 +1123,8 @@ export function initializeChat(chat) {
 
     function validMessage(message) {
         return message && typeof message.id === 'string' && typeof message.text === 'string'
-            && Number.isSafeInteger(message.sequence) && ['user', 'assistant', 'model_change'].includes(message.role);
+            && Number.isSafeInteger(message.sequence) && (['user', 'assistant', 'model_change'].includes(message.role)
+                || (message.role === 'specialist_interaction' && Boolean(message.interaction?.payload)));
     }
 
     async function loadEarlierComments(thread, messageId, before) {
@@ -1164,6 +1176,7 @@ export function initializeChat(chat) {
             && previous?.queue_revision === message.queue_revision && previous?.queue_routing === message.queue_routing
             && previous?.intermediate === message.intermediate && previous?.media_final_id === message.media_final_id
             && !blocksChanged(previous?.blocks, message.blocks)
+            && !blocksChanged(previous?.interaction, message.interaction)
             && !attachmentsChanged && !commentsChanged && sameTelemetry(previous?.turn_details, message.turn_details)) return false;
         thread.messages.set(message.id, message);
         if (attachmentsChanged) attachments.refreshDirectory(thread);
@@ -1289,8 +1302,8 @@ export function initializeChat(chat) {
         const current = () => !thread.deleted && thread.historyRequest === operation;
         if (thread === active && !background) syncHistoryControls();
         try {
-            if (thread.reloadComments && !opening) {
-                await reloadVisibleComments(thread, current);
+            if (thread.reloadVisible && !opening) {
+                await reloadVisibleHistory(thread, current);
                 if (!current()) return;
             }
             let anchor = jumpToEnd || !opening ? null : savedAnchor(thread);
@@ -1305,11 +1318,17 @@ export function initializeChat(chat) {
                 page = (opening ? thread.prefetched : null)
                     ?? await request(historyPageUrl(thread, opening ? '' : `&after=${thread.nextCursor}`, limit));
             }
-            if (!current()) return;
+            if (!current() || resetProtectedHistory(thread, page)) return;
             thread.prefetched = null;
+            if (thread.turnControl?.state === 'waiting_for_user' && page.turn_control?.state !== 'waiting_for_user') {
+                // Uma resposta ou parada em outra aba altera uma pergunta já visível.
+                thread.reloadVisible = true;
+                await reloadVisibleHistory(thread, current);
+                if (!current()) return;
+            }
             if (opening || !thread.failedHistoryEdge) thread.historyFailure = '';
             thread.recheckLifecycle = false;
-            thread.reloadComments = false;
+            thread.reloadVisible = false;
             if (!opening && awayFromEnd()) {
                 if (Object.hasOwn(page, 'context_usage')) thread.contextUsage = page.context_usage;
                 if (page.conversation?.id === thread.id) register(page.conversation);
@@ -1351,8 +1370,28 @@ export function initializeChat(chat) {
         }
     }
 
-    // O cursor de mensagens novas não inclui turnos já concluídos quando a preferência é reativada.
-    async function reloadVisibleComments(thread, current) {
+    // O cursor incremental não repete dados antigos. Retire a projeção anterior antes de buscar a nova.
+    function resetProtectedHistory(thread, page) {
+        if (!page.interaction_protection) return false;
+        const previous = thread.interactionProtection;
+        thread.interactionProtection = page.interaction_protection;
+        if (!previous || previous === thread.interactionProtection) return false;
+        if (thread === active) {
+            saveAnchor();
+            const dialog = chat.querySelector('[data-chat-mcp-dialog]');
+            dialog.close();
+            dialog.querySelector('[data-chat-mcp-body]').replaceChildren();
+        }
+        clearHistoryWindow(thread);
+        if (thread === active) {
+            renderHistory(thread, 'preserve');
+            void refreshHistory(thread);
+        }
+        return true;
+    }
+
+    // Novos comentários e alterações nas perguntas podem pertencer a turnos anteriores ao cursor.
+    async function reloadVisibleHistory(thread, current) {
         let first = Infinity;
         let last = 0;
         for (const message of thread.messages.values()) {
@@ -1360,9 +1399,9 @@ export function initializeChat(chat) {
             last = Math.max(last, message.sequence);
         }
         let cursor = first - 1;
-        while (!thread.deleted && thread.reloadComments && cursor < last) {
+        while (!thread.deleted && thread.reloadVisible && cursor < last) {
             const page = await request(`${endpoint(thread)}?after=${cursor}`);
-            if (!thread.reloadComments || !current()) return;
+            if (!thread.reloadVisible || !current() || resetProtectedHistory(thread, page)) return;
             if (page.conversation?.id === thread.id) register(page.conversation);
             let changed = false;
             for (const message of page.messages) {
@@ -1372,11 +1411,12 @@ export function initializeChat(chat) {
             if (page.next_cursor <= cursor) break;
             cursor = page.next_cursor;
         }
-        thread.reloadComments = false;
+        thread.reloadVisible = false;
     }
 
     function clearHistoryWindow(thread) {
         thread.historyRequest = null;
+        thread.interactionProtection = null;
         thread.turnControl = null;
         thread.queuedMessage = null;
         thread.queuedItems = null;
@@ -1421,7 +1461,7 @@ export function initializeChat(chat) {
         syncHistoryControls();
         try {
             const page = await request(historyPageUrl(thread, before ? `&before=${cursor}` : `&after=${cursor}`));
-            if (thread.historyRequest !== operation || thread.deleted) return;
+            if (thread.historyRequest !== operation || thread.deleted || resetProtectedHistory(thread, page)) return;
             if (!preservesHistoryAnchor(thread, page, direction)) return;
             applyHistoryPage(thread, page, direction);
             thread.failedHistoryEdge = null;
@@ -1834,7 +1874,7 @@ export function initializeChat(chat) {
             syncControls();
             renderCatalogue();
         }
-        if (thread.reloadComments || 'model' in fields || 'reasoning_effort' in fields || 'service_tier' in fields) {
+        if (thread.reloadVisible || 'model' in fields || 'reasoning_effort' in fields || 'service_tier' in fields) {
             thread.pollAfter = 0;
             void refreshHistory(thread, { retrying: true });
         }

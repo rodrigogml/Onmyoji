@@ -80,24 +80,28 @@ export function bindTurnControls(chat, { active, request, conversationEndpoint, 
         const busy = thread?.turnRequest;
         const stopping = busy === 'stop' || control?.state === 'stopping';
         const uncertain = control?.state === 'uncertain';
+        const waiting = control?.state === 'waiting_for_user';
         const writable = thread && !thread.record.sync_pending;
         const restoreFocus = stop.matches(':focus-visible') || resume.matches(':focus-visible');
         stop.hidden = !writable || !control || uncertain;
-        stop.disabled = Boolean(busy) || control?.state !== 'running';
+        stop.disabled = Boolean(busy) || (!waiting && control?.state !== 'running');
         stop.setAttribute('aria-busy', String(stopping));
         paused.hidden = !writable || !thread.queuePaused;
         const unavailable = thread?.queuedItems?.find(item => item.specialist_error) ?? (thread?.queuedMessage?.specialist_error && thread.queuedMessage);
-        const notice = busy === 'resume-queue' ? 'Retomando fila…'
+        const notice = waiting ? 'Fila pausada até você responder à pergunta no chat.'
+            : busy === 'resume-queue' ? 'Retomando fila…'
             : unavailable?.specialist_error === 'specialist_session_failure'
             ? 'Falha ao preparar a sessão. A mensagem continua na fila.' : unavailable
             ? (unavailable.specialist ? specialistName(unavailable.specialist, Boolean(thread.record.project_id)) : 'Especialista') + ' indisponível. Edite ou descarte a mensagem.' : 'Fila pausada';
         const resumeText = unavailable ? 'Tentar novamente' : 'Retomar fila';
         if (resume.textContent !== resumeText) resume.textContent = resumeText;
         if (pauseStatus.textContent !== notice) pauseStatus.textContent = notice;
-        resume.disabled = Boolean(busy || stopping || uncertain || thread?.sending || thread?.queueAction || thread?.recoveringDraft);
+        resume.hidden = waiting;
+        resume.disabled = Boolean(waiting || busy || stopping || uncertain || thread?.sending || thread?.queueAction || thread?.recoveringDraft);
         if (restoreFocus && document.activeElement === document.body && writable) input.focus({ preventScroll: true });
         renderItems(thread);
         if (stopping) return 'Interrompendo…';
+        if (waiting) return 'Aguardando resposta';
         if (uncertain) return control.interrupt_requested ? 'Verificando interrupção…' : 'Resultado incerto';
         if (control?.state === 'running') return 'Executando…';
         return '';
@@ -118,6 +122,7 @@ export function bindTurnControls(chat, { active, request, conversationEndpoint, 
         try {
             const result = await request(path, body, 'POST', { timeoutMs: 12000 });
             if (thread.deleted || active() !== thread) return;
+            if (stopping && control.state === 'waiting_for_user') thread.reloadVisible = true;
             snapshot(thread, result);
         } catch (error) {
             const changed = error.code === 'turn_changed' || error.code === 'queue_changed';

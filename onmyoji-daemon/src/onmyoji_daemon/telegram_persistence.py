@@ -33,14 +33,20 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 43
+SCHEMA_VERSION = 44
 
 # Uma ação explícita de meta tem sua própria retomada e não consome a fila pausada.
 _QUEUE_READY = """NOT EXISTS (
     SELECT 1 FROM web_queue_pauses p WHERE p.gateway_id=i.chat_id AND p.generation=i.generation
+    AND NOT EXISTS (SELECT 1 FROM web_delegation_roots d WHERE d.reply_inbox=i.id AND d.state='answered'
+                    AND json_type(i.turn_context,'$.specialist_error') IS NULL
+                    AND json_type(i.turn_context,'$.web_resume') IS NULL)
     AND NOT (i.origin='web' AND json_extract(i.turn_context,'$.web_goal_pause') IS p.revision
         AND (json_type(i.turn_context,'$.web_goal') IS 'object'
              OR json_type(i.turn_context,'$.web_goal_continuation') IS 'true'))
+) AND NOT EXISTS (
+    SELECT 1 FROM web_delegation_roots d WHERE d.gateway_id=i.chat_id AND d.generation=i.generation
+    AND d.state IN ('waiting','answered') AND d.reply_inbox IS NOT i.id
 )"""
 NONTERMINAL = ("starting", "active", "interrupting", "reconciling", "uncertain")
 CONFIRMED_TERMINAL = ("completed", "completed_silent", "failed", "interrupted")
@@ -300,6 +306,14 @@ class GatewayStore:
             if version <= 42:
                 migrate_project_icon_collection(self.db, max_icon=207)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (43,?)", (time.time(),))
+
+            if version <= 43:
+                from .specialists.delegation import migrate_web_delegations
+                from .web_conversations.interactions import migrate_web_interactions
+
+                migrate_web_interactions(self.db)
+                migrate_web_delegations(self.db)
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (44,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}
@@ -574,7 +588,11 @@ class GatewayStore:
                       and self.db.execute("""SELECT 1 FROM gateway_checkpoints
                           WHERE key=? AND json_extract(value,'$.generation')=?""",
                           ("web_goal:" + conversation, generation)).fetchone())
-        if not continuing:
+        decision = origin == "web" and context.get("web_delegation")
+        if decision and not self.db.execute("""SELECT 1 FROM web_delegation_roots WHERE root=?
+                AND gateway_id=? AND generation=? AND state='waiting'""", (decision, conversation, generation)).fetchone():
+            raise GatewayPersistenceError("A espera pela decisão foi encerrada.")
+        if not continuing and not decision:
             if self.queue_limits is not None:
                 limit, global_limit = self.queue_limits()
             count = self.db.execute("SELECT COUNT(*) FROM inbox_items WHERE chat_id=? AND generation=? AND state IN ('pending','running','accepted','uncertain','uncertain_legacy')", (conversation, generation)).fetchone()[0]
@@ -585,6 +603,9 @@ class GatewayStore:
                 raise GatewayPersistenceError("A fila global atingiu o limite configurado.")
         sequence = self.db.execute("SELECT COALESCE(MAX(sequence),0)+1 FROM inbox_items WHERE chat_id=?", (conversation,)).fetchone()[0]
         identifier = secrets.token_urlsafe(18)
+        if decision:
+            self.db.execute("UPDATE web_delegation_roots SET state='answered',reply_inbox=? WHERE root=?",
+                            (identifier, decision))
         self.db.execute("INSERT INTO inbox_items(id,chat_id,generation,text,attachment_ids,turn_context,structured_content,state,created_at,source_key,sequence,route) VALUES (?,?,?,?,?,?,?,'pending',?,?,?,?)", (identifier, conversation, generation, text, json.dumps(attachments), json.dumps(context, ensure_ascii=False), json.dumps(structured_content or {}, ensure_ascii=False, allow_nan=False), time.time(), source, sequence, route))
         previous = self.db.execute("SELECT value FROM gateway_checkpoints WHERE key='global_sequence'").fetchone()
         maximum = self.db.execute("SELECT COALESCE(MAX(global_sequence),0) FROM inbox_items").fetchone()[0]
@@ -794,6 +815,8 @@ class GatewayStore:
                             (identifier, conversation, generation, now, now + timeout if timeout is not None else None))
             self.db.execute("""UPDATE inbox_items SET state='running',execution_id=?,
                 route=CASE WHEN origin='web' AND route='steer' THEN 'queue' ELSE route END WHERE id=? AND state='pending'""", (identifier, inbox))
+            self.db.execute("""UPDATE web_delegation_roots SET execution=?,state='running'
+                            WHERE reply_inbox=? AND state='answered'""", (identifier, inbox))
             self.web.position_input(inbox)
         return identifier
 

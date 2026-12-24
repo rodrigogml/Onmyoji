@@ -64,6 +64,21 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
     await waitFor(spec('status') + '?.textContent.includes("desabilitados")', 'Falha ao consultar a configuração inicial.');
     if (!await evaluate(node('[data-specialists-settings]') + '.textContent.includes("Catálogo de Especialistas")'))
         throw Error('Título do catálogo incorreto.');
+    const settings = node('[data-specialists-settings]');
+    const depth = node('[name=max_depth]');
+    const calls = node('[name=max_calls]');
+    const protection = node('[name=protection]');
+    if (!await evaluate(`${depth}.value === '3' && ${calls}.value === '16' && ${protection}.value === 'off'
+        && ${spec('protection-help')}.textContent.includes('senhas') && ${settings}.scrollWidth <= ${settings}.clientWidth + 1`))
+        throw Error('Limites iniciais, aviso de exposição ou largura da tela incorretos.');
+    await set(depth, '0');
+    await set(calls, '1001');
+    if (await evaluate(`${depth}.checkValidity() || ${calls}.checkValidity()`)) throw Error('Limites inválidos foram aceitos.');
+    await set(depth, '4');
+    await set(calls, '20');
+    await set(protection, 'sensitive');
+    if (!await evaluate(spec('protection-help') + '.textContent.includes("texto livre")'))
+        throw Error('O aviso não acompanha a proteção.');
     await click(node('[name=enabled]'));
     await set(node('#specialist-source'), __ROOT__);
     await click(spec('browse'));
@@ -72,9 +87,13 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
     await click(spec('add'));
     await click(spec('validate'));
     await waitFor(spec('totals') + '.textContent.startsWith("1 especialista")', 'A verificação perdeu a categoria.');
+    if (!await evaluate(spec('problems') + '.textContent.includes("Somente uso manual")'))
+        throw Error('O diagnóstico deve informar o trabalho sem contrato de saída suficiente.');
     await waitFor(spec('status') + '.textContent.includes("Salve as configurações")', 'A verificação sugeriu uma ativação ainda pendente.');
     await click(node('[data-specialists-settings] button[type=submit]'));
     await waitFor(spec('status') + '.textContent.includes("habilitado")', 'Não foi possível salvar.');
+    if (!await evaluate(`${depth}.value === '4' && ${calls}.value === '20' && ${protection}.value === 'sensitive'`))
+        throw Error('Os limites de delegação ou a proteção não foram salvos.');
     await click(node('[data-settings-drawer] a[href="?section=conversas"]'));
     const input = node('[data-chat-input]');
     await waitFor(spec('open') + '?.matches(":enabled:not([hidden])") && !' + input + '.readOnly', 'Botão indisponível.');

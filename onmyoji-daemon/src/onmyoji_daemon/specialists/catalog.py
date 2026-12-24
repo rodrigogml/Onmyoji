@@ -15,17 +15,25 @@ from .manifest import Package, SLUG, SpecialistError, SpecialistInvocation
 
 
 _PUBLICATION = Lock()
+_DELEGATION = {"max_depth": 3, "max_calls": 16, "protection": "off"}
 
 
-def _preferences(data: dict) -> tuple[bool, list[str]]:
-    if not isinstance(data, dict) or data.keys() - {"enabled", "roots", "revision"}:
+def _preferences(data: dict) -> tuple[bool, list[str], dict]:
+    if not isinstance(data, dict) or data.keys() - {"enabled", "roots", "revision", *_DELEGATION}:
         raise SpecialistError("invalid_request", "Configuração de especialistas inválida.")
     enabled, roots = data.get("enabled"), data.get("roots")
     if type(enabled) is not bool or not isinstance(roots, list) or len(roots) > 32 or any(
             not isinstance(value, str) or not value.strip() or not value.isprintable() or len(value) > 4096
             for value in roots):
         raise SpecialistError("invalid_request", "Informe a ativação e até 32 pastas de especialistas.")
-    return enabled, list(dict.fromkeys(roots))
+    depth, calls = data.get("max_depth", 3), data.get("max_calls", 16)
+    if type(depth) is not int or not 1 <= depth <= 32:
+        raise SpecialistError("invalid_request", "Informe uma profundidade de 1 a 32 níveis.")
+    if type(calls) is not int or not 1 <= calls <= 1000:
+        raise SpecialistError("invalid_request", "Informe de 1 a 1000 chamadas por pedido.")
+    if data.get("protection", "off") not in ("off", "sensitive", "hidden"):
+        raise SpecialistError("invalid_request", "Escolha um nível de proteção das interações.")
+    return enabled, list(dict.fromkeys(roots)), {key: data[key] for key in _DELEGATION if key in data}
 
 
 class SpecialistCatalog:
@@ -35,30 +43,38 @@ class SpecialistCatalog:
         self.root = Path(root).resolve()
         self.path = specialists_path(self.root)
 
-    def _read(self) -> tuple[bool, list[str], str]:
+    def _read(self) -> tuple[bool, list[str], str, dict]:
         try:
             if self.path.is_symlink() or self.path.resolve() != self.path:
                 raise ValueError
             try:
                 document = self.path.read_bytes()
             except FileNotFoundError:
-                return False, [], sha256(b"").hexdigest()
+                return False, [], sha256(b"").hexdigest(), {}
             fields = tomllib.loads(document.decode("utf-8"))
-            if fields.pop("schema_version", None) != 1 or fields.keys() != {"enabled", "roots"}:
+            if fields.pop("schema_version", None) != 1 or "revision" in fields:
                 raise ValueError
-            enabled, roots = _preferences(fields)
-            return enabled, roots, sha256(document).hexdigest()
+            enabled, roots, delegation = _preferences(fields)
+            return enabled, roots, sha256(document).hexdigest(), delegation
         except (OSError, RuntimeError, ValueError) as error:
             raise SpecialistError("invalid_specialist_settings", "Verifique a configuração de especialistas do Gateway.") from error
 
-    def _report(self, enabled: bool, roots: list[str], revision: str) -> dict:
+    def _report(self, enabled: bool, roots: list[str], revision: str, delegation: dict) -> dict:
+        from .contracts import manual_diagnostics
+
         packages, diagnostics = discover(self.root, roots)
-        return {"enabled": enabled, "roots": roots, "revision": revision, "diagnostics": diagnostics,
+        diagnostics.extend(manual_diagnostics(packages))
+        return {"enabled": enabled, "roots": roots, "revision": revision, **_DELEGATION, **delegation,
+                "diagnostics": diagnostics,
                 "specialist_count": len(packages), "work_count": sum(len(p.card["works"]) for p in packages.values())}
 
     def enabled(self) -> bool:
         """Informa a ativação sem percorrer as pastas nem ler os pacotes."""
         return self._read()[0]
+
+    def delegation_settings(self) -> dict:
+        """Lê os limites e a proteção vigentes, inclusive em instalações anteriores à delegação."""
+        return {**_DELEGATION, **self._read()[3]}
 
     def settings(self) -> dict:
         return self._report(*self._read())
@@ -67,26 +83,28 @@ class SpecialistCatalog:
         """Simula a descoberta sem habilitar o catálogo ou gravar preferências."""
         if not isinstance(data, dict):
             raise SpecialistError("invalid_request", "Configuração de especialistas inválida.")
-        enabled, roots = _preferences({"enabled": False, **data})
-        return self._report(enabled, roots, self._read()[2])
+        enabled, roots, changes = _preferences({"enabled": False, **data})
+        _, _, revision, previous = self._read()
+        return self._report(enabled, roots, revision, {**previous, **changes})
 
     def save(self, data: dict) -> dict:
-        enabled, roots = _preferences(data)
+        enabled, roots, changes = _preferences(data)
         with _PUBLICATION:
-            _, previous, revision = self._read()
+            _, previous, revision, delegation = self._read()
             if data.get("revision") != revision:
-                raise SpecialistError("revision_conflict", "As pastas mudaram em outra sessão. Recarregue a configuração.")
+                raise SpecialistError("revision_conflict", "As preferências mudaram em outra sessão. Recarregue a configuração.")
             directories = CatalogDirectories(self.root)
             # A desativação deve continuar disponível mesmo quando uma origem salva saiu do ar.
             sources = [Path(item) if not enabled and item in previous else directories.root(item) for item in roots]
             roots = [str(path) for path in dict.fromkeys(sources)]
-            document = {"schema_version": 1, "enabled": enabled, "roots": roots}
+            delegation.update(changes)
+            document = {"schema_version": 1, "enabled": enabled, "roots": roots, **delegation}
             text = "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in document.items())
             try:
                 publish_configuration(self.root, self.path, text)
             except (OSError, ValueError) as error:
                 raise SpecialistError("specialist_settings_unavailable", "Não foi possível salvar as preferências.") from error
-        return self._report(enabled, roots, sha256(text.encode("utf-8")).hexdigest())
+        return self._report(enabled, roots, sha256(text.encode("utf-8")).hexdigest(), delegation)
 
     def browse(self, data: dict) -> dict:
         return CatalogDirectories(self.root).browse(data)
@@ -110,8 +128,11 @@ class SpecialistCatalog:
 
     def inspect_project(self, workspace: Path, folder: str) -> dict:
         """Verifica apenas os pacotes do formulário, mesmo se o controle geral estiver desligado."""
+        from .contracts import manual_diagnostics
+
         directory = self.project_root(workspace, folder)
         packages, diagnostics = discover(self.root, [str(directory)])
+        diagnostics.extend(manual_diagnostics(packages))
         specialists = [{"name": package.card["name"], "specialist_id": identifier,
                         "category": package.card["category"] or "Sem categoria"}
                        for identifier, package in packages.items()]
@@ -127,11 +148,11 @@ class SpecialistCatalog:
         directory = self.project_root(project["workspace"], project["specialists_folder"])
         return discover(self.root, [str(directory)], target)[0]
 
-    def list(self, project: dict | None = None) -> dict:
+    def available(self, project: dict | None = None) -> tuple[bool, list[tuple[str, Package]]]:
         """Combina origens independentes. A mesma pasta física conserva a identidade global."""
-        enabled, roots, _ = self._read()
+        enabled, roots, _, _ = self._read()
         packages, _ = discover(self.root, roots) if enabled else ({}, [])
-        cards = [p.card for p in packages.values()]
+        available = [("global", p) for p in packages.values()]
         if enabled and project:
             try:
                 local = self._project_packages(project)
@@ -141,15 +162,21 @@ class SpecialistCatalog:
             for identifier, package in local.items():
                 other = packages.get(identifier)
                 if other is None or other.directory != package.directory:
-                    cards.append({**package.card, "specialist_project_id": project["id"]})
-        cards.sort(key=lambda c: (c["name"].casefold(), c["specialist_id"]))
+                    available.append((project["id"], package))
+        available.sort(key=lambda item: (item[1].card["name"].casefold(), item[1].card["specialist_id"]))
+        return enabled, available
+
+    def list(self, project: dict | None = None) -> dict:
+        enabled, available = self.available(project)
+        cards = [p.card if source == "global" else {**p.card, "specialist_project_id": source}
+                 for source, p in available]
         return {"enabled": enabled, "specialists": cards}
 
     def refresh(self) -> dict:
         return self.list()
 
     def _package(self, specialist_id: str, project: dict | None, *, portrait=False) -> Package:
-        enabled, roots, _ = self._read()
+        enabled, roots, _, _ = self._read()
         if enabled and isinstance(specialist_id, str) and SLUG.fullmatch(specialist_id):
             target = specialist_id if portrait else None
             if project is None:

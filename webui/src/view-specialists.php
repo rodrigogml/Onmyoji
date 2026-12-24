@@ -25,6 +25,31 @@ declare(strict_types=1);
                 </div>
             </div>
         <?php }); ?>
+        <?php $renderContentPanel('specialist-delegation', 'layers', 'Chamadas entre especialistas', static function (): void { ?>
+            <div class="form-fields">
+                <label class="form-field">
+                    <span>Níveis de delegação</span>
+                    <input name="max_depth" type="number" min="1" max="32" required>
+                    <small class="form-field-hint">De 1 a 32. A primeira chamada do participante principal conta como nível 1.</small>
+                </label>
+                <label class="form-field">
+                    <span>Chamadas por pedido</span>
+                    <input name="max_calls" type="number" min="1" max="1000" required>
+                    <small class="form-field-hint">De 1 a 1.000. O limite inclui todos os níveis e as continuações do trabalho.</small>
+                </label>
+                <label class="form-field">
+                    <span>Proteção das interações</span>
+                    <select name="protection" aria-describedby="specialist-protection-help">
+                        <option value="off">Desligada</option>
+                        <option value="sensitive">Ocultar dados sensíveis</option>
+                        <option value="hidden">Ocultar todos os valores</option>
+                    </select>
+                </label>
+                <p>Com os especialistas habilitados, o Shikigami e os próprios especialistas podem solicitar trabalhos automaticamente. Cada chamada renova o prazo de execução.</p>
+                <p>A proteção vale para todo o histórico e para novas exportações em Markdown. Os dados originais ficam preservados. Arquivos já baixados permanecem iguais.</p>
+                <p id="specialist-protection-help" class="execution-warning" role="status" data-specialist-protection-help></p>
+            </div>
+        <?php }); ?>
         <?php $renderContentPanel('specialist-catalog', 'agent', 'Diagnóstico do catálogo global', static function (): void { ?>
             <div class="specialist-fields">
                 <strong data-specialist-totals></strong>

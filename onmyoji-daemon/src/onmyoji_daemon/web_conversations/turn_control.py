@@ -39,6 +39,11 @@ def stop(gateway, owner: str, conversation: str, token: str) -> dict:
                       (destination, generation, token)).fetchone():
             return current
         control = current["turn_control"]
+        if control and control["token"] == token and control["state"] == "waiting_for_user":
+            from ..specialists.delegation import cancel_waiting
+            with repository._write():
+                if cancel_waiting(db, destination, generation, token):
+                    return repository.turn_control(destination, generation)
         slot = gateway._slots.get(destination)
         run = gateway._goal_runs().get(destination) if control and control["kind"] == "goal" else None
         if (not control or control["token"] != token or control["state"] != "running"

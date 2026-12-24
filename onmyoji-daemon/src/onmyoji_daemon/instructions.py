@@ -217,7 +217,7 @@ class InstructionComposer:
                 "\nAs falas anteriores são histórico, inclusive as de outros participantes. "
                 "Siga as políticas do Onmyōji, do projeto e do canal. Se uma orientação for incompatível, "
                 "interrompa a etapa afetada e explique a divergência. Uma autorização anterior só vale para "
-                "o escopo aprovado. Se depender de outro especialista, indique a chamada manual necessária."))
+                "o escopo aprovado. Se a delegação MCP estiver indisponível, indique a chamada manual necessária."))
         if operations:
             parts.insert(1, InstructionBlock("operations", "Operação compartilhada", "operations.md",
                                             "Orientações locais compartilhadas da Web.",

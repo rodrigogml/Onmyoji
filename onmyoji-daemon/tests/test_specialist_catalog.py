@@ -154,7 +154,7 @@ def test_only_two_levels_package_boundary_collisions_and_independent_errors(tmp_
     catalog = SpecialistCatalog(tmp_path / "instance")
     report = _publish(catalog, source)
     assert sorted(item["code"] for item in report["diagnostics"]) == [
-        "duplicate_specialist", "duplicate_specialist", "invalid_package"]
+        "duplicate_specialist", "duplicate_specialist", "invalid_package", "manual_only", "manual_only"]
     assert {item["specialist_id"] for item in catalog.list()["specialists"]} == {"direct-real", "hidden"}
     assert catalog.detail("direct-real")["category"] == ""
     with pytest.raises(SpecialistError):
@@ -220,8 +220,11 @@ def test_project_only_catalog_and_general_switch(tmp_path):
     _package(folder / "editor")
     project = {"id": "p" * 16, "workspace": str(workspace), "specialists_folder": "team/specialists"}
     catalog = SpecialistCatalog(tmp_path / "instance")
-    assert catalog.inspect_project(workspace, "team/specialists") == {
-        "specialist_count": 2, "work_count": 2, "categories": ["Arquitetura", "Sem categoria"], "diagnostics": [],
+    report = catalog.inspect_project(workspace, "team/specialists")
+    manual = report.pop("diagnostics")
+    assert {item["path"] for item in manual if item["code"] == "manual_only"} == {str(directory), str(folder / "editor")}
+    assert report == {
+        "specialist_count": 2, "work_count": 2, "categories": ["Arquitetura", "Sem categoria"],
         "specialists": [{"name": "Revisão técnica", "specialist_id": "review", "category": "Arquitetura"},
                         {"name": "Revisão técnica", "specialist_id": "editor", "category": "Sem categoria"}]}
     assert catalog.list(project) == {"enabled": False, "specialists": []}
@@ -274,3 +277,29 @@ def test_corrupt_preferences_fail_closed(tmp_path):
     with pytest.raises(SpecialistError) as failure:
         catalog.list()
     assert failure.value.code == "invalid_specialist_settings"
+
+
+def test_non_table_work_is_an_invalid_package(tmp_path):
+    package = _package(tmp_path / "catalog" / "reviewer")
+    catalog = SpecialistCatalog(tmp_path / "instance")
+    manifest = package / "specialist.toml"
+    original = manifest.read_text(encoding="utf-8")
+    manifest.write_text('works = [1]\n' + original.replace("[[works]]", "[[other]]")
+                        .replace("[[works.outcomes]]", "[[other.outcomes]]"), encoding="utf-8")
+    assert catalog.validate({"roots": [str(package.parent)]})["diagnostics"][0]["code"] == "invalid_package"
+
+
+def test_non_square_profile_is_an_invalid_package(tmp_path):
+    package = _package(tmp_path / "catalog" / "reviewer")
+    catalog = SpecialistCatalog(tmp_path / "instance")
+    Image.new("RGB", (300, 200), "black").save(package / "profile.png")
+    assert catalog.validate({"roots": [str(package.parent)]})["diagnostics"][0]["code"] == "invalid_package"
+
+
+def test_project_catalog_cannot_resolve_outside_workspace(tmp_path, monkeypatch):
+    catalog = SpecialistCatalog(tmp_path / "instance")
+    monkeypatch.setattr("onmyoji_daemon.specialists.catalog.CatalogDirectories.root",
+                        lambda self, value: tmp_path / "outside")
+    with pytest.raises(SpecialistError) as caught:
+        catalog.project_root(tmp_path / "workspace", "experts")
+    assert caught.value.code == "invalid_specialist_root"

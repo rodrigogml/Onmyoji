@@ -1,5 +1,6 @@
 import { notifyChat } from './chat-notifications.js';
 import { specialistLabel } from './chat-specialists.js';
+import { fieldValue, interactionLabels } from './chat-specialist-interactions.js';
 
 const turnFailures = new Map(Object.entries({
     credits_exhausted: ['Créditos do Codex esgotados',
@@ -50,6 +51,12 @@ function inline(value) {
     return String(value ?? '').replace(/\s+/g, ' ').trim().replace(/[\\`*_\[\]<>#|]/g, '\\$&');
 }
 
+function codeFence(text) {
+    let length = 3;
+    for (const [run] of text.matchAll(/~+/g)) length = Math.max(length, run.length + 1);
+    return '~'.repeat(length);
+}
+
 function timestamp(value) {
     return Number.isFinite(value) ? timeFormat.format(new Date(value * 1000)) : inline(value);
 }
@@ -63,6 +70,7 @@ function checkCursor(cursor, before) {
 export async function readConversationForExport(endpoint, request) {
     const pages = [];
     let title;
+    let protection;
     let before = null;
     do {
         const query = '?export=1' + (before === null ? '' : `&before=${before}`);
@@ -71,6 +79,8 @@ export async function readConversationForExport(endpoint, request) {
             throw new Error('O histórico da conversa está indisponível.');
         }
         title ??= page.conversation.title;
+        protection ??= page.interaction_protection;
+        if (page.interaction_protection !== protection) throw new Error('A proteção mudou durante a exportação.');
         pages.push(page.messages);
         const previous = page.previous_cursor;
         if (previous !== null) checkCursor(previous, before);
@@ -78,7 +88,18 @@ export async function readConversationForExport(endpoint, request) {
     } while (before !== null);
 
     const messages = pages.reverse().flat();
+    const pending = new Map();
     for (const message of messages) {
+        if (message.role === 'specialist_interaction') {
+            const item = message.interaction;
+            if (!item?.call_id || !item.payload || item.protection !== protection) {
+                throw new Error('Não foi possível ler a interação completa.');
+            }
+            if (item.phase === 'request' && !pending.has(item.call_id)) pending.set(item.call_id, message);
+            else if (item.phase !== 'response' || !pending.delete(item.call_id)) {
+                throw new Error('Os registros da chamada são inconsistentes.');
+            }
+        }
         if (!message.activity_before) continue;
         const activityPages = [message.activity ?? []];
         let cursor = message.activity_before;
@@ -93,7 +114,30 @@ export async function readConversationForExport(endpoint, request) {
         }
         message.activity = activityPages.reverse().flat();
     }
+    for (const message of pending.values()) message.unanswered = true;
     return { title, messages };
+}
+
+// O Markdown usa os nomes originais. O estado dos grupos recolhidos existe só na tela.
+function interactionFields(data, indent = '') {
+    const list = Array.isArray(data);
+    const entries = Object.entries(data);
+    if (!entries.length) return fieldValue(data);
+    return entries.map(([key, value], index) => {
+        const marker = list ? (index + 1) + '. ' : '- ';
+        const label = list ? '' : '**' + inline(key || '""') + '**:';
+        const start = indent + marker + label;
+        const nested = indent + ' '.repeat(marker.length);
+        if (value && typeof value === 'object' && Object.keys(value).length) {
+            return start + '\n' + interactionFields(value, nested);
+        }
+        const text = fieldValue(value);
+        if (/[\r\n\t]| {2}/.test(text) || text.trim() !== text) {
+            const fence = codeFence(text);
+            return [start, nested + fence, text.split('\n').map(line => nested + line).join('\n'), nested + fence].join('\n');
+        }
+        return start + (label ? ' ' : '') + inline(text);
+    }).join('\n');
 }
 
 function formatBlock(block, files) {
@@ -108,14 +152,14 @@ function formatBlock(block, files) {
     }
     if (block.type === 'question') {
         return [inline(block.question), ...block.options.map(option => '- ' + inline(option.label)),
-            block.answered ? 'Resposta enviada.' : ''].filter(Boolean).join('\n');
+            block.cancelled ? 'Pedido cancelado.' : block.answered ? 'Resposta enviada.' : ''].filter(Boolean).join('\n');
     }
     if (block.type === 'chart') {
         return [inline(block.caption), ...block.values.map(item =>
             '- ' + inline(item.label) + ' · ' + inline(item.value) + ' ' + inline(block.unit))].filter(Boolean).join('\n');
     }
     if (['html', 'svg', 'mermaid'].includes(block.type)) {
-        const fence = '~'.repeat(Math.max(2, ...(block.source.match(/~+/g) ?? []).map(value => value.length)) + 1);
+        const fence = codeFence(block.source);
         const format = block.type === 'svg' ? 'xml' : block.type;
         return [inline(block.caption || block.description), '', fence + format, block.source, fence].join('\n');
     }
@@ -128,6 +172,13 @@ function formatBlock(block, files) {
 function formatMessage(message, agent, showGlobal) {
     const { role, created_at: created, attachments = [], blocks = [], activity = [], turn_details: details } = message;
     const time = timestamp(created);
+    if (role === 'specialist_interaction') {
+        const {author, work, state} = interactionLabels(message.interaction, agent, showGlobal);
+        const sections = ['## ' + inline(author) + (time ? ' · ' + time : ''),
+            '### ' + inline(work) + ' · ' + inline(state), interactionFields(message.interaction.payload)];
+        if (message.unanswered) sections.push('**Sem resposta registrada.**');
+        return sections.join('\n\n');
+    }
     const author = message.specialist ? specialistLabel(message.specialist, showGlobal) : agent;
     const sender = role === 'model_change' ? 'Preferências de execução' : role === 'assistant' ? author
         : message.specialist ? 'Você → ' + author : 'Você';
@@ -194,7 +245,8 @@ export function bindConversationExport(chat, openConversation) {
             const conversation = await openConversation();
             if (!conversation) return;
             const { title, messages } = conversation;
-            const showGlobal = messages.some(message => message.specialist?.specialist_project_id);
+            const showGlobal = messages.some(message => message.specialist?.specialist_project_id
+                || message.interaction?.specialist?.specialist_project_id || message.interaction?.caller?.specialist_project_id);
             const lines = [`# ${inline(title) || 'Conversa'}`, ...messages.map(message => formatMessage(message, chat.dataset.chatAgent || 'Agente', showGlobal))];
             const documentUrl = URL.createObjectURL(new Blob([lines.join('\n\n') + '\n'], { type: 'text/markdown;charset=utf-8' }));
             const download = document.createElement('a');

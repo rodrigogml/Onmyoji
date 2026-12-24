@@ -162,6 +162,14 @@ export function bindChatSpecialists(chat, {input, request, activeThread, project
         return person ? [person.specialist_id, person.specialist_project_id, person.name, lookup(person)?.profile_revision, loaded].join('|') : '';
     }
 
+    function avatar(node, person) {
+        if (!person) return;
+        const holder = node.querySelector('.chat-message-avatar');
+        if (holder.dataset.key === key(person)) return;
+        holder.dataset.key = key(person);
+        holder.replaceChildren(portrait(person));
+    }
+
     function sync(thread) {
         if (scope !== projects.specialistScope(thread.record.project_id)) {
             void load();
@@ -507,7 +515,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, project
     };
 
     return {
-        sync, load, activate, confirmRecovery,
+        sync, load, activate, confirmRecovery, avatar,
         close() { if (dialog.open) dialog.close(); },
         get filtering() { return Boolean(filter.value); },
         addFilters(params) {
@@ -568,11 +576,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, project
             const person = item.specialist;
             if (!person) return;
             const assistant = item.role === 'assistant';
-            const holder = entry.node.querySelector('.chat-message-avatar');
-            if (assistant && holder.dataset.key !== key(person)) {
-                holder.dataset.key = key(person);
-                holder.replaceChildren(portrait(person));
-            }
+            if (assistant) avatar(entry.node, person);
             const byline = entry.node.querySelector('.chat-message-meta strong');
             const text = (assistant ? '' : 'Você → ') + specialistLabel(person, Boolean(activeThread().record.project_id));
             if (byline.textContent !== text) byline.textContent = text;

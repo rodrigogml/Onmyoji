@@ -77,7 +77,8 @@ def test_specialist_folder_browse_verify_create_and_update(tmp_path, monkeypatch
         fields["specialists_folder"] = "equipe\\catálogo/"
         status, report = post(check, fields)
         assert status == 200 and report["specialist_count"] == report["work_count"] == 1
-        assert report["categories"] == ["TLF"] and len(report["diagnostics"]) == 1
+        assert report["categories"] == ["TLF"]
+        assert [item["code"] for item in report["diagnostics"]] == ["invalid_package", "manual_only"]
         assert report["specialists"] == [{"category": "TLF", "name": "Revisão técnica", "specialist_id": "review"}]
         status, saved = post("/api/projects", fields | {"name": "Pesquisa"})
         assert status == 201 and saved["project"]["specialists_folder"] == "equipe/catálogo"

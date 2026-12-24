@@ -170,6 +170,37 @@
 }
 
 .chat-message-avatar .specialist-portrait { display: contents; }
+
+.specialist-work-heading {
+    display: flex;
+    gap: .35rem .8rem;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    font-size: .9rem;
+    color: var(--muted);
+}
+
+.specialist-work-heading strong { color: var(--gold); }
+.specialist-work-heading[data-status="failed"] span,
+.specialist-work-heading[data-status="invalid_output"] span { color: var(--danger-text); }
+.specialist-notice { border-inline-start: .2rem solid var(--gold); padding-inline-start: .8rem; }
+.specialist-interaction summary { cursor: pointer; color: var(--gold); }
+.specialist-interaction summary:focus-visible { outline: 2px solid var(--selection-border); outline-offset: .15rem; }
+.specialist-result { border-block-start: 1px solid var(--border); padding-block-start: .6rem; }
+.specialist-result > summary { font-weight: 620; font-size: .9rem; }
+.specialist-result[open] > summary { margin-block-end: .65rem; }
+.specialist-values { overflow-x: auto; line-height: 1.55; font-size: .94rem; }
+.specialist-values .specialist-check { width: fit-content; color: var(--muted); margin-block-end: .45rem; }
+.specialist-values :is(ul, ol) { padding-inline-start: 1.25rem; margin: 0; }
+.specialist-values li + li,
+.specialist-values summary + :is(ul, ol) { margin-block-start: .25rem; }
+.specialist-values summary { color: var(--muted); }
+.specialist-values strong { color: var(--text); }
+.specialist-values :is(strong, span) { white-space: pre-wrap; }
+.specialist-values:not([data-original-keys]) .specialist-key,
+.specialist-values[data-original-keys] .specialist-title { display: none; }
+
 .chat-skill-suggestions [role='option'][data-chat-specialist-option] {
     display: flex;
     align-items: center;

@@ -1166,6 +1166,8 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
                 policy = {"type": "readOnly", "networkAccess": False}
             params = {"threadId": thread, "input": inputs, "cwd": str(workspace), "approvalPolicy": "never" if restricted_event else self.settings.approval,
                       "sandboxPolicy": policy}
+            if web:
+                active.specialist_policy = (params["approvalPolicy"], self.settings.sandbox, policy)
             if web and (collaboration := self._web_collaboration(thread, planning, model, effort)) is not None:
                 params["collaborationMode"] = collaboration
             if active.response_schema:
@@ -1264,6 +1266,9 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
                 self.store.terminal(slot.identifier, "completed_silent" if active.status == "completed" and active.silent_completion else active.status)
             raise
         finally:
+            if web and getattr(active, "specialist_sender", None):
+                runtime = self._web_conversations.server.delegations
+                runtime.drain(active)
             with self.app_server_lock:
                 # O leitor continua correlacionando eventos depois de um timeout.
                 # Uma conclusão tardia pode encerrar a reserva sem repetir input.
@@ -1363,6 +1368,9 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
         return active
 
     def _app_event(self, method: str, params: dict[str, Any], event: dict[str, Any] | None) -> None:
+        runtime = getattr(getattr(getattr(self, "_web_conversations", None), "server", None), "delegations", None)
+        if runtime and runtime.event(method, params, event):
+            return
         if method == "serverRequest/resolved":
             self._resolve_web_planning_questions(params, event)
             return

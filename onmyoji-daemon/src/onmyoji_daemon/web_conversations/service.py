@@ -285,6 +285,8 @@ class _LocalServer(ThreadingHTTPServer):
         self.options = _ExecutionOptions(gateway)
         self.skills = web_skill_catalog(gateway)
         self.specialists = SpecialistCatalog(gateway.settings.root)
+        from ..specialists.runtime import SpecialistRuntime
+        self.delegations = SpecialistRuntime(gateway, self.specialists)
         self.goals = WebConversationGoals(gateway)
         self.usage = WebCodexUsage(gateway)
         self.codex_login = WebCodexLogin(gateway, self.invalidate_codex_state)
@@ -295,6 +297,7 @@ class _LocalServer(ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(self.request_queue_size)
         self.thumbnail_lock = threading.Lock()
         super().__init__(("127.0.0.1", 0), _Handler)
+        self.delegations.port = self.server_address[1]
 
     def invalidate_codex_state(self):
         self.options.invalidate()
@@ -1064,6 +1067,10 @@ class _Handler(BaseHTTPRequestHandler):
         from ..mcp.browser.service import SETTINGS_PATH as BROWSER_SETTINGS_PATH, TOOL_PATH
 
         from ..mcp.memory.session import TOOL_PATH as MEMORY_TOOL_PATH
+        from ..specialists.transport import TOOL_PATH as SPECIALIST_TOOL_PATH
+        if self.path == SPECIALIST_TOOL_PATH:
+            self._handle_session_tool(specialists=True)
+            return
         if self.path in (TOOL_PATH, MEMORY_TOOL_PATH):
             self._handle_session_tool(memory=self.path == MEMORY_TOOL_PATH)
             return
@@ -1171,7 +1178,7 @@ class _Handler(BaseHTTPRequestHandler):
             status, result = 503, {"error": {"code": "service_unavailable"}}
         self._reply(status, result)
 
-    def _handle_session_tool(self, *, memory=False):
+    def _handle_session_tool(self, *, memory=False, specialists=False):
         from ..mcp.browser.configuration import BrowserError
 
         if self.command != "POST" or not self.server.gateway.settings.app_server_enabled:
@@ -1183,16 +1190,22 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             fields = self._json()
+            if specialists:
+                result = self.server.delegations.dispatch(authorization[0][7:], fields)
+                self._reply(200, result)
+                return
             if fields.keys() != {"tool", "arguments"}:
                 raise ValueError
             service = self.server.gateway.memory_sessions if memory else self.server.gateway.browser
             result = service.call(authorization[0][7:], fields["tool"], fields["arguments"])
+        except PermissionError:
+            self._error(403, "session_inactive")
         except BrowserError as error:
             self._error(error.status, error.code)
         except (ValueError, OverflowError, RecursionError):
             self._error(400, "invalid_request")
         except Exception:
-            self._error(503, "memory_unavailable" if memory else "browser_unavailable")
+            self._error(503, "specialists_unavailable" if specialists else "memory_unavailable" if memory else "browser_unavailable")
         else:
             self._reply(200, result)
 

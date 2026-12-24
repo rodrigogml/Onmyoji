@@ -390,7 +390,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     if (!is_string($reply) || strlen($reply) > WEB_CONVERSATIONS_MAX_REPLY
         || (!in_array($status, [200, 201, 202, 400, 404, 409, 413, 415, 416, 429, 503], true)
             && !($browser && in_array($status, [401, 403, 405], true)))
-        || !is_array(json_decode($reply, true, 32))) {
+        || !is_array(json_decode($reply, true))) {
         webConversationsError(503, 'service_unavailable');
     }
     http_response_code($status);

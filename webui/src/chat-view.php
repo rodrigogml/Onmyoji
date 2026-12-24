@@ -643,6 +643,18 @@ if ($chatLive ?? false) :
             </article>
         </template>
     <?php endforeach; ?>
+    <template data-chat-interaction-template>
+        <article class="chat-message chat-message-assistant specialist-interaction">
+            <span class="chat-message-avatar" aria-hidden="true"><img src="?asset=logo" alt="" width="34" height="34"></span>
+            <div class="chat-message-content">
+                <div class="chat-message-meta">
+                    <strong></strong>
+                    <time data-chat-message-time></time>
+                </div>
+                <div class="chat-message-body"></div>
+            </div>
+        </article>
+    </template>
     <template data-chat-turn-error-template>
         <section class="chat-turn-error" data-chat-turn-error>
             <?= $icon('alert') ?>

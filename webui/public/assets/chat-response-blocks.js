@@ -46,14 +46,14 @@ function question(part, block, submit) {
     const group = element('fieldset');
     const legend = element('legend', block.question);
     group.append(legend);
-    if (block.answered) {
+    if (block.answered || block.cancelled) {
         if (block.options.length) {
             const options = element('ul');
             block.options.forEach(option => options.append(element('li', option.label)));
             group.append(options);
         }
         const status = actionStatus();
-        status.textContent = 'Resposta enviada.';
+        status.textContent = block.cancelled ? 'Pedido cancelado.' : 'Resposta enviada.';
         part.append(group, status);
         return;
     }

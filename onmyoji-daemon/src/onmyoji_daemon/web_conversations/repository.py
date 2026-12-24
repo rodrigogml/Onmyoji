@@ -19,6 +19,7 @@ import unicodedata
 from ..agent_notification.monitor import WEB_NOTIFICATION_THREAD
 from ..agent_notification.origin import EMAIL_MONITOR, EMAIL_RECEIVED, UNKNOWN_EVENT
 from ..setup_initial import WEB_REASONING_SUMMARIES
+from . import interactions
 
 if TYPE_CHECKING:
     from ..telegram_persistence import GatewayStore
@@ -257,6 +258,8 @@ _WEB_USER_INPUT = "m.role='user' AND i.origin='web' AND json_type(i.turn_context
 _QUEUED_WEB_INPUT = f"{_WEB_USER_INPUT} AND m.state='pending' AND i.state='pending'"
 _STEERING_WEB_INPUT = f"{_WEB_USER_INPUT} AND m.state='pending' AND i.state IN ('pending','running') AND i.route='steer'"
 _MUTABLE_WEB_INPUT = """i.execution_id IS NULL
+    AND (json_type(i.turn_context,'$.web_delegation') IS NULL
+        OR json_type(i.turn_context,'$.specialist_error')='text')
     AND (json_type(i.turn_context,'$.web_resume') IS NULL OR (
         json_type(i.turn_context,'$.specialist_error')='text'
         AND EXISTS (SELECT 1 FROM web_queue_pauses p WHERE p.gateway_id=i.chat_id AND p.generation=i.generation)))
@@ -297,20 +300,21 @@ def migrate_web_specialists(database: sqlite3.Connection) -> None:
     database.execute("""CREATE TABLE IF NOT EXISTS web_specialist_sessions(
         gateway_id TEXT PRIMARY KEY REFERENCES web_conversations(gateway_id) ON DELETE CASCADE,
         context_floor INTEGER NOT NULL DEFAULT 0, goal_owner TEXT)""")
-    # Na migração, só transferir histórico quando houver prova da sessão corrente.
-    columns = {row[1] for row in database.execute("PRAGMA table_info(conversations)")}
-    thread = "c.codex_thread_id" if "codex_thread_id" in columns else "NULL"
-    database.execute(f"""INSERT OR IGNORE INTO web_specialist_sessions(gateway_id,context_floor)
-        SELECT w.gateway_id,
-            CASE WHEN {thread} IS NULL OR b.clean=1 THEN MAX(m.sequence)
-                 ELSE COALESCE(MAX(CASE WHEN COALESCE(m.inherited_thread_id,e.thread_id)={thread} THEN 0
-                                        WHEN COALESCE(m.inherited_thread_id,e.thread_id) IS NOT NULL THEN m.sequence END),
-                               MAX(m.sequence)) END
-        FROM web_conversations w JOIN conversations c ON c.chat_id=w.gateway_id
-        JOIN web_messages m ON m.conversation_id=w.id JOIN inbox_items i ON i.id=m.inbox_id
-        LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
-        LEFT JOIN learning_boundaries b ON b.chat=c.chat_id AND b.generation=c.generation
-        GROUP BY w.gateway_id""")
+    # Bancos anteriores ao canal Web podem conter apenas a fila legada.
+    if database.execute("SELECT 1 FROM web_conversations LIMIT 1").fetchone():
+        columns = {row[1] for row in database.execute("PRAGMA table_info(conversations)")}
+        thread = "c.codex_thread_id" if "codex_thread_id" in columns else "NULL"
+        database.execute(f"""INSERT OR IGNORE INTO web_specialist_sessions(gateway_id,context_floor)
+            SELECT w.gateway_id,
+                CASE WHEN {thread} IS NULL OR b.clean=1 THEN MAX(m.sequence)
+                     ELSE COALESCE(MAX(CASE WHEN COALESCE(m.inherited_thread_id,e.thread_id)={thread} THEN 0
+                                            WHEN COALESCE(m.inherited_thread_id,e.thread_id) IS NOT NULL THEN m.sequence END),
+                                   MAX(m.sequence)) END
+            FROM web_conversations w JOIN conversations c ON c.chat_id=w.gateway_id
+            JOIN web_messages m ON m.conversation_id=w.id JOIN inbox_items i ON i.id=m.inbox_id
+            LEFT JOIN execution_turns e ON e.execution_id=i.execution_id
+            LEFT JOIN learning_boundaries b ON b.chat=c.chat_id AND b.generation=c.generation
+            GROUP BY w.gateway_id""")
     database.execute("""CREATE TABLE IF NOT EXISTS web_specialist_replies(
         message_id TEXT PRIMARY KEY REFERENCES web_messages(id) ON DELETE CASCADE,
         conversation_id TEXT NOT NULL REFERENCES web_conversations(id) ON DELETE CASCADE,
@@ -597,6 +601,9 @@ class WebConversationRepository:
         self.attachments = WebAttachmentRepository(self)
         self._native_goal_epoch: str | None = None
         self.db.create_function("web_preview", 1, lambda value: _short_text(value, MAX_PREVIEW), deterministic=True)
+        self.db.create_function("web_interaction_search", 3,
+                                lambda header, body, level: _search_key(interactions.search_text(header, body, level)),
+                                deterministic=True)
 
     @contextmanager
     def _write(self):
@@ -703,8 +710,18 @@ class WebConversationRepository:
 
     def _sequence(self, conversation: str) -> int:
         return self.db.execute("""SELECT COALESCE(MAX(sequence),0)+1 FROM (
-            SELECT sequence FROM web_messages WHERE conversation_id=? UNION ALL
-            SELECT sequence FROM web_model_changes WHERE conversation_id=?)""", (conversation, conversation)).fetchone()[0]
+            SELECT sequence FROM web_messages WHERE conversation_id=:conversation UNION ALL
+            SELECT sequence FROM web_model_changes WHERE conversation_id=:conversation UNION ALL
+            SELECT sequence FROM web_specialist_interactions WHERE conversation_id=:conversation)""",
+            {"conversation": conversation}).fetchone()[0]
+
+    def record_specialist_interaction(self, execution_id: str, call_id: str, *, phase: str, caller: dict | None,
+                                      specialist: dict, work_id: str, payload: dict, work_name: str = "",
+                                      schema: dict | None = None, status: str = "") -> bool:
+        """Publica uma fase da delegação uma única vez, fora da opção de log de ferramentas."""
+        with self._write():
+            return interactions.record(self, execution_id, call_id, phase=phase, caller=caller, specialist=specialist,
+                                       work_id=work_id, payload=payload, work_name=work_name, schema=schema, status=status)
 
     def event_destination(self, owner: str, conversation: str) -> bool:
         """Confirma que a conversa de destino continua ativa para o destinatário."""
@@ -1065,6 +1082,7 @@ class WebConversationRepository:
                     WHERE conversation_id=? AND sequence<=? ORDER BY sequence""", (source, target[0])).fetchall():
                 self.db.execute("INSERT INTO web_model_changes VALUES (?,?,?,?,?)",
                                 (new_id, sequence, secrets.token_urlsafe(18), text, created))
+            interactions.copy_to_fork(self.db, source, new_id, target[0], message_map)
             return self._conversation(self._owned(owner, new_id))
 
     def _copy_turn_details(self, source: str, target: str) -> None:
@@ -1128,26 +1146,26 @@ class WebConversationRepository:
         if specialist_id is not None or has_specialist is not None:
             author_filter = ""
             if specialist_id is not None:
-                author_filter = " AND a.specialist_id=? AND json_extract(a.author,'$.specialist_project_id') IS ?"
+                author_filter = " AND json_extract(a.author,'$.specialist_id')=? AND json_extract(a.author,'$.specialist_project_id') IS ?"
                 values.extend((specialist_id, specialist_project_id))
             clauses.append(("NOT " if has_specialist is False else "") + f"""EXISTS (
-                SELECT 1 FROM web_specialist_replies a JOIN web_messages m ON m.id=a.message_id
-                WHERE a.conversation_id=w.id AND m.log_only=0{author_filter})""")
+                SELECT 1 FROM ({interactions.AUTHORS}) a WHERE a.conversation_id=w.id{author_filter})""")
         if cursor is not None:
             clauses.append("(w.pinned,w.updated_at,w.id)<(?,?,?)")
             values.extend(_catalog_boundary(cursor, query_key))
         if search:
             clauses.append("""(instr(w.title_search,?)>0 OR EXISTS (
-                SELECT 1 FROM web_messages m WHERE m.conversation_id=w.id AND m.state!='removed' AND instr(m.text_search,?)>0))""")
-            values.extend((search, search))
+                SELECT 1 FROM web_messages m WHERE m.conversation_id=w.id AND m.state!='removed' AND instr(m.text_search,?)>0)
+                OR EXISTS (SELECT 1 FROM web_specialist_interactions x WHERE x.conversation_id=w.id
+                           AND instr(web_interaction_search(x.header,x.body,?),?)>0))""")
+            values.extend((search, search, interactions.current_protection(self.store), search))
         with self.store.lock:
             rows = self.db.execute(f"""SELECT {_CATALOG_COLUMNS} FROM web_conversations w WHERE {' AND '.join(clauses)}
                 ORDER BY w.pinned DESC,w.updated_at DESC,w.id DESC LIMIT ?""", (*values, limit + 1)).fetchall()
-            participants = self.db.execute("""SELECT author FROM (
-                SELECT a.author,ROW_NUMBER() OVER (PARTITION BY a.specialist_id,json_extract(a.author,'$.specialist_project_id')
-                    ORDER BY m.created_at DESC,m.id DESC) position
-                FROM web_specialist_replies a JOIN web_conversations w ON w.id=a.conversation_id
-                JOIN web_messages m ON m.id=a.message_id WHERE w.owner=? AND m.log_only=0)
+            participants = self.db.execute(f"""SELECT author FROM (
+                SELECT a.author,ROW_NUMBER() OVER (PARTITION BY json_extract(a.author,'$.specialist_id'),
+                    json_extract(a.author,'$.specialist_project_id') ORDER BY a.created_at DESC,a.id DESC) position
+                FROM ({interactions.AUTHORS}) a JOIN web_conversations w ON w.id=a.conversation_id WHERE w.owner=?)
                 WHERE position=1 ORDER BY json_extract(author,'$.name') COLLATE NOCASE,
                     json_extract(author,'$.specialist_project_id'),json_extract(author,'$.specialist_id')""", (owner,)).fetchall()
         return {"conversations": [self._conversation(row) for row in rows[:limit]],
@@ -1273,7 +1291,7 @@ class WebConversationRepository:
         return current
 
     def _message(self, conversation: str, message: str, activity_before: int | None = None, *,
-                 export_activity: bool = False) -> dict[str, Any]:
+                 export_activity: bool = False, protection: str = "hidden") -> dict[str, Any]:
         columns = _EXPORT_MESSAGE_COLUMNS if export_activity else _MESSAGE_COLUMNS
         visible = "AND m.state!='removed'" if export_activity else ""
         row = self.db.execute(f"SELECT {columns} {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.id=? {visible}",
@@ -1281,9 +1299,12 @@ class WebConversationRepository:
         if row is None:
             row = self.db.execute(f"SELECT {_MODEL_CHANGE_COLUMNS} FROM web_model_changes WHERE conversation_id=? AND id=?",
                                   (conversation, message)).fetchone()
+        if row is None:
+            row = self.db.execute(f"""SELECT {interactions.COLUMNS} FROM web_specialist_interactions
+                WHERE conversation_id=? AND id=?""", (conversation, message)).fetchone()
             if row is None:
                 raise WebConversationError("not_found", "Mensagem não encontrada.")
-        return self._project_message(row, activity_before, export_activity=export_activity)
+        return self._project_message(row, activity_before, export_activity=export_activity, protection=protection)
 
     def task_message_outcome(self, owner, conversation, client_message_id):
         """Consulta o resultado da mensagem inicial e das respostas na mesma conversa."""
@@ -1315,9 +1336,14 @@ class WebConversationRepository:
         return workspace != recorded["workspace"]
 
     def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None, *,
-                         export_activity: bool = False) -> dict[str, Any]:
+                         export_activity: bool = False, protection: str = "hidden") -> dict[str, Any]:
         message = _public_message(row[:-11])
         voice_state, turn_context, activity_inbox, details_inbox, plan, details_updated, blocks, intermediate, media_final, queue, resume_token = row[-11:]
+        if message["role"] == "specialist_interaction":
+            event = interactions.present(turn_context, message["text"], protection)
+            message["text"] = event["payload"].get("summary", "") if event["phase"] == "response" else ""
+            message["interaction"] = event
+            return message
         if resume_token:
             message["resume_token"] = resume_token
         if queue == "queue":
@@ -1363,7 +1389,8 @@ class WebConversationRepository:
         elif voice_state:
             message["voice_state"] = voice_state
         if activity_inbox is not None:
-            self._project_activity(message, activity_inbox, activity_before, export_activity=export_activity)
+            self._project_activity(message, activity_inbox, activity_before, export_activity=export_activity,
+                                   protection=protection)
         if details_inbox is not None:
             files = [_public_turn_file(file) for file in self.db.execute("""SELECT
                 id,path,kind,previous_path,added,removed,diff IS NOT NULL,truncated
@@ -1403,7 +1430,7 @@ class WebConversationRepository:
             self.db.execute("UPDATE web_messages SET activity_start=NULL WHERE id=?", (identifier,))
 
     def _project_activity(self, message: dict[str, Any], inbox: str, before: int | None, *,
-                          export_activity: bool) -> None:
+                          export_activity: bool, protection: str) -> None:
         # Correções compartilham a execução, mas dividem o log no ponto de entrada.
         peers = self.db.execute("""SELECT m.inbox_id,m.id,m.activity_start FROM web_messages m
             JOIN inbox_items i ON i.id=m.inbox_id WHERE m.role='user' AND m.state!='removed'
@@ -1428,7 +1455,7 @@ class WebConversationRepository:
             if "specialist" in message:
                 entry["specialist"] = message["specialist"]
             if details:
-                entry["details"] = json.loads(details)
+                entry["details"] = interactions.activity_details(json.loads(details), protection)
             remaining -= len(json.dumps(entry, ensure_ascii=False).encode("utf-8")) + 1
             if len(comments) == ACTIVITY_PAGE or (comments and remaining < 0):
                 message["activity_before"] = comments[-1]["id"]
@@ -1443,9 +1470,10 @@ class WebConversationRepository:
         _validate_id(message)
         if activity_before is not None and (type(activity_before) is not int or not 1 <= activity_before <= MAX_CURSOR):
             raise WebConversationError("invalid_request", "Cursor de comentários inválido.")
+        protection = interactions.current_protection(self.store)
         with self.store.lock:
             self._owned(owner, conversation)
-            return self._message(conversation, message, activity_before, export_activity=export_activity)
+            return self._message(conversation, message, activity_before, export_activity=export_activity, protection=protection)
 
     def turn_file(self, owner: str, conversation: str, message: str, file_id: str) -> dict[str, Any]:
         """Entrega o diff sob demanda usando o mesmo vínculo público da mensagem."""
@@ -1518,6 +1546,8 @@ class WebConversationRepository:
                 completed_at=? WHERE execution_id=?""", (now, execution))
             self.db.execute("""UPDATE inbox_items SET state='pending',execution_id=NULL,turn_context=
                 json_set(turn_context,'$.specialist_error',?) WHERE id=?""", (reason, inbox))
+            self.db.execute("""UPDATE web_delegation_roots SET state='answered'
+                WHERE execution=? AND reply_inbox=? AND state='running'""", (execution, inbox))
             self.db.execute("""INSERT OR REPLACE INTO web_queue_pauses(gateway_id,generation,revision,execution_id)
                 VALUES (?,?,?,?)""", (gateway_id, generation, secrets.token_urlsafe(18), execution))
             self.store._touch_web_queue_revision(inbox)
@@ -1525,7 +1555,10 @@ class WebConversationRepository:
 
     def turn_control(self, gateway_id: str, generation: int) -> dict:
         """Projeta a execução da geração corrente sem expor a thread ou a época do Codex."""
+        from ..specialists.delegation import waiting_control
         revision = self.queue_revision(gateway_id, generation)
+        if waiting := waiting_control(self.db, gateway_id, generation):
+            return {"queue_paused": True, "queue_revision": revision, "turn_control": waiting}
         row = self.db.execute("""SELECT e.execution_id,e.state,e.web_stop_requested OR e.web_interrupt_code IS NOT NULL,
                 json_type(i.turn_context,'$.web_goal')='object' OR json_extract(i.turn_context,'$.web_goal_continuation')=1,
                 EXISTS (SELECT 1 FROM gateway_checkpoints g WHERE g.key='web_goal:'||e.conversation_id
@@ -1604,15 +1637,18 @@ class WebConversationRepository:
             boundary, parameters = "", ()
         columns = _EXPORT_MESSAGE_COLUMNS if export_activity else _MESSAGE_COLUMNS
         history_query = f"""SELECT {columns} {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.state!='removed'
-            UNION ALL SELECT {_MODEL_CHANGE_COLUMNS} FROM web_model_changes WHERE conversation_id=?"""
+            UNION ALL SELECT {_MODEL_CHANGE_COLUMNS} FROM web_model_changes WHERE conversation_id=?
+            UNION ALL SELECT {interactions.COLUMNS} FROM web_specialist_interactions WHERE conversation_id=?"""
+        sources = (conversation, conversation, conversation)
+        protection = interactions.current_protection(self.store)
         with self.store.lock:
             owned = self._owned(owner, conversation)
             context_usage = self._context_usage(owned[-2], owned[-1])
             cursor = self.db.execute(f"""SELECT * FROM ({history_query})
-                {boundary} ORDER BY sequence {order} LIMIT ?""", (conversation, conversation, *parameters, limit))
+                {boundary} ORDER BY sequence {order} LIMIT ?""", (*sources, *parameters, limit))
             messages, remaining = [], MAX_HISTORY_BYTES
             for row in cursor:
-                message = self._project_message(row, export_activity=export_activity)
+                message = self._project_message(row, export_activity=export_activity, protection=protection)
                 remaining -= len(json.dumps(message, ensure_ascii=False).encode("utf-8")) + 1
                 if messages and remaining < 0:
                     break
@@ -1624,13 +1660,14 @@ class WebConversationRepository:
             if messages:
                 first, last = messages[0]["sequence"], messages[-1]["sequence"]
                 if self.db.execute(f"SELECT 1 FROM ({history_query}) WHERE sequence<? LIMIT 1",
-                                   (conversation, conversation, first)).fetchone():
+                                   (*sources, first)).fetchone():
                     previous = first
                 if position is not None:
                     has_newer = self.db.execute(f"SELECT 1 FROM ({history_query}) WHERE sequence>? LIMIT 1",
-                                                (conversation, conversation, last)).fetchone() is not None
+                                                (*sources, last)).fetchone() is not None
             composer = {} if export_activity else self._composer_snapshot(conversation, owned[-2], owned[-1])
         return {"conversation": self._conversation(owned), "messages": messages, "context_usage": context_usage,
+                "interaction_protection": protection,
                 **composer, "next_cursor": messages[-1]["sequence"] if messages else after or 0,
                 "previous_cursor": previous, "has_older": previous is not None, "has_newer": has_newer}
 
@@ -1667,6 +1704,10 @@ class WebConversationRepository:
                 raise WebConversationError("resume_history_unavailable", "Há entradas pendentes de confirmação nesta conversa.")
             now = time.time()
             context = {**target.context, "web_resume": {"thread": target.thread, "turn": turn}}
+            # Uma retomada explícita mantém o saldo original mesmo se o Gateway reiniciou.
+            self.db.execute("""UPDATE web_delegation_roots SET state='answered',reply_inbox=?
+                WHERE execution=? AND gateway_id=? AND generation=?""",
+                (target.inbox, token, target.conversation, target.generation))
             self.db.execute("""UPDATE input_operations SET state='resolved',reason='web_resume',updated_at=?
                 WHERE execution_id=? AND inbox_id=? AND state IN ('accepted','uncertain','dispatching')""",
                 (now, token, target.inbox))
@@ -1786,6 +1827,8 @@ class WebConversationRepository:
                 self.db.execute("UPDATE web_messages SET updated_at=? WHERE id=?", (now, message))
             else:
                 self.attachments.release_queue_message(message, discard=action == "discard", now=now)
+                self.db.execute("""UPDATE web_delegation_roots SET state='cancelled'
+                    WHERE reply_inbox=? AND state='answered'""", (inbox,))
                 self.db.execute("UPDATE inbox_items SET state='cancelled',failure_reason='cancelled',attachment_ids='[]' WHERE id=?",
                                 (inbox,))
                 self.db.execute("UPDATE web_messages SET state='removed',failure_code=?,updated_at=? WHERE id=?",
@@ -1947,6 +1990,8 @@ class WebConversationRepository:
             if planning:
                 context["web_planning"] = True
             if block_reply is not None:
+                from ..specialists.delegation import link_decision
+                link_decision(self.db, gateway_id, generation, block_reply, context)
                 context["web_block_reply"] = {key: block_reply[key] for key in ("message_id", "block_id")}
             if selected_skills:
                 context["web_skills"] = selected_skills
@@ -1968,7 +2013,9 @@ class WebConversationRepository:
                     context["web_execution"]["reasoning_summary"] = preferences["reasoning_summary"]
             elif model is not None or effort is not None or speed is not None:
                 raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
-            if specialist or specialist_prompt or self.queue_revision(gateway_id, generation):
+            if (specialist or specialist_prompt or self.queue_revision(gateway_id, generation)
+                    or self.db.execute("""SELECT 1 FROM web_delegation_roots WHERE gateway_id=?
+                        AND generation=? AND state IN ('waiting','answered')""", (gateway_id, generation)).fetchone()):
                 context["web_separate"] = True
             elif block_reply is None:
                 if appended := self._append_to_queue(conversation, generation, client_message_id, fingerprint, text, identifiers,
@@ -2328,9 +2375,20 @@ class WebConversationRepository:
         elif state == "completed" and not text.strip() and response is None:
             state, failure_code = "failed", "empty_result"
         if publish:
+            from ..specialists.delegation import finish_delegations, pending_decision
+
+            if ledger_state == "terminal":
+                interactions.close_pending(self, execution, failure_code == "cancelled")
             now = time.time()
+            identifier, blocks = None, None
             if state == "completed" and not media_final:
                 blocks = response.admit(self.db, conversation) if response is not None else None
+                decision = pending_decision(self.db, execution)
+                if decision and not any(b.get("type") == "question" for b in blocks or ()):
+                    blocks = blocks or [{"id": secrets.token_urlsafe(18), "type": "text", "text": text}]
+                    blocks.append({"id": secrets.token_urlsafe(18), "type": "question",
+                                   "question": "Como deseja responder à solicitação do especialista acima?",
+                                   "options": [], "multiple": False, "free_text": True})
                 if blocks is not None:
                     from ..execution_gateway.response import response_text
                     from .outbound import add_attachment
@@ -2347,6 +2405,8 @@ class WebConversationRepository:
                     attachments = (response.files[block["attachment_id"]] for block in blocks if "attachment_id" in block)
                     for position, file in enumerate(attachments):
                         add_attachment(self.db, conversation, generation, identifier, position, file, now)
+            if state != "uncertain":
+                finish_delegations(self.db, execution, message=identifier, blocks=blocks, cancelled=state != "completed")
             public_failure = failure_code if failure_code in PUBLIC_FAILURES else "outcome_unknown" if state == "uncertain" else "turn_failed"
             self.db.execute("UPDATE web_messages SET state=?,failure_code=?,updated_at=? WHERE inbox_id=? AND role='user'",
                             (state, None if state == "completed" else public_failure, now, inbox))

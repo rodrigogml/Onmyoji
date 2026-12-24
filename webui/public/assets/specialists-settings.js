@@ -8,6 +8,7 @@ function mount(form, signal) {
     const find = key => form.querySelector('[data-specialist-' + key + ']');
     const enabled = form.elements.enabled;
     const path = form.elements.path;
+    const { max_depth: depth, max_calls: calls, protection } = form.elements;
     const fields = form.querySelector('fieldset');
     const save = form.querySelector('[type="submit"]');
     const status = find('status');
@@ -34,13 +35,22 @@ function mount(form, signal) {
         return data;
     }
 
+    function preferences() {
+        return { enabled: enabled.checked, roots, max_depth: depth.valueAsNumber, max_calls: calls.valueAsNumber, protection: protection.value };
+    }
+
     function sync() {
-        const dirty = snapshot && (snapshot.enabled !== enabled.checked || JSON.stringify(snapshot.roots) !== JSON.stringify(roots));
+        const dirty = snapshot && Object.entries(preferences()).some(([key, value]) => JSON.stringify(snapshot[key]) !== JSON.stringify(value));
         save.disabled = pending || !snapshot || !dirty || Boolean(path.value.trim());
         fields.disabled = pending || !snapshot;
         find('add').disabled = !path.value.trim();
         find('validate').disabled = Boolean(path.value.trim());
         find('refresh').disabled = Boolean(dirty || path.value.trim());
+        find('protection-help').textContent = protection.value === 'off'
+            ? 'O chat e os arquivos exportados exibirão todo o conteúdo trocado, inclusive senhas, tokens e dados pessoais.'
+            : protection.value === 'sensitive'
+            ? 'A detecção de credenciais e dados pessoais pode deixar informações visíveis, principalmente em texto livre.'
+            : 'Os valores enviados e recebidos ficarão ocultos, inclusive o resumo das respostas.';
     }
 
     function changed() {
@@ -66,6 +76,7 @@ function mount(form, signal) {
 
     async function load(operation) {
         if (pending) return;
+        if ((operation === 'save' || operation === 'validate') && !form.reportValidity()) return;
         pending = true;
         sync();
         reload.hidden = true;
@@ -73,12 +84,15 @@ function mount(form, signal) {
         try {
             if (operation === 'refresh') await request('refresh', {});
             const checking = operation === 'validate';
-            const data = checking ? await request('validate', {enabled: enabled.checked, roots})
-                : await request('settings', operation === 'save' ? {enabled: enabled.checked, roots, revision: snapshot.revision} : null);
+            const data = checking ? await request('validate', preferences())
+                : await request('settings', operation === 'save' ? {...preferences(), revision: snapshot.revision} : null);
             if (signal.aborted) return;
             if (!checking) {
                 snapshot = data;
                 enabled.checked = data.enabled;
+                depth.value = data.max_depth;
+                calls.value = data.max_calls;
+                protection.value = data.protection;
                 roots = [...data.roots];
                 path.value = '';
                 changed();
@@ -133,6 +147,7 @@ function mount(form, signal) {
         if (event.key === 'Enter') { event.preventDefault(); add(); }
     });
     enabled.addEventListener('change', changed);
+    for (const field of [depth, calls, protection]) field.addEventListener('input', sync);
     find('add').onclick = add;
     find('validate').onclick = () => void load('validate');
     find('refresh').onclick = () => void load('refresh');

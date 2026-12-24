@@ -67,7 +67,7 @@ def test_session_roles_reuse_and_new_revision(participants, tmp_path):
         assert ("PERSONALIDADE_PRIVADA" in instructions) == (slug is None)
         assert ("[SHIKIGAMI — IDENTIDADE]" in instructions) == (slug is None)
         assert ("[ESPECIALISTA" in instructions) == bool(slug)
-        assert "call_specialist" not in json.dumps(item)
+        assert "call_specialist" in instructions and "get_specialist" in instructions
         if slug:
             assert f"({slug})." in instructions and "review" in instructions
             assert "read_history" in json.dumps(item["dynamicTools"])

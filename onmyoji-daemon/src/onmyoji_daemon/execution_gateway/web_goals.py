@@ -331,12 +331,17 @@ class WebGoalExecution:
         from ..telegram import AppServerTurn
 
         previous = run.active
-        return AppServerTurn(0, run.thread, threading.Event(), conversation_id=run.slot.conversation_id,
+        active = AppServerTurn(0, run.thread, threading.Event(), conversation_id=run.slot.conversation_id,
                              generation=run.slot.generation, process_epoch=run.epoch, origin="web",
                              channel_type="web", source_trust="WEB_OPERATOR",
                              execution_id=execution, inbox_id=inbox,
                              workspace=previous.workspace if previous else None,
                              web_context=previous.web_context if previous else {}, staging_goal=run.slot.identifier)
+        if previous:
+            active.specialist_policy = previous.specialist_policy
+            active.execution_preferences = previous.execution_preferences
+            active.web_service_tier = previous.web_service_tier
+        return active
 
     def _goal_by_thread(self, thread: str, epoch: str) -> _GoalRun | None:
         with self.app_server_lock:
@@ -451,6 +456,11 @@ class WebGoalExecution:
             active = run.active = slot.active = self._goal_active_turn(run, slot.inbox["id"], slot.identifier)
             active.workspace = self._web_run_workspace(project) if project else None
             active.web_context = web_context
+            active.specialist_policy = (self.settings.approval, self.settings.sandbox,
+                                       self._app_sandbox_policy(active.workspace or self.settings.project))
+            active.execution_preferences = (options.get("model", self.settings.model),
+                                            options.get("reasoning_effort", self.settings.effort))
+            active.web_service_tier = options.get("service_tier") or "default"
             self._execution_local.active = active
             self.store.bind(active.execution_id, epoch, thread)
             active.operation_id = self.store.operation(active.inbox_id, active.execution_id, "thread/goal/set", None)

@@ -1421,7 +1421,9 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
             if memory_revision:
                 settings.append(memory_revision)
             context_hash = hashlib.sha256(json.dumps(settings).encode("utf-8")).hexdigest()
-        tool_revision = ":web-input-v6"
+        runtime = getattr(getattr(getattr(self, "_web_conversations", None), "server", None), "delegations", None)
+        delegated = runtime is not None and any(b.key == "specialist-tools" for b in getattr(bundle, "blocks", ()))
+        tool_revision = ":web-input-specialists-v1" if delegated else ":web-input-v6"
         contract = f"{bundle.baseline_hash}{':' + context_hash if context_hash else ''}{tool_revision}"
         self._execution_local.thread_contract = contract
         params = {
@@ -1492,10 +1494,15 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         has_current_tools = (previous_contract or "").endswith(tool_revision)
         rotate = managed and previous_contract != contract
         migrate_tools = bool(previous and (not has_current_tools or clean or rotate))
+        if delegated:
+            contextual = verify_context = True
         if previous and ((resume_thread and not rotate) or not migrate_tools):
+            if delegated:
+                runtime.configure_public(params, previous)
             try:
                 self._pause_saved_web_goal(client, conversation, generation, previous)
-                if notification_thread or verify_context and previous_contract != contract:
+                if notification_thread or verify_context and previous_contract != contract or (
+                        delegated and not runtime.known_thread(previous)):
                     self._unload_web_thread(client, previous)
                 self._prepare_web_goal_mode(client, conversation, generation, previous, goal_options is not None)
                 resumed = client.request("thread/resume", {"threadId": previous, **params})
@@ -1512,6 +1519,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                                       predecessor=live_thread if live_thread != previous else None)
                 self._remember_web_goal_mode(client, previous, goal_options is not None)
                 self._remember_web_collaboration(previous, resumed)
+                if runtime:
+                    runtime.bind_public(conversation, previous, params)
                 if managed:
                     self._diagnostic("specialist.session.reused", conversation=conversation,
                                      duration_ms=int((time.monotonic() - started_at) * 1000))
@@ -1519,6 +1528,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
 
         if migrate_tools:
             self._pause_saved_web_goal(client, conversation, generation, previous)
+        if delegated:
+            runtime.configure_public(params)
         started = client.request("thread/start", {**params, "serviceName": "onmyoji_web",
                                                  "dynamicTools": web_outbound_tools(history=managed)})
         if verify_context:
@@ -1547,6 +1558,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                               predecessor=previous if migrate_tools else None)
         self._remember_web_goal_mode(client, identifier, goal_options is not None)
         self._remember_web_collaboration(identifier, started)
+        if runtime:
+            runtime.bind_public(conversation, identifier, params)
         if managed:
             self._diagnostic("specialist.session.started", conversation=conversation, count=len(items),
                              size=len(json.dumps(items, ensure_ascii=False).encode()),

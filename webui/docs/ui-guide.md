@@ -294,6 +294,17 @@ A seleção continua ativa para os próximos envios naquela conversa. Clique no 
 
 Cada resposta mostra o retrato de quem a produziu. O título e a lista preservam a identidade da conversa e do projeto. O filtro de participantes considera todas as respostas da conversa, inclusive as de pacotes removidos.
 
+### Acompanhar chamadas entre especialistas
+
+Com o catálogo habilitado, o Shikigami ou o especialista selecionado pode chamar outro participante para um trabalho. No modo **Planejamento**, as ferramentas permitem consultar o catálogo. A execução do trabalho exige um turno fora desse modo.
+
+O cabeçalho mostra quem fez o pedido e quem o recebeu. Os tópicos mostram as entradas enviadas. A resposta traz o resumo e eventuais impedimentos. Abra **Ver resultado** para consultar os dados completos. Quando um campo tiver um título descritivo, marque **Chaves originais** para ver os nomes do JSON. A chamada não troca o participante selecionado no compositor.
+
+Quando o pedido depender de você, responda no bloco da pergunta. A fila dessa conversa aguarda a decisão enquanto outras conversas podem continuar. Mensagens comuns mantêm sua posição na fila. **Parar** cancela o pedido e as delegações em andamento. **Retomar fila** libera os pedidos seguintes.
+
+> [!IMPORTANT]
+> As interações permanecem disponíveis com o **Log do Trabalho** desligado. A exportação em Markdown inclui os dados recolhidos. A proteção em **Configurações › Geral › Especialistas** começa desligada e vale também para as interações anteriores. Confira essa opção antes de compartilhar uma exportação.
+
 ## Usar skills e metas em Conversas
 
 Pressione **Esc** para fechar a conversa e voltar ao compositor. **Nova conversa** também abre o compositor sem criar um cartão. O primeiro envio de texto, arquivo ou áudio cria a conversa. O Codex sugere um título curto em paralelo à execução, usando o modelo mais leve disponível. O título provisório já permite identificar a conversa e pode ser renomeado manualmente.
