@@ -324,6 +324,7 @@ svg {
 }
 
 .updates-link,
+.topbar-shortcuts-button,
 .topbar-codex-usage-button {
     display: grid;
     flex: 0 0 auto;
@@ -337,6 +338,7 @@ svg {
 }
 
 .topbar-codex-usage-button svg,
+.topbar-shortcuts-button svg,
 .updates-link svg,
 .updates-link[data-update-loading]::after {
     width: 1.375rem;
@@ -369,16 +371,59 @@ svg {
     border-color: currentColor;
 }
 
+.topbar-shortcuts-button,
 .topbar-codex-usage-button {
     padding: 0;
-    color: var(--gold);
     cursor: pointer;
 }
 
+.topbar-codex-usage-button {
+    color: var(--gold);
+}
+
+.topbar-shortcuts-button:hover,
 .topbar-codex-usage-button:hover,
 .topbar-codex-usage-button:has(+ .topbar-codex-usage-popover:popover-open) {
     border-color: var(--selection-border);
     background: var(--surface-hover);
+}
+
+.shortcuts-sections {
+    padding: 1rem clamp(0.95rem, 1.65vw, 1.65rem);
+    border-bottom: 1px solid var(--border);
+}
+
+.shortcuts-sections h3 {
+    margin: 0 0 0.5rem;
+    font-size: 1rem;
+}
+
+.shortcuts-sections h3:not(:first-child) {
+    margin-top: 1rem;
+}
+
+.shortcuts-list, .shortcuts-list dd {
+    margin: 0;
+}
+
+.shortcuts-list > div, .shortcuts-list dd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.5rem;
+}
+
+.shortcuts-list > div {
+    justify-content: space-between;
+    padding: 0.35rem 0;
+}
+
+.shortcuts-list kbd {
+    display: inline-block;
+    padding: 0.1em 0.4em;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.3rem;
+    font-size: 0.875em;
 }
 
 .topbar-codex-usage-button [data-topbar-usage-track] {

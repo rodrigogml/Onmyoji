@@ -28,6 +28,8 @@ $icon = static function (string $name): string {
         'code' => '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-12-2 14"/>',
         'agent' => '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 4v3M2 11v5m20-5v5m-12 1h4"/><circle cx="9" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.25" fill="currentColor" stroke="none"/>',
         'terminal' => '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>',
+        'keyboard' => '<rect x="2" y="5" width="20" height="14" rx="2.5"/>'
+            . '<path d="M6 9h.3m2.7 0h.3m2.7 0h.3m2.7 0h.3m2.7 0h.3M6 12h.3m2.7 0h.3m2.7 0h.3m2.7 0h.3m2.7 0h.3M6 15h.3m2.7 0h6m3 0h.3"/>',
         'server' => '<rect x="3.5" y="4" width="17" height="6.5" rx="1.5"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5"/><path d="M7 7.2h.1m0 9.6H7m4-9.6h6m-6 9.6h6"/>',
         'daemon' => '<path d="M5.2 10C3.4 8 3.2 5.6 4 3c1.1 2.3 2.7 3.6 4.8 4.1a9 9 0 0 1 6.4 0C17.3 6.6 18.9 5.3 20 3c.8 2.6.6 5-1.2 7a7.5 7.5 0 1 1-13.6 0Z"/>'
             . '<circle cx="9" cy="12.5" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="12.5" r="1" fill="currentColor" stroke="none"/>'
@@ -269,6 +271,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <?php endif; ?>
     <script type="importmap" nonce="<?= $escape($scriptNonce) ?>"><?= json_encode(['imports' => (object) $moduleImports], JSON_HEX_TAG | JSON_THROW_ON_ERROR) ?></script>
     <script src="<?= $escape($versionedAsset('portal.js')) ?>" type="module"></script>
+    <script src="<?= $escape($versionedAsset('keyboard-shortcuts.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('public-hosts.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('mcp-profile-oauth.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('skin.js')) ?>" type="module"></script>
@@ -289,6 +292,10 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
             <span class="brand-name"><?= $escape($interfaceName) ?></span>
         </button>
         <div class="header-tools">
+            <button class="topbar-shortcuts-button" type="button" data-keyboard-shortcuts-trigger
+                    aria-label="Atalhos de teclado" aria-haspopup="dialog" aria-controls="keyboard-shortcuts" title="Atalhos de teclado">
+                <?= $icon('keyboard') ?>
+            </button>
             <?php require __DIR__ . '/view-topbar-codex-usage.php'; ?>
             <?php require __DIR__ . '/view-update.php'; ?>
         </div>
@@ -350,6 +357,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
         </main>
     </div>
 </div>
+<?php require __DIR__ . '/view-keyboard-shortcuts.php'; ?>
 <dialog id="portal-discard-changes" data-portal-dialog role="alertdialog"
         aria-labelledby="portal-discard-title" aria-describedby="portal-discard-description">
     <header class="panel-header"><h2 id="portal-discard-title">Descartar alterações?</h2></header>
