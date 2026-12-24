@@ -47,6 +47,7 @@ def test_web_email_event_reuses_mcp_icon_and_filters_with_search(tmp_path, monke
         script = f"const {{target, regular, generic}} = {json.dumps(dict(target=target, regular=regular, generic=generic))};\n" + r"""
             const thread = `[data-chat-thread="${target}"]`;
             const preview = thread + ' [data-chat-thread-preview]';
+            const unread = thread + ' .chat-thread-unread';
             const regularThread = `[data-chat-thread="${regular}"]`;
             const genericThread = `[data-chat-thread="${generic}"]`;
             const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
@@ -64,7 +65,7 @@ def test_web_email_event_reuses_mcp_icon_and_filters_with_search(tmp_path, monke
             await command('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
             await command('Page.navigate', {url: base + '/?section=conversas'});
             await waitFor(`document.querySelector(${JSON.stringify(preview)})?.textContent.includes('E-mail · O fornecedor')
-                && document.querySelector(${JSON.stringify(preview + ' .chat-thread-unread')})
+                && document.querySelector(${JSON.stringify(unread)})
                 && document.querySelector(${JSON.stringify(thread + ' [data-chat-thread-email-icon]:not([hidden]) svg')})
                 && document.querySelector(${JSON.stringify(regularThread)})`, 'O evento de e-mail deve usar o envelope e aparecer como não lido.');
             await chooseFilter('events');
@@ -82,7 +83,7 @@ def test_web_email_event_reuses_mcp_icon_and_filters_with_search(tmp_path, monke
             await click(thread);
             await waitFor(`document.querySelector('[data-chat-message-text]')?.textContent.includes('O fornecedor precisa de aprovação.')
                 && document.querySelector('[data-chat-input]') && !document.querySelector('[data-chat-input]').disabled`, 'O chat deve ter histórico e permitir resposta.');
-            await waitFor(`!document.querySelector(${JSON.stringify(preview + ' .chat-thread-unread')})`, 'Abrir a notificação deve marcar a leitura.');
+            await waitFor(`!document.querySelector(${JSON.stringify(unread)})`, 'Abrir a notificação deve marcar a leitura.');
         """
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
@@ -124,6 +125,7 @@ def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, 
             const thread = `[data-chat-thread="${target}"]`;
             const preview = thread + ' [data-chat-thread-preview]';
             const snippet = preview + ' [data-chat-thread-snippet]';
+            const unread = `document.querySelector(${JSON.stringify(thread + ' .chat-thread-unread')})`;
             const previewStartsWith = selector => `document.querySelector(${JSON.stringify(preview)})?.firstElementChild?.matches(${JSON.stringify(selector)})
                 && document.querySelector(${JSON.stringify(snippet)})?.textContent.startsWith('Resposta pronta.')`;
             const recentOrder = `Array.from(document.querySelectorAll('[data-chat-live-list=recent] [data-chat-thread-title]'), node => node.textContent).join('|')
@@ -140,10 +142,16 @@ def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, 
                     const text = excerpt.getBoundingClientRect();
                     const pin = bounds('[data-chat-live-pin]');
                     const menu = bounds('[data-chat-thread-menu-toggle]');
+                    const dot = bounds('.chat-thread-unread');
                     const excerptStyle = getComputedStyle(excerpt);
+                    const titleStyle = getComputedStyle(card.querySelector('[data-chat-thread-title]'));
                     const center = rect => (rect.top + rect.bottom) / 2;
                     return {
                         secondLine: title.bottom <= text.top + 1 && title.right >= menu.right - 1 && text.height > 0,
+                        unreadAboveMenu: dot.width >= 9 && dot.width === dot.height
+                            && Math.abs(dot.left + dot.right - menu.left - menu.right) <= 2
+                            && Math.abs(center(dot) - center(title)) <= 1 && dot.bottom <= menu.top
+                            && title.right - parseFloat(titleStyle.paddingInlineEnd) < dot.left,
                         iconSpansBothLines: icon.right <= Math.min(text.left, title.left) + 1
                             && icon.top <= center(title) && icon.bottom >= center(text),
                         actionsInline: text.right <= pin.left + 1 && pin.right <= menu.left + 1
@@ -162,7 +170,7 @@ def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, 
             };
             await resize(1440, 900);
             await command('Page.navigate', {url: base + '/?section=conversas'});
-            await waitFor(previewStartsWith('.chat-thread-unread'), 'O bullet deve preceder a prévia da resposta não lida.');
+            await waitFor(`${unread}?.getAttribute('aria-label') === 'Resposta não lida'`, 'O indicador deve identificar a resposta não lida.');
             await waitFor(recentOrder, 'A lista Recentes deve ordenar os cartões da última atividade mais recente à mais antiga.');
             await checkCard(1440);
             await evaluate(`(() => {
@@ -186,7 +194,7 @@ def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, 
             await resize(360, 800);
             await evaluate("document.querySelector('[data-chat-show=threads]').click()");
             await evaluate("window.catalogState = 'completed'");
-            await waitFor(previewStartsWith('.chat-thread-unread'), 'O bullet deve reaparecer antes da prévia da resposta não lida.');
+            await waitFor(unread, 'O indicador da resposta não lida deve reaparecer após o fim da execução.');
             await checkCard(360);
             const pin = `document.querySelector(${JSON.stringify(thread)}).closest('[data-chat-item]').querySelector('[data-chat-live-pin]')`;
             await evaluate(`${pin}.click()`);
@@ -196,9 +204,9 @@ def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, 
             await waitFor(`${pin}.getAttribute('aria-pressed') === 'false' && ${pin}.closest('[data-chat-live-list=recent]')`,
                 'Desafixar pela segunda linha deve devolver a conversa a Recentes.');
             await evaluate(`document.querySelector(${JSON.stringify(thread)}).click()`);
-            await waitFor(`document.querySelector('[data-chat-title]').textContent === 'Outro chat' && !document.querySelector(${JSON.stringify(preview + ' .chat-thread-unread')})`, 'Abrir a resposta não marcou leitura.');
+            await waitFor(`document.querySelector('[data-chat-title]').textContent === 'Outro chat' && !${unread}`, 'Abrir a resposta não marcou leitura.');
             await command('Page.reload');
-            await waitFor(previewStartsWith('[data-chat-thread-snippet]'), 'A prévia deve permanecer sem bullet após a recarga da resposta lida.');
+            await waitFor(`(${previewStartsWith('[data-chat-thread-snippet]')}) && !${unread}`, 'A resposta deve permanecer lida após a recarga.');
             await evaluate("document.querySelector('[data-chat-show=threads]').click()");
             await evaluate(`document.querySelector('[data-chat-thread="${limited}"]').click()`);
             await waitFor("document.querySelector('[data-chat-turn-error-detail]')?.textContent.includes('créditos')",

@@ -474,13 +474,13 @@ export function initializeChat(chat) {
             showElapsed(badge, thread.executionClock);
             preview.prepend(badge);
         }
+        thread.control.querySelector('.chat-thread-unread')?.remove();
         if (unreadLabel) {
             const dot = document.createElement('span');
             dot.className = 'chat-thread-unread';
             dot.setAttribute('role', 'img');
             dot.setAttribute('aria-label', unreadLabel);
-            dot.textContent = '●';
-            preview.prepend(dot);
+            preview.before(dot);
         }
     }
 

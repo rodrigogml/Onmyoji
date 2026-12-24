@@ -538,6 +538,10 @@
     grid-area: 1 / 2 / 2 / -1;
 }
 
+.chat-thread-button:has(.chat-thread-unread) .chat-thread-title {
+    padding-inline-end: var(--chat-thread-action-size);
+}
+
 .chat-thread-preview, .chat-thread-summary, .chat-file-meta {
     color: var(--muted);
     font-size: 0.8125rem;
@@ -559,16 +563,18 @@
     white-space: nowrap;
 }
 
-.chat-thread-card:has([data-chat-elapsed]) .chat-thread-actions {
-    grid-row: 1;
-}
+.chat-thread-card:has([data-chat-elapsed]):not(:has(.chat-thread-unread)) {
+    & .chat-thread-actions {
+        grid-row: 1;
+    }
 
-.chat-thread-card:has([data-chat-elapsed]) .chat-thread-title {
-    grid-column-end: 3;
-}
+    & .chat-thread-title {
+        grid-column-end: 3;
+    }
 
-.chat-thread-summary:has([data-chat-elapsed]) {
-    grid-column-end: -1;
+    & .chat-thread-summary {
+        grid-column-end: -1;
+    }
 }
 
 .chat-thread-summary .chat-live-message-state:has([data-chat-elapsed]) {
@@ -590,9 +596,15 @@
 }
 
 .chat-thread-unread {
-    color: var(--gold);
-    font-size: 0.8em;
-    text-shadow: 0 0 4px var(--gold);
+    --chat-thread-unread-size: 0.5625rem;
+    grid-area: 1 / 3;
+    justify-self: end;
+    inline-size: var(--chat-thread-unread-size);
+    block-size: var(--chat-thread-unread-size);
+    margin-inline-end: calc((var(--chat-thread-action-size) - var(--chat-thread-unread-size)) / 2);
+    border-radius: 50%;
+    background: var(--gold);
+    box-shadow: 0 0 4px var(--gold);
 }
 
 .chat-pin-button {
