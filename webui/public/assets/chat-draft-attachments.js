@@ -13,12 +13,13 @@ function legacyTabIdentifier() {
 }
 
 function snapshot(entries) {
-    return entries.map(({ file, voiceNote, uploadId, stored }) => ({
+    return entries.map(({ file, voiceNote, pastedText, uploadId, stored }) => ({
         blob: file.slice(0, file.size, file.type),
         name: file.name,
         type: file.type,
         lastModified: file.lastModified,
         voiceNote,
+        pastedText,
         uploadId,
         stored: stored == null ? null : structuredClone(stored),
     }));
@@ -29,8 +30,8 @@ function emptyDraft() {
 }
 
 function restoreFiles(entries) {
-    return entries.map(({ blob, name, type, lastModified, voiceNote, uploadId, stored }) => ({
-        file: new File([blob], name, { type, lastModified }), voiceNote, uploadId, stored,
+    return entries.map(({ blob, name, type, lastModified, voiceNote, pastedText, uploadId, stored }) => ({
+        file: new File([blob], name, { type, lastModified }), voiceNote, pastedText, uploadId, stored,
     }));
 }
 
@@ -158,13 +159,13 @@ export function openAttachmentDrafts(accountScope, legacySessionScope) {
                 write({ ...draft, entries: merged, attempt });
             });
         },
-        async replaceRecording(draftId, uploadId, text, expected) {
+        async replaceWithText(draftId, uploadId, text, expected, specialist = expected.specialist) {
             const id = key(draftId);
             const compare = compareWith(expected);
             return update(id, (draft, write) => {
                 if (!matches(draft, compare)) return false;
                 const entries = draft.entries.filter((entry) => entry.uploadId !== uploadId);
-                write({ ...draft, text, entries, attempt: null });
+                write({ ...draft, text, entries, specialist, attempt: null });
                 return true;
             });
         },

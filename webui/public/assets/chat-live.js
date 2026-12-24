@@ -1,6 +1,7 @@
 import { renderMessageText, messageDaySeparator, bindCodeActions, copyMessageText } from './chat-format.js';
 import { renderResponseBlocks } from './chat-response-blocks.js';
-import { bindComposerSize } from './chat-composer.js';
+import { bindChatComposer } from './chat-composer.js';
+import { messageTextLimit } from './chat-shared-content.js';
 import { bindChatShortcuts } from './keyboard-shortcuts.js';
 import { bindChatGoals } from './chat-goals.js';
 import { bindTurnControls } from './chat-turn-controls.js';
@@ -51,7 +52,7 @@ export function initializeChat(chat) {
     const latest = chat.querySelector('[data-chat-live-latest]');
     const form = chat.querySelector('[data-chat-composer]');
     const input = form.querySelector('[data-chat-input]');
-    const resizeComposer = bindComposerSize(input);
+    const refreshComposer = bindChatComposer(input, codeTemplate);
     const send = form.querySelector('[data-chat-send]');
     const cancelUpload = chat.querySelector('[data-chat-cancel-upload]');
     const fileClose = chat.querySelector('[data-chat-close-files]');
@@ -366,7 +367,7 @@ export function initializeChat(chat) {
             forgetAttempt(thread);
             if (thread === composerThread() && input.value === command) {
                 input.value = '';
-                resizeComposer();
+                refreshComposer();
             }
         },
     });
@@ -585,7 +586,7 @@ export function initializeChat(chat) {
         form.hidden = isArchived;
         restoreArchived.hidden = !isArchived;
         restoreArchived.disabled = Boolean(active?.mutating);
-        resizeComposer();
+        refreshComposer();
         create.hidden = archivedCatalogue;
         create.disabled = Boolean(newDraft.sending);
         const destination = draftFor(projects.defaultProject());
@@ -607,7 +608,7 @@ export function initializeChat(chat) {
         voiceReplies.setAttribute('aria-checked', String(Boolean(active?.voiceAvailable && active.voiceRequested)));
         syncHistoryControls();
         input.disabled = isArchived;
-        input.readOnly = Boolean(draft.sending || draft.recoveringDraft || draft.attachmentDraftRestore || draft.queueAction || draft.committingTranscript);
+        input.readOnly = Boolean(draft.sending || draft.recoveringDraft || draft.attachmentDraftRestore || draft.queueAction || draft.committingDraftFile);
         specialists.sync(draft);
         const planning = planningSelected(draft);
         planningToggle.setAttribute('aria-pressed', String(planning));
@@ -616,11 +617,12 @@ export function initializeChat(chat) {
             : planningAvailable ? 'Ativar planejamento' : 'Modo de planejamento indisponível no Codex';
         planningToggle.setAttribute('aria-description', planningToggle.title);
         const openingHistory = draft.id && !draft.loaded && !draft.historyFailure;
-        send.setAttribute('aria-busy', String(Boolean(draft.sending || openingHistory || draft.attachmentDraftRestore || attachments.transcribing(draft))));
+        const preparingDraft = draft.attachmentDraftRestore || draft.committingDraftFile || attachments.transcribing(draft);
+        send.setAttribute('aria-busy', String(Boolean(draft.sending || openingHistory || preparingDraft)));
         cancelUpload.hidden = !active?.uploadController;
         cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
         attachments.syncDraftControls();
-        send.disabled = Boolean(openingHistory || draft.queueAction || draft.attachmentDraftRestore || attachments.transcribing(draft));
+        send.disabled = Boolean(openingHistory || draft.queueAction || preparingDraft);
         syncComposerState();
         syncRegions();
         markVisibleReplyRead();
@@ -2193,6 +2195,9 @@ export function initializeChat(chat) {
         if (attachments.recorder.active(thread)) return 'Pare, transcreva ou descarte a gravação antes de enviar.';
         if (thread.id && !thread.loaded) return null;
         if (!text && !thread.attachmentDraft.length) return 'Digite uma mensagem ou anexe um arquivo.';
+        if (text.length > messageTextLimit * 2 || (text.length > messageTextLimit && [...text].length > messageTextLimit)) {
+            return 'A mensagem excede o limite de 16.000 caracteres. Reduza o texto ou envie como anexo.';
+        }
         if (planningSelected(thread) && !planningAvailable) return 'Modo de planejamento indisponível no Codex. Desative-o para enviar no modo normal.';
         return '';
     }
@@ -2201,7 +2206,7 @@ export function initializeChat(chat) {
         event.preventDefault();
         let thread = composerThread();
         if (thread.sending || thread.recoveringDraft || thread.attachmentDraftRestore || thread.queueAction) return;
-        if (attachments.transcribing(thread)) return;
+        if (thread.committingDraftFile || attachments.transcribing(thread)) return;
         const composerText = input.value;
         if (learning.command(composerText, () => {
             if (composerThread() !== thread || input.value !== composerText) return;
@@ -2630,13 +2635,16 @@ export function initializeChat(chat) {
             if (thread === composerThread() && chat.isConnected) input.value = thread.draft;
             reconcileAttempt(thread);
         },
-        transcriptAdded(thread) {
+        attachmentTextAdded(thread, caret) {
             writeStorage(legacyDraftKey(thread.id, thread.record.project_id), null);
             if (thread !== composerThread() || !chat.isConnected) return;
             input.value = thread.draft;
+            if (caret !== undefined) {
+                input.setSelectionRange(caret, caret);
+                input.focus({ preventScroll: true });
+            } else input.scrollTop = input.scrollHeight;
             if (!thread.id) saveSelection(closedSelection);
             skills.update(thread);
-            input.scrollTop = input.scrollHeight;
         },
         draftChanged(thread) {
             forgetAttempt(thread);

@@ -2,6 +2,8 @@ import { notifyChat, showChatFeedback } from './chat-notifications.js';
 import { bindChatRecorder } from './chat-recorder.js';
 import { openAttachmentDrafts } from './chat-draft-attachments.js';
 import { messageTextLimit } from './chat-shared-content.js';
+import { bindComposerPaste, pastedTextInsertion, preparePastedImages } from './chat-composer.js';
+import { updateSpecialistPrompt } from './chat-specialists.js';
 
 const sizeFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 const attachmentId = /^[A-Za-z0-9_-]{16,64}$/;
@@ -38,7 +40,7 @@ export function sameAttachments(left = [], right = []) {
 }
 
 export function bindChatAttachments(chat, {
-    getThread, request, newId, draftChanged, draftFeedback, legacyDraftText, draftRestored, transcriptAdded, storageFeedback, controlsChanged,
+    getThread, request, newId, draftChanged, draftFeedback, legacyDraftText, draftRestored, attachmentTextAdded, storageFeedback, controlsChanged,
 }) {
     const composer = chat.querySelector('[data-chat-composer]');
     const input = composer.querySelector('[data-chat-input]');
@@ -78,7 +80,7 @@ export function bindChatAttachments(chat, {
 
     function canAttach(thread) {
         return Boolean(thread && !thread.deleted && !thread.record.archived && !thread.sending && !thread.recoveringDraft
-            && !thread.attachmentDraftRestore && !thread.committingTranscript);
+            && !thread.attachmentDraftRestore && !thread.committingDraftFile);
     }
 
     function syncStorageStatus(thread) {
@@ -219,9 +221,10 @@ export function bindChatAttachments(chat, {
         const thread = getThread();
         const enabled = canAttach(thread);
         picker.disabled = attach.disabled = !enabled;
-        for (const [id, { remove, transcribe }] of draftRows) {
+        for (const [id, { remove, transcribe, paste }] of draftRows) {
             remove.disabled = !enabled || transcriptions.get(thread) === id;
             transcribe.disabled = !enabled || transcribing(thread) || recorder.active(thread);
+            paste.disabled = !enabled || input.readOnly || transcribing(thread);
         }
         recorder.sync();
         if (!enabled) {
@@ -240,7 +243,7 @@ export function bindChatAttachments(chat, {
                 draftRows.delete(id);
             }
         }
-        for (const { uploadId, file, voiceNote } of entries) {
+        for (const { uploadId, file, voiceNote, pastedText } of entries) {
             if (draftRows.has(uploadId)) continue;
             const chip = draftTemplate.content.firstElementChild.cloneNode(true);
             const name = chip.querySelector('[data-chat-draft-name]');
@@ -252,7 +255,18 @@ export function bindChatAttachments(chat, {
             const transcribe = chip.querySelector('[data-chat-transcribe-file]');
             transcribe.hidden = !voiceNote;
             transcribe.dataset.chatTranscribeFile = uploadId;
-            const row = { node: chip, remove, transcribe };
+            const paste = chip.querySelector('[data-chat-paste-file]');
+            paste.hidden = !pastedText;
+            paste.dataset.chatPasteFile = uploadId;
+            const row = { node: chip, remove, transcribe, paste };
+            if (imageTypes.has(file.type)) {
+                row.url = URL.createObjectURL(file);
+                const image = document.createElement('img');
+                image.alt = '';
+                image.className = 'chat-draft-image';
+                image.src = row.url;
+                chip.querySelector('[data-chat-draft-icon]').replaceChildren(image);
+            }
             if (file.type.startsWith('audio/')) {
                 row.url = URL.createObjectURL(file);
                 const audio = document.createElement('audio');
@@ -271,7 +285,7 @@ export function bindChatAttachments(chat, {
         syncDraftControls();
     }
 
-    function addFiles(thread, files, voiceNotes = [], { staged = [] } = {}) {
+    function addFiles(thread, files, voiceNotes = [], { staged = [], pastedText = false } = {}) {
         if (!files.length) return [];
         const { uploadIds } = draftCheckpoint(thread);
         const limits = directory(thread).limits;
@@ -293,7 +307,7 @@ export function bindChatAttachments(chat, {
                 warning ||= `Os anexos podem somar até ${formatSize(limits.max_batch_bytes)} por mensagem.`;
                 continue;
             }
-            const entry = { file, voiceNote: voiceNotes.includes(file), uploadId: newId(), stored };
+            const entry = { file, voiceNote: voiceNotes.includes(file), pastedText, uploadId: newId(), stored };
             if (stored) thread.attachmentDraft.splice(index, 0, entry);
             else thread.attachmentDraft.push(entry);
             bytes += file.size;
@@ -311,6 +325,54 @@ export function bindChatAttachments(chat, {
 
     function discardUpload(thread, entry) {
         if (entry.stored) void request(attachmentPath(thread, entry.stored), undefined, 'DELETE').catch(() => {});
+    }
+
+    async function pasteImages(thread, files) {
+        if (!canAttach(thread)) return;
+        thread.committingDraftFile = true;
+        controlsChanged();
+        try {
+            const { images, failed } = await preparePastedImages(files);
+            if (thread.deleted) return;
+            addFiles(thread, images);
+            if (failed) draftFeedback(thread, 'Não foi possível ler uma das imagens da área de transferência.', 'warning');
+        } finally {
+            thread.committingDraftFile = false;
+            controlsChanged();
+        }
+    }
+
+    async function pasteDraftFile(button) {
+        const thread = getThread();
+        if (button.disabled || !canAttach(thread)) return;
+        const entry = thread.attachmentDraft.find(({ uploadId }) => uploadId === button.dataset.chatPasteFile);
+        if (!entry?.pastedText) return;
+        thread.committingDraftFile = true;
+        controlsChanged();
+        try {
+            const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await entry.file.arrayBuffer());
+            if (!chat.isConnected || thread.deleted || getThread() !== thread) return;
+            const insertion = pastedTextInsertion(input, text);
+            const next = { draft: thread.draft, specialistDraft: thread.specialistDraft };
+            updateSpecialistPrompt(next, insertion.text);
+            const saved = await persistDraft(thread, draftStorage.replaceWithText(storageId(thread), entry.uploadId,
+                insertion.text, draftCheckpoint(thread), next.specialistDraft));
+            if (!saved) throw new Error('draft_changed');
+            if (thread.deleted) return;
+            thread.draft = insertion.text;
+            thread.specialistDraft = next.specialistDraft;
+            thread.attachmentDraft = thread.attachmentDraft.filter((file) => file !== entry);
+            discardUpload(thread, entry);
+            attachmentTextAdded(thread, insertion.caret);
+            draftChanged(thread);
+            if (thread === getThread()) status.textContent = 'Texto inserido na mensagem.';
+        } catch {
+            if (!thread.deleted) draftFeedback(thread, 'Não foi possível colar o texto no rascunho. O anexo foi preservado.');
+        } finally {
+            thread.committingDraftFile = false;
+            if (thread === getThread() && chat.isConnected) renderDraft(thread);
+            controlsChanged();
+        }
     }
 
     function saveRecording(thread, file, transcribe) {
@@ -340,9 +402,9 @@ export function bindChatAttachments(chat, {
                 draftFeedback(thread, 'A transcrição excederia o limite da mensagem. Reduza o texto e tente novamente.');
                 return;
             }
-            thread.committingTranscript = true;
+            thread.committingDraftFile = true;
             controlsChanged();
-            const saved = await persistDraft(thread, draftStorage.replaceRecording(storageId(thread), id, combined, draftCheckpoint(thread)));
+            const saved = await persistDraft(thread, draftStorage.replaceWithText(storageId(thread), id, combined, draftCheckpoint(thread)));
             if (thread.deleted) return;
             if (!saved) {
                 draftFeedback(thread, 'Não foi possível salvar a transcrição no rascunho. A gravação foi preservada.');
@@ -350,7 +412,7 @@ export function bindChatAttachments(chat, {
             }
             thread.draft = combined;
             thread.attachmentDraft = thread.attachmentDraft.filter((file) => file !== entry);
-            transcriptAdded(thread);
+            attachmentTextAdded(thread);
             discardUpload(thread, entry);
             draftChanged(thread);
             if (thread === getThread()) status.textContent = 'Transcrição adicionada à mensagem.';
@@ -362,7 +424,7 @@ export function bindChatAttachments(chat, {
             draftFeedback(thread, message);
         } finally {
             transcriptions.delete(thread);
-            thread.committingTranscript = false;
+            thread.committingDraftFile = false;
             if (thread.sendFeedback?.kind === 'pending' && thread.sendFeedback.source === 'attachments') draftFeedback(thread, '');
             if (thread === getThread() && chat.isConnected) renderDraft(thread);
             controlsChanged();
@@ -678,7 +740,16 @@ export function bindChatAttachments(chat, {
         if (canAttach(thread)) addFiles(thread, [...picker.files]);
         picker.value = '';
     });
+    bindComposerPaste(input, {
+        pasteImages: (files) => { void pasteImages(getThread(), files); },
+        attachText: (file) => {
+            const thread = getThread();
+            if (canAttach(thread)) addFiles(thread, [file], [], { pastedText: true });
+        },
+    });
     chips.addEventListener('click', (event) => {
+        const paste = event.target.closest('[data-chat-paste-file]');
+        if (paste) void pasteDraftFile(paste);
         const transcribe = event.target.closest('[data-chat-transcribe-file]');
         if (transcribe) void transcribeRecording(getThread(), transcribe.dataset.chatTranscribeFile);
         const button = event.target.closest('[data-chat-remove-file]');
@@ -719,5 +790,5 @@ export function bindChatAttachments(chat, {
 
     return { addFiles, addSharedContent, clearDraft, moveDraft, persistDraftAttempt, persistDraftText, primeCapabilities, recorder, recoverFiles,
         refreshDirectory, renderDraft, renderFile, renderMessageFiles, resetUploads, restoreDraft, showDirectory, stage, syncDraftControls,
-        transcribing, busy: (thread) => recorder.active(thread) || transcribing(thread) };
+        transcribing, busy: (thread) => recorder.active(thread) || transcribing(thread) || Boolean(thread.committingDraftFile) };
 }

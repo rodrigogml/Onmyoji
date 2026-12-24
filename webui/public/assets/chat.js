@@ -1,5 +1,5 @@
 import { bindCodeActions, copyMessageText, renderMessageText } from './chat-format.js';
-import { bindComposerSize } from './chat-composer.js';
+import { bindChatComposer, bindComposerPaste, pastedTextInsertion, preparePastedImages } from './chat-composer.js';
 import { bindChatShortcuts } from './keyboard-shortcuts.js';
 import { bindChatNavigation } from './chat-navigation.js';
 import { bindConversationExport, readDemoConversationForExport } from './chat-export.js';
@@ -36,7 +36,8 @@ export function initializeChat(chat) {
     if (!search || !searchEmpty || !title || !timeline || !composer || !input || !picker || !attach
         || !draftFiles || !voice || !voicePreview || !dropOverlay || !send || !status) return;
 
-    const resizeComposer = bindComposerSize(input);
+    const codeTemplate = chat.querySelector('[data-chat-code-template]');
+    const refreshComposer = bindChatComposer(input, codeTemplate);
     const media = window.matchMedia('(max-width: 820px)');
     const navigatePanel = bindChatNavigation(chat, media, showPanel);
     const regions = new Map([...chat.querySelectorAll('[data-chat-region]')].map((region) => [region.dataset.chatRegion, region]));
@@ -47,7 +48,6 @@ export function initializeChat(chat) {
     const filePanels = new Map([...chat.querySelectorAll('[data-chat-files]')].map((files) => [files.dataset.chatFiles, files]));
     const threads = new Map();
     bindCodeActions(chat);
-    const codeTemplate = chat.querySelector('[data-chat-code-template]');
     const clock = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const sizeFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
     const newDraft = () => ({ text: '', files: [], voice: false });
@@ -209,11 +209,14 @@ export function initializeChat(chat) {
                 remove.dataset.chatRemoveFile = file.id;
                 remove.setAttribute('aria-label', `Remover ${file.name}`);
             }
+            const paste = chip.querySelector('[data-chat-paste-file]');
+            paste.hidden = !file.pastedText;
+            if (file.pastedText) paste.addEventListener('click', () => { void pasteDraftFile(file.id); });
             chips.append(chip);
         }
         draftFiles.replaceChildren(chips);
         draftFiles.hidden = draft.files.length === 0;
-        resizeComposer();
+        refreshComposer();
     }
 
     function syncThreadSelection() {
@@ -288,14 +291,29 @@ export function initializeChat(chat) {
         return thread;
     }
 
-    function addFiles(files) {
-        if (active?.archived || !files.length) return;
-        const draft = currentDraft();
+    function addFiles(files, draft = currentDraft(), pastedText = null) {
+        if (!files.length || (draft === currentDraft() && active?.archived)) return;
         for (const file of files) {
-            draft.files.push({ id: String(++nextFile), name: file.name, size: file.size });
+            draft.files.push({ id: String(++nextFile), name: file.name, size: file.size, pastedText });
         }
+        if (draft !== currentDraft()) return;
         renderDraft();
         announce(files.length === 1 ? 'Arquivo anexado ao rascunho.' : `${files.length} arquivos anexados ao rascunho.`);
+    }
+
+    async function pasteDraftFile(id) {
+        const draft = currentDraft();
+        const file = draft.files.find((entry) => entry.id === id);
+        if (!file?.pastedText) return;
+        const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(await file.pastedText.arrayBuffer());
+        if (!chat.isConnected || draft !== currentDraft() || !draft.files.includes(file)) return;
+        const insertion = pastedTextInsertion(input, text);
+        draft.files = draft.files.filter((entry) => entry !== file);
+        draft.text = insertion.text;
+        renderDraft();
+        input.setSelectionRange(insertion.caret, insertion.caret);
+        input.focus({ preventScroll: true });
+        announce('Texto inserido na mensagem.');
     }
 
     function removeFile(button) {
@@ -600,6 +618,16 @@ export function initializeChat(chat) {
         addFiles([...picker.files]);
         picker.value = '';
     });
+    bindComposerPaste(input, {
+        async pasteImages(files) {
+            const draft = currentDraft();
+            const { images, failed } = await preparePastedImages(files);
+            if (!chat.isConnected) return;
+            addFiles(images, draft);
+            if (failed && draft === currentDraft()) announce('Não foi possível ler uma das imagens da área de transferência.');
+        },
+        attachText: (file) => addFiles([file], currentDraft(), file),
+    });
     voice.addEventListener('click', () => setVoice(!currentDraft().voice));
     voicePreview.querySelector('[data-chat-cancel-voice]')?.addEventListener('click', () => setVoice(false));
     voicePreview.querySelector('[data-chat-add-voice]')?.addEventListener('click', () => {
@@ -613,7 +641,7 @@ export function initializeChat(chat) {
     });
     input.addEventListener('input', () => {
         currentDraft().text = input.value;
-        resizeComposer();
+        refreshComposer();
     });
     input.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {

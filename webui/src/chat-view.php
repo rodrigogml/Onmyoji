@@ -179,13 +179,21 @@ $renderLifecycleDialog = static function (): void { ?>
 $renderDraftFileTemplate = static function () use ($chatIcon): void { ?>
     <template data-chat-draft-template>
         <div class="chat-draft-file">
-            <?= $chatIcon('paperclip') ?><span data-chat-draft-name></span>
+            <span data-chat-draft-icon><?= $chatIcon('paperclip') ?></span><span data-chat-draft-name></span>
             <div class="chat-draft-file-actions">
+                <button class="chat-icon-button" type="button" data-chat-paste-file hidden>Colar texto</button>
                 <button class="chat-icon-button" type="button" data-chat-transcribe-file aria-label="Transcrever áudio" title="Transcrever áudio" hidden><?= $chatIcon('transcribe') ?></button>
                 <button class="chat-icon-button" type="button" data-chat-remove-file aria-label="Remover anexo"><?= $chatIcon('close') ?></button>
             </div>
         </div>
     </template>
+<?php };
+
+$renderMarkdownPreview = static function (): void { ?>
+    <details class="chat-markdown-preview" data-chat-markdown-preview open hidden>
+        <summary>Prévia Markdown</summary>
+        <div data-chat-markdown-content tabindex="0" role="region" aria-label="Mensagem formatada"></div>
+    </details>
 <?php };
 
 $renderUserMessageActions = static function () use ($chatIcon): void { ?>
@@ -354,6 +362,7 @@ if ($chatLive ?? false) :
                 </div>
                 <textarea rows="1" data-chat-input aria-label="Mensagem" aria-controls="chat-skill-suggestions"
                           aria-autocomplete="list" placeholder="Mensagem…" disabled></textarea>
+                <?php $renderMarkdownPreview(); ?>
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools">
                         <button class="chat-icon-button" type="button" data-chat-project-open data-chat-project-selected=""
@@ -883,6 +892,7 @@ $assistantAvatar = static function (): void { ?><img src="?asset=logo" alt="" wi
                     <button class="chat-voice-add" type="button" data-chat-add-voice>Adicionar</button>
                 </div>
                 <textarea rows="1" data-chat-input aria-label="Mensagem" placeholder="Mensagem…"></textarea>
+                <?php $renderMarkdownPreview(); ?>
                 <div class="chat-compose-row">
                     <div class="chat-compose-tools chat-compose-tools-end">
                         <input type="file" data-chat-picker multiple hidden>

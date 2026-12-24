@@ -52,10 +52,12 @@ BROWSER_CHECK = r"""
     const select = async name => {
         await click('[data-chat-show="threads"]');
         await evaluate(`${row(name)}.click()`);
-        await waitFor(`document.querySelector('[data-chat-title]').textContent === ${JSON.stringify(name)} && document.querySelector('[data-chat]').dataset.chatPanel === 'messages'`, 'A conversa não abriu no celular.');
+        await waitFor(`document.querySelector('[data-chat-title]').textContent === ${JSON.stringify(name)}
+            && document.querySelector('[data-chat]').dataset.chatPanel === 'messages' && (${send})
+            && !document.querySelector('[data-chat-input]').readOnly`, 'A conversa e o rascunho não abriram no celular.');
     };
     const resize = (width, height) => command('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:1, mobile:false});
-    const active = "document.querySelector('[data-chat-title]').textContent === 'Com anexos'";
+    const active = "document.querySelector('[data-chat-title]')?.textContent === 'Com anexos'";
     const send = '!document.querySelector("[data-chat-send]").disabled';
     const historyReady = "document.querySelector('[data-chat-live-history]').textContent.includes('Escreva uma mensagem para começar.')";
     const feedback = 'document.querySelector("#portal-notifications").textContent';
