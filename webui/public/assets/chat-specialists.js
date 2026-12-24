@@ -119,6 +119,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, project
     const warning = find('warning');
     const sections = ['current', 'gallery', 'works', 'confirm-remove', 'recover'];
     const agent = {agent: true, name: chat.dataset.chatAgent};
+    const agentAvatar = chat.querySelector('[data-chat-message-template="assistant"]').content.querySelector('.chat-message-avatar');
     let scope;
     let people = [];
     let enabled = false;
@@ -555,7 +556,7 @@ export function bindChatSpecialists(chat, {input, request, activeThread, project
             if (item.agent) {
                 const detail = element('span', null, 'specialist-detail');
                 detail.append(element('strong', item.name), element('small', 'Remover especialista'));
-                option.append(detail);
+                option.append(agentAvatar.cloneNode(true), detail);
             } else if (item.gallery) option.append(element('strong', item.name));
             else option.append(...bio(item, item.works.length));
         },

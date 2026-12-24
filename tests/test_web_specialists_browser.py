@@ -42,6 +42,12 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
     source = _catalog(tmp_path)
     root = tmp_path / "instancia"
     with execution_panel(root, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
+        skin = root / "configs/web-ui"
+        (skin / "logos").mkdir()
+        Image.new("RGB", (60, 36), "purple").save(skin / "logos/custom.png")
+        (skin / "appearance.toml").write_text(
+            'schema_version = 1\n[brand]\nlogo = "logos/custom.png"\n', encoding="utf-8",
+        )
         owner = json.loads((root / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
         run_browser_check(tmp_path, url, cookies, r"""
     const node = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
@@ -106,7 +112,12 @@ def test_settings_gallery_mention_drafts_and_queue(tmp_path, monkeypatch):
     await set(input, 'Texto original\nRevisar . com NULL.\n@');
     const agentOption = '[...document.querySelectorAll("[data-chat-specialist-option]")]'
         + '.find(option => option.querySelector("strong").textContent === document.querySelector("[data-chat]").dataset.chatAgent)';
-    await waitFor(agentOption, 'O menu de @ não mostrou o nome do Shikigami.');
+    await waitFor(`(() => {
+        const logo = ${agentOption}?.querySelector('.chat-message-avatar img');
+        const avatar = document.querySelector('[data-chat-message-template="assistant"]').content.querySelector('img');
+        return logo?.naturalWidth === 60 && logo.naturalHeight === 36 && logo.getClientRects().length
+            && logo.getAttribute('src') === avatar.getAttribute('src') && getComputedStyle(logo).objectFit === 'contain';
+    })()`, 'A opção do Shikigami não exibiu o mesmo logo da skin usado na conversa.');
     await evaluate(agentOption + '.click()');
     await waitFor(spec('open') + '.title === "Especialistas" && ' + menu + '.hidden', 'O Shikigami não removeu o especialista.');
     if (await evaluate(input + '.value') !== 'Texto original\n\n'
