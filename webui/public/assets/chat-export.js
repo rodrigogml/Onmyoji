@@ -24,11 +24,11 @@ const turnFailures = new Map(Object.entries({
     turn_interrupted: ['Execução interrompida',
         'O turno parou antes de concluir. Confira o que foi produzido antes de retomar.'],
     input_not_sent: ['Mensagem não enviada',
-        'A mensagem não chegou a iniciar uma execução. Recupere o rascunho para revisar o pedido e tentar novamente.'],
+        'A mensagem não chegou a iniciar uma execução. Tente novamente ou use a mensagem como rascunho para editá-la.'],
     empty_result: ['O Codex terminou sem uma resposta',
         'O turno foi concluído sem uma resposta para exibir. Confira o Log do Trabalho, se disponível, antes de retomar.'],
     outcome_unknown: ['Resultado da execução incerto',
-        'O Gateway ainda não conseguiu confirmar como a execução terminou. Aguarde a verificação antes de reenviar para evitar repetir o trabalho.'],
+        'O Gateway ainda não conseguiu confirmar como a execução terminou. Use Tentar novamente para consultar o Codex.'],
     turn_failed: ['A execução falhou',
         'O histórico registrou uma falha genérica. Confira o que foi produzido antes de tentar novamente.'],
 }));

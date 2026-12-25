@@ -79,13 +79,15 @@ class WebResumeTarget(NamedTuple):
     inbox: str
     conversation: str
     generation: int
-    thread: str
+    thread: str | None
     turn: str | None
     epoch: str | None
     marker: str | None
     response_schema: str | None
     context: dict[str, Any]
     silent: bool
+    retry_unsent: bool
+    empty_result: bool
 
 
 def migrate_web_conversations(database: sqlite3.Connection) -> None:
@@ -269,12 +271,17 @@ _QUEUE_STATUS = f"""CASE WHEN m.role='user' AND m.state='pending'
     AND i.generation=(SELECT generation FROM conversations WHERE chat_id=w.gateway_id) THEN
         CASE WHEN {_STEERING_WEB_INPUT} THEN 'steer'
              WHEN {_QUEUED_WEB_INPUT} AND i.route='queue' AND {_MUTABLE_WEB_INPUT} THEN 'queue' END END"""
-_RESUMABLE_WEB_TURN = """m.role='user' AND i.route='queue' AND i.origin='web' AND e.thread_id IS NOT NULL
+_UNSENT_WEB_TURN = """e.state='terminal' AND e.result IN ('not_started','not_sent','rejected')
+    AND e.turn_id IS NULL AND NOT EXISTS (SELECT 1 FROM input_operations o
+        WHERE o.execution_id=e.execution_id AND o.state IN ('dispatching','accepted','uncertain'))"""
+_RESUMABLE_WEB_TURN = f"""m.role='user' AND i.route='queue' AND i.origin='web'
     AND e.user_cancelled=0 AND e.web_stop_requested=0 AND e.generation=i.generation
     AND i.generation=(SELECT generation FROM conversations WHERE chat_id=w.gateway_id)
-    AND ((m.state='failed' AND m.failure_code='gateway_stopped' AND e.state='terminal' AND e.result='interrupted')
-        OR (m.state IN ('pending','uncertain') AND e.state IN ('uncertain','reconciling')
-            AND (e.web_interrupt_code='gateway_stopped' OR e.result='gateway_restarted' AND e.web_interrupt_code IS NULL)))"""
+    AND json_type(i.turn_context,'$.web_goal') IS NULL
+    AND m.state IN ('pending','failed','uncertain') AND COALESCE(m.failure_code,'')!='cancelled'
+    AND (({_UNSENT_WEB_TURN}) OR (e.thread_id IS NOT NULL
+        AND (e.state IN ('uncertain','reconciling') OR (e.turn_id IS NOT NULL AND e.state='terminal'
+            AND (e.result IN ('failed','interrupted') OR m.failure_code='empty_result')))))"""
 
 
 def migrate_web_event_origins(database: sqlite3.Connection) -> None:
@@ -1697,7 +1704,7 @@ class WebConversationRepository:
                 "previous_cursor": previous, "has_older": previous is not None, "has_newer": has_newer}
 
     def resume_target(self, owner: str, conversation: str, message: str, token: str) -> WebResumeTarget | None:
-        """Autoriza a consulta ao turno interrompido. Um aviso desatualizado devolve o estado atual."""
+        """Vincula a retentativa ao aviso e à execução que o originou."""
         _validate_id(message)
         _validate_id(token)
         with self.store.lock:
@@ -1706,17 +1713,18 @@ class WebConversationRepository:
             row = self.db.execute(f"""SELECT i.id,i.chat_id,i.generation,e.thread_id,e.turn_id,e.process_epoch,
                 (SELECT o.client_message_id FROM input_operations o WHERE o.execution_id=e.execution_id
                     AND o.inbox_id=i.id AND o.method='turn/start' AND o.state IN ('accepted','uncertain')
-                    ORDER BY o.created_at DESC LIMIT 1),e.response_schema,i.turn_context,e.silent_completion
+                    ORDER BY o.created_at DESC LIMIT 1),e.response_schema,i.turn_context,e.silent_completion,
+                ({_UNSENT_WEB_TURN}),COALESCE(m.failure_code='empty_result',0)
                 {_MESSAGE_FROM} WHERE m.conversation_id=? AND m.id=? AND e.execution_id=? AND {_RESUMABLE_WEB_TURN}""",
                 (conversation, message, token)).fetchone()
-            return WebResumeTarget(*row[:-2], json.loads(row[-2]), bool(row[-1])) if row else None
+            return WebResumeTarget(*row[:8], json.loads(row[8]), *map(bool, row[9:])) if row else None
 
-    def requeue_interrupted_turn(self, conversation: str, message: str, token: str, target: WebResumeTarget, turn: str) -> None:
-        """Recoloca a entrada original na fila com a thread fixada. O chamador revalida o aviso sob o lock."""
+    def requeue_web_turn(self, conversation: str, message: str, token: str, target: WebResumeTarget, turn: str | None) -> None:
+        """Recoloca a entrada original na fila. O chamador revalida o aviso sob o lock."""
         with self._write():
             current = self.db.execute("SELECT codex_thread_id FROM conversations WHERE chat_id=? AND generation=?",
                                       (target.conversation, target.generation)).fetchone()
-            if current != (target.thread,):
+            if turn is not None and current != (target.thread,):
                 raise WebConversationError("resume_unavailable", "A conversa original do Codex ficou indisponível.")
             if self.db.execute("""SELECT 1 FROM execution_turns other JOIN execution_turns previous ON previous.execution_id=?
                 WHERE other.conversation_id=previous.conversation_id AND other.generation=previous.generation
@@ -1728,7 +1736,9 @@ class WebConversationRepository:
                 AND state IN ('uncertain','uncertain_legacy') LIMIT 1""", (target.conversation, target.inbox)).fetchone():
                 raise WebConversationError("resume_history_unavailable", "Há entradas pendentes de confirmação nesta conversa.")
             now = time.time()
-            context = {**target.context, "web_resume": {"thread": target.thread, "turn": turn}}
+            context = target.context
+            if turn is not None:
+                context = {**context, "web_resume": {"thread": target.thread, "turn": turn}}
             # Uma retomada explícita mantém o saldo original mesmo se o Gateway reiniciou.
             self.db.execute("""UPDATE web_delegation_roots SET state='answered',reply_inbox=?
                 WHERE execution=? AND gateway_id=? AND generation=?""",
@@ -1736,8 +1746,8 @@ class WebConversationRepository:
             self.db.execute("""UPDATE input_operations SET state='resolved',reason='web_resume',updated_at=?
                 WHERE execution_id=? AND inbox_id=? AND state IN ('accepted','uncertain','dispatching')""",
                 (now, token, target.inbox))
-            self.db.execute("""UPDATE execution_turns SET state='terminal',result='interrupted',delivery_state='done',
-                completed_at=COALESCE(completed_at,?) WHERE execution_id=?""", (now, token))
+            self.db.execute("""UPDATE execution_turns SET result=CASE WHEN state='terminal' THEN result ELSE 'interrupted' END,
+                state='terminal',delivery_state='done',completed_at=COALESCE(completed_at,?) WHERE execution_id=?""", (now, token))
             self.db.execute("""UPDATE inbox_items SET state='pending',execution_id=NULL,failure_reason=NULL,turn_context=?
                 WHERE id=?""", (json.dumps(context, ensure_ascii=False), target.inbox))
             self.db.execute("UPDATE web_messages SET state='pending',failure_code=NULL,updated_at=? WHERE id=?", (now, message))
@@ -2371,7 +2381,7 @@ class WebConversationRepository:
                       AND state IN ('accepted','done'))""", (*result, inbox, inbox, execution))
 
     def finish(self, execution: str, *, state: str, text: str = "", failure_code: str = "",
-               media_final: bool = False, response=None, recover_gateway_stop: bool = False) -> None:
+               media_final: bool = False, response=None, recover_web_output: bool = False) -> None:
         """Materializa resposta Web na mesma transação da terminalidade do turno."""
         if state not in {"completed", "failed", "uncertain"}:
             raise ValueError("Estado de projeção Web inválido.")
@@ -2389,7 +2399,7 @@ class WebConversationRepository:
         if cancelled or generation != submitted_generation:
             state, failure_code = "failed", "cancelled"
         publish = previous not in {"completed", "failed"} or (
-            recover_gateway_stop and state == "completed" and previous_failure == "gateway_stopped"
+            recover_web_output and state == "completed" and previous == "failed" and previous_failure != "cancelled"
         )
         if state == "completed" and media_final and publish:
             published = self.db.execute("""UPDATE web_messages SET intermediate=0,log_only=0,updated_at=? WHERE id=(

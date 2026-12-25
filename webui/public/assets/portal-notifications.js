@@ -43,7 +43,6 @@ function createNotification(stack, items, key, toFocus) {
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.className = 'portal-notification-retry';
-    retry.textContent = 'Consultar novamente';
     retry.hidden = true;
     const link = document.createElement('a');
     link.className = 'portal-notification-link';
@@ -78,7 +77,7 @@ function createNotification(stack, items, key, toFocus) {
         if (duration && element.isConnected && !element.matches(':hover, :focus-within')) timer = setTimeout(() => dismiss(false, true), duration);
     }
 
-    function update(kind, message, retryOperation, conversationLink) {
+    function update(kind, message, retryOperation, conversationLink, retryLabel) {
         link.hidden = !conversationLink;
         if (conversationLink) {
             link.href = conversationLink;
@@ -86,6 +85,7 @@ function createNotification(stack, items, key, toFocus) {
         } else link.remove();
         if (!retryOperation && retry === document.activeElement) close.focus({ preventScroll: true });
         retry.onclick = retryOperation;
+        retry.textContent = retryLabel;
         retry.hidden = !retryOperation;
         if (kind === currentKind && message === currentText) return;
         currentKind = kind;
@@ -115,7 +115,8 @@ function createNotification(stack, items, key, toFocus) {
 }
 
 /** Exibe ou atualiza uma notificação sem reservar espaço no documento. */
-export function showPortalNotification(message, { dialog = null, key = Symbol(), toFocus = null, retry = null, passive = false, conversationLink = null } = {}) {
+export function showPortalNotification(message, { dialog = null, key = Symbol(), toFocus = null, retry = null,
+    passive = false, conversationLink = null, retryLabel = 'Consultar novamente' } = {}) {
     if (message?.kind === 'pending') return;
     const stack = stackFor(dialog);
     if (!stack) return;
@@ -139,7 +140,7 @@ export function showPortalNotification(message, { dialog = null, key = Symbol(),
     const item = existing ?? createNotification(stack, items, key, toFocus);
     items.set(key, item);
     if (stack.hasAttribute('popover') && !stack.matches(':popover-open')) stack.showPopover();
-    item.update(kind, message.text, retry, conversationLink);
+    item.update(kind, message.text, retry, conversationLink, retryLabel);
 }
 
 export function clearPortalNotifications() {

@@ -213,11 +213,37 @@ class ExecutionRecovery:
         return None
 
     def resume_web_turn(self, owner: str, conversation: str, message: str, token: str) -> dict[str, Any]:
-        """Consulta o turno do aviso antes de recuperar a resposta ou reservar uma continuação."""
+        """Repete uma entrada recusada ou recupera o trabalho da execução identificada."""
         web = self.store.web
-        target = web.resume_target(owner, conversation, message, token)
-        if target is None:
-            return web.message(owner, conversation, message)
+        with self.database_lock:
+            target = web.resume_target(owner, conversation, message, token)
+            if target is None:
+                return web.message(owner, conversation, message)
+            if target.retry_unsent:
+                web.requeue_web_turn(conversation, message, token, target, None)
+                result = web.message(owner, conversation, message)
+        if target.retry_unsent:
+            self._wake_worker(target.conversation)
+            return result
+
+        turn = self._web_retry_history(target, token)
+        with self.database_lock:
+            current = web.resume_target(owner, conversation, message, token)
+            if current is None:
+                return web.message(owner, conversation, message)
+            if ((current.turn and current.turn != turn["id"]) or current.retry_unsent
+                    or current.empty_result != target.empty_result):
+                raise WebConversationError("resume_history_unavailable", "O turno mudou durante a consulta ao histórico.")
+            if turn.get("status") == "completed" and not current.empty_result:
+                self._restore_web_resume_output(current, token, turn)
+            else:
+                web.requeue_web_turn(conversation, message, token, current, turn["id"])
+            result = web.message(owner, conversation, message)
+        self._release_uncertain_permit(token)
+        self._wake_worker(target.conversation)
+        return result
+
+    def _web_retry_history(self, target: WebResumeTarget, token: str) -> dict[str, Any]:
         try:
             client = self._app_client()
             turn_id = target.turn
@@ -241,27 +267,16 @@ class ExecutionRecovery:
         runtime = history.get("status")
         runtime_status = runtime.get("type") if isinstance(runtime, dict) else None
         epoch = getattr(client, "process_epoch", None)
+        needs_continuation = status != "completed" or target.empty_result
         abandoned = (status == "inProgress" and runtime_status in {"idle", "notLoaded"}
                      and bool(epoch and target.epoch and epoch != target.epoch))
-        if (status == "inProgress" and not abandoned) or (status != "completed" and runtime_status == "active"):
+        if (status == "inProgress" and not abandoned) or (needs_continuation and runtime_status == "active"):
             raise WebConversationError("resume_in_progress", "O histórico do Codex ainda indica uma execução em andamento.")
-        if status not in _TERMINAL and not abandoned:
+        if turn is None or status not in _TERMINAL and not abandoned:
             raise WebConversationError("resume_history_unavailable", "O Codex ainda não confirmou o desfecho do turno.")
-
-        with self.database_lock:
-            current = web.resume_target(owner, conversation, message, token)
-            if current is None:
-                return web.message(owner, conversation, message)
-            if current.turn and current.turn != turn_id:
-                raise WebConversationError("resume_history_unavailable", "O turno mudou durante a consulta ao histórico.")
-            if status == "completed":
-                self._restore_web_resume_output(current, token, turn)
-            else:
-                web.requeue_interrupted_turn(conversation, message, token, current, turn["id"])
-            result = web.message(owner, conversation, message)
-        self._release_uncertain_permit(token)
-        self._wake_worker(target.conversation)
-        return result
+        if needs_continuation and turns[-1] is not turn:
+            raise WebConversationError("resume_superseded", "A conversa já tem outra execução.")
+        return turn
 
     def _restore_web_resume_output(self, target: WebResumeTarget, token: str, turn: dict) -> None:
         from ..telegram import AppServerTurn
@@ -285,7 +300,7 @@ class ExecutionRecovery:
             source_trust="WEB_OPERATOR", web_plan=(self._visible_plan_item(turn).get("text", "")
                 if target.context.get("web_planning") is True else ""))
         result = "completed_silent" if target.silent else "completed"
-        self._save_turn_output(active, result, False, recover_gateway_stop=True)
+        self._save_turn_output(active, result, False, recover_web_output=True)
 
     def _reconcile_conversation(self, conversation: str) -> None:
         supported = self.capabilities.supports("input_reconciliation")

@@ -189,15 +189,21 @@ export function initializeChat(chat) {
         return 'Não foi possível concluir a operação. Tente novamente.';
     }
 
-    function setSendFeedback(thread, text = '', source = 'send', kind = 'info') {
-        const current = thread === composerThread();
-        const visible = current && chat.isConnected && (!media.matches || chat.dataset.chatPanel === 'messages');
+    function renderSendFeedback(thread) {
+        if (thread !== composerThread()) return;
+        const visible = chat.isConnected && (!media.matches || chat.dataset.chatPanel === 'messages');
+        const notice = thread.sendFeedback;
+        showChatFeedback(composerFeedback, notice?.inline ? notice.text : '', notice?.kind);
+        notifyChat(input, notice && !notice.inline && visible ? notice : null, {
+            key: 'chat-send-result', retry: notice?.retry, retryLabel: 'Tentar novamente', passive: true,
+        });
+    }
+
+    function setSendFeedback(thread, text = '', source = 'send', kind = 'info', retry = null) {
+        if (!thread) return;
         const inline = kind === 'pending';
-        if (thread) thread.sendFeedback = text ? { text, source, kind, inline } : null;
-        if (current) {
-            showChatFeedback(composerFeedback, inline ? text : '', kind);
-            notifyChat(input, text && !inline && visible ? { text, kind } : null, { key: 'chat-send-result' });
-        }
+        thread.sendFeedback = text ? { text, source, kind, inline, retry } : null;
+        renderSendFeedback(thread);
     }
 
     function readStorage(key) {
@@ -895,7 +901,7 @@ export function initializeChat(chat) {
         button.disabled = Boolean(entry.resuming);
         const status = entry.error.querySelector('[data-chat-turn-resume-status]');
         const feedback = entry.resumeFeedback;
-        const text = entry.resuming ? 'Consultando o Codex…'
+        const text = entry.resuming ? 'Preparando retentativa…'
             : feedback && feedback.token === item.resume_token ? feedback.text : '';
         if (status.textContent !== text) status.textContent = text;
         status.hidden = !text || button.hidden;
@@ -914,6 +920,7 @@ export function initializeChat(chat) {
                 endpoint(thread),
                 { resume_message_id: message.id, resume_token: token }, 'POST', { timeoutMs: 65000 },
             );
+            if (!validMessage(result.message)) throw new RequestError(0);
             if (!thread.deleted) mergeMessage(thread, result.message);
         } catch (error) {
             const feedback = {
@@ -925,7 +932,7 @@ export function initializeChat(chat) {
                 conversation_sync_pending: 'Aguarde a sincronização da conversa com o Codex.',
             };
             const text = feedback[error.code] || ([401, 403].includes(error.status) ? connectionMessage(error)
-                : 'Não foi possível confirmar a retomada. Confira a conversa e tente novamente.');
+                : 'Não foi possível confirmar a retentativa. Confira a conversa e tente novamente.');
             entry.resumeFeedback = { token, text };
         } finally {
             entry.resuming = false;
@@ -1123,12 +1130,11 @@ export function initializeChat(chat) {
         void attachments.restoreDraft(thread);
         attachments.renderDraft(thread);
         syncControls();
-        const notice = thread.sendFeedback;
-        showChatFeedback(composerFeedback, notice?.inline ? notice.text : '', notice?.kind);
         if (navigate) {
             writeStorage(anchorKey(thread), null);
             showPanel('messages');
         }
+        renderSendFeedback(thread);
         renderHistory(thread, thread.loaded ? 'preserve' : 'end');
         void refreshHistory(thread, { latest: navigate });
     }
@@ -1596,10 +1602,8 @@ export function initializeChat(chat) {
         input.value = newDraft.draft;
         void attachments.restoreDraft(newDraft);
         attachments.renderDraft(newDraft);
-        const notice = newDraft.sendFeedback;
-        showChatFeedback(composerFeedback, notice?.inline ? notice.text : '', notice?.kind);
         notifyChat(send, null, { key: 'chat-send-blocked' });
-        notifyChat(input, null, { key: 'chat-send-result' });
+        renderSendFeedback(newDraft);
         syncControls();
         renderHistory();
     }
@@ -2149,15 +2153,36 @@ export function initializeChat(chat) {
         }
     }
 
-    function sendFailure(thread, error) {
+    function sendDraftSignature(thread) {
+        return JSON.stringify([thread.draft.trim(), skills.selection(thread), planningSelected(thread), specialistFields(thread),
+            thread.record.project_id, thread.executionPreferences, thread.shortcutLearningMode ?? thread.learningMode]);
+    }
+
+    function sendRetry(thread, payload = null) {
+        const signature = sendDraftSignature(thread);
+        const files = thread.attachmentDraft.map(({file}) => file);
+        return () => {
+            if (composerThread() !== thread) return;
+            if (sendDraftSignature(thread) !== signature || files.length !== thread.attachmentDraft.length
+                || files.some((file, index) => file !== thread.attachmentDraft[index].file)) {
+                setSendFeedback(thread, 'O rascunho mudou. Use Enviar para enviar a versão atual.', 'send', 'warning');
+                return;
+            }
+            void submitMessage(null, payload);
+        };
+    }
+
+    function sendFailure(thread, error, payload) {
+        const report = (text, source = 'send', kind = 'error', retryPayload = payload) =>
+            setSendFeedback(thread, text, source, kind, sendRetry(thread, retryPayload));
         if (/^(?:invalid_specialist|specialist_|continuation_unavailable)/.test(error.code || '')) {
             void specialists.load(true);
-            setSendFeedback(thread, error.detail || 'Especialista ou trabalho indisponível. O rascunho foi preservado.', 'specialist', 'warning');
+            report(error.detail || 'Especialista ou trabalho indisponível. O rascunho foi preservado.', 'specialist', 'warning');
             return;
         }
         if (/^(?:invalid_project|project_)/.test(error.code || '')) {
             if (error.code === 'project_context_changed') skills.reset(thread);
-            setSendFeedback(thread, connectionMessage(error), 'project', 'warning');
+            report(connectionMessage(error), 'project', 'warning');
             return;
         }
         if (error.code === 'upload_cancelled' || error.name === 'AbortError') {
@@ -2167,7 +2192,7 @@ export function initializeChat(chat) {
         if (error.code === 'conversation_sync_pending' || error.code === 'conversation_archived') {
             thread.recheckLifecycle = true;
             const waiting = error.code === 'conversation_sync_pending';
-            setSendFeedback(thread, waiting ? 'A sincronização com o Codex está em andamento. O rascunho foi preservado.'
+            report(waiting ? 'A sincronização com o Codex está em andamento. O rascunho foi preservado.'
                 : 'Conversa arquivada. Restaure para enviar mensagens.', 'lifecycle', 'warning');
             return;
         }
@@ -2175,8 +2200,8 @@ export function initializeChat(chat) {
             const expired = Boolean(thread.attempt);
             attachments.resetUploads(thread);
             forgetAttempt(thread);
-            setSendFeedback(thread, expired ? 'Os arquivos preparados não estão mais disponíveis. Envie novamente para prepará-los.'
-                : 'Os anexos foram recusados. Revise os arquivos e tente novamente.', 'send', 'error');
+            report(expired ? 'Os arquivos preparados não estão mais disponíveis. Tente novamente para prepará-los.'
+                : 'Os anexos foram recusados. Revise os arquivos e tente novamente.', 'send', 'error', null);
             return;
         }
         let failure = 'Envio sem confirmação. Para tentar o mesmo envio, mantenha o rascunho.';
@@ -2204,7 +2229,7 @@ export function initializeChat(chat) {
         else if (error.status === 429) failure = 'A fila está cheia. Aguarde antes de tentar novamente.';
         else if (gatewayUnavailable(error)) failure = 'Gateway de Conversas indisponível. Tente enviar novamente sem editar o rascunho.';
         else if (error.status === 401 || error.status === 403) failure = connectionMessage(error);
-        setSendFeedback(thread, failure, 'send', 'error');
+        report(failure);
     }
 
     function sendBlockReason(thread, text) {
@@ -2221,18 +2246,18 @@ export function initializeChat(chat) {
         return '';
     }
 
-    async function submitMessage(event) {
-        event.preventDefault();
+    async function submitMessage(event, retryPayload = null) {
+        event?.preventDefault();
         let thread = composerThread();
         if (thread.sending || thread.recoveringDraft || thread.attachmentDraftRestore || thread.queueAction) return;
         if (thread.committingDraftFile || attachments.transcribing(thread)) return;
         const composerText = input.value;
-        if (learning.command(composerText, () => {
+        if (event && learning.command(composerText, () => {
             if (composerThread() !== thread || input.value !== composerText) return;
             input.value = '';
             input.dispatchEvent(new Event('input', {bubbles:true}));
         })) return;
-        if (goals.command(thread, input.value)) return;
+        if (event && goals.command(thread, input.value)) return;
         const text = input.value.trim();
         const blocked = sendBlockReason(thread, text);
         if (blocked === null) {
@@ -2258,7 +2283,7 @@ export function initializeChat(chat) {
                 thread.sending = false;
                 const message = error.status === 401 || error.status === 403 ? connectionMessage(error)
                     : 'Não foi possível confirmar a criação da conversa. Tente enviar novamente.';
-                setSendFeedback(thread, message, 'send', 'error');
+                setSendFeedback(thread, message, 'send', 'error', sendRetry(thread));
                 syncControls();
                 return;
             }
@@ -2266,24 +2291,27 @@ export function initializeChat(chat) {
         const replyMode = thread.attempt?.replyMode ?? (thread.voiceRequested && thread.voiceAvailable !== false ? 'audio' : 'text');
         let sent = false;
         let queued = false;
+        let payload = retryPayload;
         thread.sending = true;
-        if (thread.attachmentDraft.length) thread.uploadController = new AbortController();
+        if (!payload && thread.attachmentDraft.length) thread.uploadController = new AbortController();
         syncControls();
         try {
-            const { attachmentIds, voiceNoteIds } = thread.uploadController
-                ? await attachments.stage(thread, (progress) => setSendFeedback(thread, progress, 'send', 'pending'), thread.uploadController.signal)
-                : { attachmentIds: [], voiceNoteIds: [] };
-            thread.uploadController = null;
-            syncControls();
-            setSendFeedback(thread, 'Enviando mensagem…', 'send', 'pending');
             const destination = specialistFields(thread);
-            const payload = { client_message_id: await messageId(thread, text, attachmentIds, voiceNoteIds, replyMode, skillIds, planning, destination),
-                text, ...destination };
-            if (planning) payload.planning = true;
-            if (replyMode === 'audio') payload.reply_mode = replyMode;
-            if (attachmentIds.length) payload.attachment_ids = attachmentIds;
-            if (voiceNoteIds.length) payload.voice_note_ids = voiceNoteIds;
-            if (skillIds.length) payload.skill_ids = skillIds;
+            if (!payload) {
+                const { attachmentIds, voiceNoteIds } = thread.uploadController
+                    ? await attachments.stage(thread, (progress) => setSendFeedback(thread, progress, 'send', 'pending'), thread.uploadController.signal)
+                    : { attachmentIds: [], voiceNoteIds: [] };
+                thread.uploadController = null;
+                syncControls();
+                payload = { client_message_id: await messageId(thread, text, attachmentIds, voiceNoteIds, replyMode, skillIds, planning, destination),
+                    text, ...destination };
+                if (planning) payload.planning = true;
+                if (replyMode === 'audio') payload.reply_mode = replyMode;
+                if (attachmentIds.length) payload.attachment_ids = attachmentIds;
+                if (voiceNoteIds.length) payload.voice_note_ids = voiceNoteIds;
+                if (skillIds.length) payload.skill_ids = skillIds;
+            }
+            setSendFeedback(thread, 'Enviando mensagem…', 'send', 'pending');
             const { message } = await request(endpoint(thread), payload);
             if (!validMessage(message)) throw new RequestError(0);
             sent = true;
@@ -2310,7 +2338,7 @@ export function initializeChat(chat) {
             }
             void loadConversations({ preserve: true });
         } catch (error) {
-            sendFailure(thread, error);
+            sendFailure(thread, error, payload);
         } finally {
             const restoreFocus = document.activeElement === cancelUpload && thread === active;
             thread.uploadController = null;

@@ -1489,7 +1489,7 @@ def test_web_interruption_diagnosis_requires_terminal_confirmation(web_gateway, 
 
 
 @pytest.mark.parametrize("shutdown_confirmed", [True, False])
-@pytest.mark.parametrize("history_status", ["completed", "interrupted", "abandoned", "inProgress", None])
+@pytest.mark.parametrize("history_status", ["completed", "failed", "interrupted", "abandoned", "inProgress", None])
 def test_web_resume_reuses_original_message_and_checks_the_old_turn(web_gateway, shutdown_confirmed, history_status):
     """Uma retomada só gera trabalho após consultar o turno original e consome o aviso uma vez."""
     gateway, app = web_gateway
@@ -1545,9 +1545,8 @@ def test_web_resume_reuses_original_message_and_checks_the_old_turn(web_gateway,
         assert [method for method, _ in app.calls] == ["thread/read", "thread/resume", "turn/start"]
         request = app.calls[-1][1]
         assert request["threadId"] == "original-thread"
-        assert request["clientUserMessageId"] != inbox
-        assert "verifique se ela já ocorreu" in request["input"][0]["text"]
-        assert request["input"][1]["text"] == prompt["text"]
+        assert "clientUserMessageId" not in request
+        assert request["input"] == []
 
 
 def test_web_recovers_usage_limit_failure_with_accepted_start(web_gateway):
@@ -1556,6 +1555,7 @@ def test_web_recovers_usage_limit_failure_with_accepted_start(web_gateway):
     conversation = gateway.store.web_create(owner)["id"]
     public = gateway.store.web_submit(owner, conversation, "a" * 16, "Verifique a entrada")
     internal = "web:" + conversation
+    gateway._bind_web_thread(internal, 0, "known-thread", "fixture:web-input-v6")
     inbox = gateway.store.next_input(internal, 0)
     execution = gateway.store.reserve(internal, 0, inbox["id"], 3)
     gateway.store.bind(execution, app.process_epoch, "known-thread", "known-turn")
@@ -1570,6 +1570,73 @@ def test_web_recovers_usage_limit_failure_with_accepted_start(web_gateway):
     assert [method for method, _ in app.calls] == ["thread/read"]
     message = gateway.store.web_message(owner, conversation, public["id"])
     assert (message["state"], message["failure_code"]) == ("failed", "usage_limit_exceeded")
+    assert message["resume_token"] == execution
+
+    gateway.resume_web_turn(owner, conversation, public["id"], execution)
+    wait_idle(gateway)
+    assert [method for method, _ in app.calls] == ["thread/read", "thread/read", "thread/resume", "turn/start"]
+    assert app.calls[-1][1]["input"] == []
+    prompt, reply = gateway.store.web_history(owner, conversation)["messages"]
+    assert (prompt["id"], prompt["state"], reply["in_reply_to"]) == (public["id"], "completed", public["id"])
+
+
+@pytest.mark.parametrize("newer_turn", [False, True])
+def test_web_retry_resumes_empty_result_only_while_it_is_the_last_turn(web_gateway, newer_turn):
+    gateway, app = web_gateway
+    owner = "a" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    public = gateway.store.web_submit(owner, conversation, "a" * 16, "Pedido com resposta vazia")
+    internal = "web:" + conversation
+    inbox = gateway.store.next_input(internal, 0)["id"]
+    execution = gateway.store.reserve(internal, 0, inbox, 30)
+    gateway._bind_web_thread(internal, 0, "original-thread", "fixture:web-input-v6")
+    gateway.store.bind(execution, app.process_epoch, "original-thread", "old-turn")
+    gateway.store.operation_result(gateway.store.operation(inbox, execution, "turn/start", None), "accepted")
+    gateway.store.save_terminal_output(execution, "completed", None, "empty", "text", False)
+    message = gateway.store.web_message(owner, conversation, public["id"])
+    assert (message["failure_code"], message["resume_token"]) == ("empty_result", execution)
+    app.history = [{"id": "old-turn", "status": "completed", "items": []}]
+    if newer_turn:
+        app.history.append({"id": "new-turn", "status": "completed", "items": []})
+        with pytest.raises(WebConversationError) as error:
+            gateway.resume_web_turn(owner, conversation, public["id"], execution)
+        assert error.value.code == "resume_superseded"
+        assert [method for method, _ in app.calls] == ["thread/read"]
+        return
+
+    gateway.resume_web_turn(owner, conversation, public["id"], execution)
+    wait_idle(gateway)
+    assert [method for method, _ in app.calls] == ["thread/read", "thread/resume", "turn/start"]
+    assert app.calls[-1][1]["input"] == []
+    assert gateway.store.web_message(owner, conversation, public["id"])["state"] == "completed"
+
+
+@pytest.mark.parametrize("kind", ["not_sent", "rejected", None])
+def test_web_retries_unprocessed_input_with_same_message(web_gateway, kind):
+    gateway, app = web_gateway
+    owner = "a" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    public = gateway.store.web_submit(owner, conversation, "a" * 16, "Pedido original", reply_mode="audio")
+    internal = "web:" + conversation
+    inbox = gateway.store.next_input(internal, 0)["id"]
+    execution = gateway.store.reserve(internal, 0, inbox, 30)
+    if kind:
+        gateway.store.operation_result(gateway.store.operation(inbox, execution, "turn/start", None), kind)
+    gateway.store.fail_input(inbox, "preparation_failed")
+    gateway.store.terminal(execution, "not_started")
+    notice = gateway.store.web_message(owner, conversation, public["id"])
+    assert (notice["failure_code"], notice["resume_token"]) == ("input_not_sent", execution)
+
+    gateway.resume_web_turn(owner, conversation, public["id"], execution)
+    gateway.resume_web_turn(owner, conversation, public["id"], execution)
+    wait_idle(gateway)
+    assert [method for method, _ in app.calls] == ["thread/start", "turn/start"]
+    start = app.calls[-1][1]
+    assert start["clientUserMessageId"] == inbox
+    assert start["input"][0] == {"type": "text", "text": "Pedido original"}
+    assert "resposta em áudio" in start["input"][-1]["text"]
+    prompt, reply = gateway.store.web_history(owner, conversation)["messages"]
+    assert (prompt["id"], prompt["client_message_id"], reply["in_reply_to"]) == (public["id"], "a" * 16, public["id"])
 
 
 def test_web_preserves_uncertain_start_without_replaying_input(web_gateway):
@@ -1591,6 +1658,9 @@ def test_web_preserves_uncertain_start_without_replaying_input(web_gateway):
     assert repeated["state"] == "uncertain" and repeated["failure_code"] == "outcome_unknown"
     assert [method for method, _ in app.calls] == ["thread/start", "turn/start"]
     assert gateway.database.execute("SELECT state FROM input_operations").fetchall() == [("uncertain",)]
+    with pytest.raises(WebConversationError, match="não confirmou o desfecho"):
+        gateway.resume_web_turn(owner, conversation, public["id"], repeated["resume_token"])
+    assert [method for method, _ in app.calls] == ["thread/start", "turn/start", "thread/read"]
 
 
 def test_web_catalog_uses_all_visible_models_and_compatible_efforts(web_gateway):

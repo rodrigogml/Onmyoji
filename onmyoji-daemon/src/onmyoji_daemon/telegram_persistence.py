@@ -955,7 +955,7 @@ class GatewayStore:
     def save_terminal_output(
         self, execution: str, result: str, text: str | None, item: str, mode: str, delete_thoughts: bool,
         *, web_failure_code: str | None = None, web_response=None, telegram_parts: list[dict] | None = None,
-        recover_gateway_stop: bool = False, web_native_plan: bool = False,
+        recover_web_output: bool = False, web_native_plan: bool = False,
     ) -> None:
         """Persiste terminalidade e conteúdo antes de liberar a espera do turno.
 
@@ -972,8 +972,8 @@ class GatewayStore:
                 return
             if previous and previous[4] and previous[5] and result == "completed" and not web_native_plan:
                 result, text = "completed_silent", None
-            correction = (recover_gateway_stop and previous and previous[4]
-                          and previous[1] == "interrupted" and result in {"completed", "completed_silent"})
+            correction = (recover_web_output and previous and previous[4]
+                          and previous[1] in {"interrupted", "failed"} and result in {"completed", "completed_silent"})
             if (previous and previous[0] == "terminal" and previous[1] in CONFIRMED_TERMINAL and previous[2]
                     and previous[3] is not None and not correction):
                 # Um callback repetido ou um histórico incompleto não pode
@@ -1003,13 +1003,15 @@ class GatewayStore:
             if previous and previous[4]:
                 if result in {"completed", "completed_silent"}:
                     self.web.finish(execution, state="completed", text=text or "", media_final=result == "completed_silent",
-                                    response=web_response, recover_gateway_stop=bool(correction))
+                                    response=web_response, recover_web_output=bool(correction))
                 else:
                     if previous[7] and result in ("interrupted", "not_started", "not_sent"):
                         failure = "cancelled"
                         self.db.execute("UPDATE execution_turns SET user_cancelled=1 WHERE execution_id=?", (execution,))
                     elif result == "interrupted":
                         failure = previous[6] or ("gateway_stopped" if previous[1] == "gateway_restarted" else "turn_interrupted")
+                    elif result in ("not_started", "not_sent", "rejected"):
+                        failure = "input_not_sent"
                     else:
                         failure = web_failure_code or "turn_failed"
                     self.web.finish(execution, state="failed", failure_code=failure)

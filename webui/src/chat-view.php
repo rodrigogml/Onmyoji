@@ -665,7 +665,7 @@ if ($chatLive ?? false) :
                 <p data-chat-turn-resume-status role="status" hidden></p>
             </div>
             <button class="chat-turn-resume" type="button" data-chat-turn-resume hidden>
-                <span aria-hidden="true">↻</span> Retomar
+                <span aria-hidden="true">↻</span> Tentar novamente
             </button>
         </section>
     </template>

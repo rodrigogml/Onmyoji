@@ -1248,7 +1248,7 @@ def test_specialist_interrupted_resume_can_only_be_removed_after_a_pre_dispatch_
     store.record_web_interrupt(execution, "gateway_stopped")
     store.save_terminal_output(execution, "interrupted", None, "interruption", "text", False)
     target = store.web.resume_target(OWNER, chat, message["id"], execution)
-    store.web.requeue_interrupted_turn(chat, message["id"], execution, target, "turn")
+    store.web.requeue_web_turn(chat, message["id"], execution, target, "turn")
     assert "queue_revision" not in store.web_history(OWNER, chat)["queued_message"]
     _, retry = reserve_message(store, chat)
     assert store.web.mark_specialist_failure(retry)

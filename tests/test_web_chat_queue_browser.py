@@ -27,9 +27,11 @@ QUEUE_CHECK = r"""
         const removed = new Map();
         const posts = [];
         const actions = [];
+        const retries = [];
         let queued = null;
         let sequence = active.sequence;
         let nextSubmitFails = false;
+        let nextSendUnavailable = false;
         let nextActionFails = false;
 
         const observed = () => 1700000000 + performance.now() / 1000;
@@ -39,9 +41,9 @@ QUEUE_CHECK = r"""
             ...(active.state === 'running' ? {execution_started_at: started, execution_observed_at: observed()} : {})});
         const composerStatus = ({id, sequence, state, failure_code}) => ({id, sequence, state, failure_code});
         const update = (item, fields) => Object.assign(item, fields, {updated_at: timestamp()});
-        const fail = (code) => update(active, {state: 'failed', failure_code: code});
+        const fail = (code) => update(active, {state: 'failed', failure_code: code, resume_token: 'execution-token'});
         window.queueFixture = {
-            posts, actions,
+            posts, actions, retries,
             finishSteer() {
                 update(active, {state: 'completed'});
                 delete queued.queue_routing;
@@ -51,6 +53,7 @@ QUEUE_CHECK = r"""
             },
             fail,
             rejectNextSubmit() { nextSubmitFails = true; },
+            failNextSend() { nextSendUnavailable = true; },
             rejectNextAction(status = 503) { nextActionFails = status; },
             finishQueued() {
                 started = observed();
@@ -74,7 +77,17 @@ QUEUE_CHECK = r"""
             if (url.pathname === messages && !url.searchParams.has('goal')) {
                 if (options?.method === 'POST') {
                     const payload = JSON.parse(options.body);
+                    if (payload.resume_message_id) {
+                        retries.push(payload);
+                        delete active.resume_token;
+                        delete active.failure_code;
+                        return Response.json({message: update(active, {state: 'running'})});
+                    }
                     posts.push(payload);
+                    if (nextSendUnavailable) {
+                        nextSendUnavailable = false;
+                        return Response.json({error: {code: 'service_unavailable'}}, {status: 503});
+                    }
                     if (nextSubmitFails) {
                         nextSubmitFails = false;
                         active = message('failed-before-send', ++sequence, payload.text, 'running');
@@ -238,6 +251,13 @@ QUEUE_CHECK = r"""
     await evaluate("window.queueFixture.fail('usage_limit_exceeded')");
     await waitFor(`!${state}.hidden && ${label}.textContent === 'Falhou' && !${timer} && ${historyText}.includes('Limite de uso do Codex atingido')`,
         'A falha deve atualizar o estado do compositor e informar a causa no histórico.');
+    const retryTurn = node('[data-chat-turn-error] [data-chat-turn-resume]:not([hidden])');
+    await waitFor(`${retryTurn}?.textContent.includes('Tentar novamente')`, 'O erro deve oferecer uma retentativa.');
+    await setText('Rascunho separado da retentativa');
+    await click(retryTurn);
+    await waitFor(`!${retryTurn} && ${input}.value === 'Rascunho separado da retentativa'
+        && JSON.stringify(queueFixture.retries[0]) === '{"resume_message_id":"queued-20","resume_token":"execution-token"}'`,
+        'Retentar deve identificar o turno original e preservar o rascunho.');
 
     await evaluate('window.queueFixture.rejectNextSubmit()');
     await setText('Mensagem não entregue');
@@ -305,6 +325,14 @@ QUEUE_CHECK = r"""
     await click(action('edit'));
     await waitFor(`${queue}.hidden && !${input}.readOnly && ${input}.value === 'Planejar a próxima etapa'
         && ${planning}.getAttribute('aria-pressed') === 'false'`, 'Editar uma mensagem não deve reativar Planejamento.');
+    await evaluate('window.queueFixture.failNextSend()');
+    await click(send);
+    const retrySend = node('[data-portal-notification="error"] .portal-notification-retry:not([hidden])');
+    await waitFor(`${retrySend}?.textContent === 'Tentar novamente'`, 'Um envio sem confirmação deve oferecer retentativa.');
+    await click(retrySend);
+    await waitFor(`!${queue}.hidden && !${input}.value
+        && JSON.stringify(queueFixture.posts.at(-1)) === JSON.stringify(queueFixture.posts.at(-2))`,
+        'A retentativa deve enviar o mesmo corpo e a mesma chave de idempotência.');
 """
 
 

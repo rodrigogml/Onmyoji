@@ -1493,10 +1493,12 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
         verify_context = managed or contextual or previous_contextual
         has_current_tools = (previous_contract or "").endswith(tool_revision)
         rotate = managed and previous_contract != contract
+        if resume_thread and rotate:
+            raise CodexProtocolError("O contexto do especialista mudou desde a execução original.", kind="not_sent")
         migrate_tools = bool(previous and (not has_current_tools or clean or rotate))
         if delegated:
             contextual = verify_context = True
-        if previous and ((resume_thread and not rotate) or not migrate_tools):
+        if previous and (resume_thread or not migrate_tools):
             if delegated:
                 runtime.configure_public(params, previous)
             try:
