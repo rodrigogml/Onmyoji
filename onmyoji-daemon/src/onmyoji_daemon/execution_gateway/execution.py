@@ -1075,7 +1075,20 @@ class ExecutionGateway(WebGoalExecution, WebPlanningQuestions, ExecutionRecovery
             if resume:
                 context_args["resume_thread"] = resume["thread"]
             try:
-                thread = self._app_web_thread(conversation, client, generation, preferences[0], **context_args)
+                epoch = getattr(client, "process_epoch", None)
+                try:
+                    thread = self._app_web_thread(conversation, client, generation, preferences[0], **context_args)
+                except CodexProtocolError as error:
+                    if (error.kind != "transport_lost" or self.stop_event.is_set() or slot.cancel_requested
+                            or generation != self._generation(conversation)
+                            or client.running() and getattr(client, "process_epoch", None) == epoch):
+                        raise
+                    # A preparação da thread ainda não enviou a mensagem ao Codex.
+                    self._diagnostic("thread.prepare_retry", reason=error.kind, execution_id=slot.identifier)
+                    client = self._app_client()
+                    if slot.cancel_requested or generation != self._generation(conversation):
+                        raise DeliverySuppressed("A conversa mudou durante a recuperação do App Server.")
+                    thread = self._app_web_thread(conversation, client, generation, preferences[0], **context_args)
             except DeliverySuppressed:
                 raise
             except Exception:

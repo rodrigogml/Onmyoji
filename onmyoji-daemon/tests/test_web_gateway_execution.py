@@ -164,6 +164,39 @@ def wait_idle(gateway):
         assert gateway.workers_changed.wait_for(lambda: not gateway.workers, timeout=3)
 
 
+def test_web_recovers_transport_lost_while_resuming_thread_before_submitting_turn(web_gateway, monkeypatch):
+    gateway, app = web_gateway
+    owner = "b" * 64
+    store = gateway.store
+    conversation = store.web_create(owner)["id"]
+    destination = "web:" + conversation
+    store.web_submit(owner, conversation, "a" * 16, "Primeira mensagem")
+    gateway._wake_worker(destination)
+    wait_idle(gateway)
+    assert app.turns == 1
+
+    request = app.request
+
+    def lose_transport(method, params, **kwargs):
+        if method != "thread/resume":
+            return request(method, params, **kwargs)
+        app.stop()
+        raise CodexProtocolError("Conexão perdida.", kind="transport_lost", method=method)
+
+    replacement = AppServer(gateway)
+    replacement.process_epoch = "web-recovered"
+    replacement.turns = app.turns
+    monkeypatch.setattr(app, "request", lose_transport)
+    monkeypatch.setattr(gateway, "_app_client", lambda: app if app.running() else replacement)
+    store.web_submit(owner, conversation, "b" * 16, "Mensagem com a conexão recuperada")
+    gateway._wake_worker(destination)
+    wait_idle(gateway)
+
+    assert [method for method, _ in replacement.calls] == ["thread/resume", "turn/start"]
+    assert replacement.calls[-1][1]["input"][0]["text"] == "Mensagem com a conexão recuperada"
+    assert store.web_history(owner, conversation)["messages"][-1]["text"] == "Resposta 2"
+
+
 def _wait_active_web_turn(gateway, destination):
     def started():
         with gateway.app_server_lock:

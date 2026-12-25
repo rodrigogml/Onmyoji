@@ -130,7 +130,37 @@ BROWSER_CHECK = r"""
 """
 
 
-def test_composer_formats_markdown_while_typing_and_handles_clipboard(tmp_path, monkeypatch):
+ANDROID_CHECK = r"""
+    const input = 'document.querySelector("[data-chat-input]")';
+    const preview = 'document.querySelector(".chat-markdown-preview")';
+    await command('Emulation.setUserAgentOverride', {
+        userAgent: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36',
+    });
+    await command('Emulation.setDeviceMetricsOverride', {width:412, height:915, deviceScaleFactor:2, mobile:true});
+    await command('Emulation.setFocusEmulationEnabled', {enabled:true});
+    const navigate = () => command('Page.navigate', {url:base + '/?section=conversas&conversation=' + threadId});
+    await navigate();
+    await waitFor(`${input} instanceof HTMLTextAreaElement && ${preview}
+        && document.querySelector('[data-chat-title]').textContent === 'Teste do compositor'`, 'O Android deve usar o campo nativo.');
+    await evaluate(`${input}.focus()`);
+    await command('Input.insertText', {text: '**Voltei** '});
+    await evaluate(`${input}.blur(); ${input}.focus();`);
+    await command('Input.imeSetComposition', {text:'acao', selectionStart:4, selectionEnd:4});
+    await command('Input.insertText', {text:'ação'});
+    await waitFor(`${input}.value === '**Voltei** ação' && document.activeElement === ${input}
+        && !${preview}.hidden && ${preview}.querySelector('strong')?.textContent === 'Voltei'`,
+        'A composição precisa confirmar o texto no rascunho e na prévia.');
+    await navigate();
+    await waitFor(`${input}.value === '**Voltei** ação' && ${preview}.querySelector('strong')`,
+        'O texto composto precisa continuar no rascunho ao reabrir a conversa.');
+    await evaluate(`document.querySelector('[data-chat-send]').click()`);
+    await waitFor(`document.querySelector('.chat-message-user [data-chat-message-text]')?.textContent.includes('Voltei ação')`,
+        'O envio precisa preservar os caracteres compostos.');
+"""
+
+
+@pytest.mark.parametrize("scenario", [BROWSER_CHECK, ANDROID_CHECK], ids=["desktop", "android"])
+def test_composer_formats_markdown_while_typing_and_handles_clipboard(tmp_path, monkeypatch, scenario):
     php = shutil.which("php")
     if not php:
         pytest.skip("PHP CLI não disponível.")
@@ -150,4 +180,4 @@ def test_composer_formats_markdown_while_typing_and_handles_clipboard(tmp_path, 
         thread = gateway.store.web_create(owner, "Teste do compositor")
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
-            run_browser_check(tmp_path, url, cookies, f"const threadId = {json.dumps(thread['id'])};\n" + BROWSER_CHECK)
+            run_browser_check(tmp_path, url, cookies, f"const threadId = {json.dumps(thread['id'])};\n" + scenario)

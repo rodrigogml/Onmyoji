@@ -37,7 +37,7 @@ export function initializeChat(chat) {
         || !draftFiles || !voice || !voicePreview || !dropOverlay || !send || !status) return;
 
     const codeTemplate = chat.querySelector('[data-chat-code-template]');
-    const input = bindChatComposer(field);
+    const { input, refresh: refreshComposer } = bindChatComposer(field, codeTemplate);
     const media = window.matchMedia('(max-width: 820px)');
     const navigatePanel = bindChatNavigation(chat, media, showPanel);
     const regions = new Map([...chat.querySelectorAll('[data-chat-region]')].map((region) => [region.dataset.chatRegion, region]));
@@ -197,6 +197,7 @@ export function initializeChat(chat) {
     function renderDraft() {
         const draft = currentDraft();
         input.value = draft.text;
+        refreshComposer();
         voicePreview.hidden = !draft.voice;
         voice.setAttribute('aria-pressed', String(draft.voice));
         const chips = document.createDocumentFragment();
@@ -640,6 +641,7 @@ export function initializeChat(chat) {
     });
     input.addEventListener('input', () => {
         currentDraft().text = input.value;
+        refreshComposer();
     });
     input.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {

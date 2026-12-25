@@ -1755,6 +1755,26 @@ a.chat-file-card {
     outline: none;
 }
 
+.chat-markdown-preview {
+    min-inline-size: 0;
+    padding: .25rem .55rem;
+    border-block-start: 1px solid var(--border);
+}
+
+.chat-markdown-preview > summary {
+    color: var(--muted);
+    font-size: .8125rem;
+    cursor: pointer;
+}
+
+.chat-markdown-preview-content {
+    max-block-size: min(9rem, 19cqh);
+    margin-block-start: .35rem;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+}
+
 .chat-composer .markdown-input {
     min-inline-size: 0;
     min-block-size: calc(1.45em + .8rem);

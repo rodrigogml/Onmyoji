@@ -1,4 +1,6 @@
 import { mountMarkdownInput } from './markdown-input.js';
+import { renderMessageText } from './chat-format.js';
+import { messageTextLimit } from './chat-shared-content.js';
 
 // Resolve o campo a cada atalho: a navegação do portal pode substituir o chat.
 document.addEventListener('keydown', (event) => {
@@ -17,11 +19,43 @@ document.addEventListener('keydown', (event) => {
     if (document.activeElement === input) event.preventDefault();
 });
 
-export function bindChatComposer(field) {
+export function bindChatComposer(field, codeTemplate) {
+    // O campo nativo mantém a composição e a autocorreção sob controle do teclado Android.
+    if (/\bAndroid\b/i.test(navigator.userAgent)) {
+        return { input: field, refresh: bindNativePreview(field, codeTemplate) };
+    }
     const owner = field.closest('[data-portal-chat]');
     const { input, destroy } = mountMarkdownInput(field, document.querySelector('script[type="importmap"]')?.nonce);
     owner?.addEventListener('portal:chat-discard', destroy, { once: true });
-    return input;
+    return { input, refresh: () => {} };
+}
+
+function bindNativePreview(input, codeTemplate) {
+    const preview = document.createElement('details');
+    preview.className = 'chat-markdown-preview';
+    preview.hidden = true;
+    const summary = document.createElement('summary');
+    summary.textContent = 'Prévia Markdown';
+    const content = document.createElement('div');
+    content.className = 'chat-markdown-preview-content';
+    preview.append(summary, content);
+    input.after(preview);
+    let lastText;
+    let frame;
+    return () => {
+        if (frame || input.value === lastText) return;
+        frame = requestAnimationFrame(() => {
+            frame = null;
+            lastText = input.value;
+            const rendered = document.createDocumentFragment();
+            if (lastText.length <= messageTextLimit * 2 && lastText.trim() && [...lastText].length <= messageTextLimit) {
+                renderMessageText(rendered, lastText, codeTemplate);
+            }
+            preview.hidden = !rendered.querySelector('h1,h2,h3,h4,h5,h6,strong,b,em,i,u,del,s,ul,ol,blockquote,code,hr,a,table,details');
+            content.replaceChildren();
+            if (!preview.hidden) content.append(rendered);
+        });
+    };
 }
 
 const longClipboardText = /^[\s\S]{3001}/u;

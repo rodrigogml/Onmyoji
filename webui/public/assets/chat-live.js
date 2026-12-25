@@ -51,7 +51,7 @@ export function initializeChat(chat) {
     const newer = chat.querySelector('[data-chat-live-newer]');
     const latest = chat.querySelector('[data-chat-live-latest]');
     const form = chat.querySelector('[data-chat-composer]');
-    const input = bindChatComposer(form.querySelector('[data-chat-input]'));
+    const { input, refresh: refreshComposer } = bindChatComposer(form.querySelector('[data-chat-input]'), codeTemplate);
     const send = form.querySelector('[data-chat-send]');
     const cancelUpload = chat.querySelector('[data-chat-cancel-upload]');
     const fileClose = chat.querySelector('[data-chat-close-files]');
@@ -376,6 +376,7 @@ export function initializeChat(chat) {
             forgetAttempt(thread);
             if (thread === composerThread() && input.value === command) {
                 input.value = '';
+                refreshComposer();
             }
         },
     });
@@ -586,6 +587,7 @@ export function initializeChat(chat) {
     });
 
     function syncControls() {
+        refreshComposer();
         browser.sync(active);
         const draft = composerThread();
         const isArchived = active?.record.archived === true;

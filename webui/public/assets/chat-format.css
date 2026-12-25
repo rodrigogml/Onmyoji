@@ -1,36 +1,37 @@
-[data-chat-message-text], .chat-message-body [data-chat-message-text] p, [data-chat-message-text].chat-message-body p {
+[data-chat-message-text], .chat-message-body [data-chat-message-text] p, [data-chat-message-text].chat-message-body p,
+.chat-markdown-preview-content {
     white-space: normal;
 }
 
-[data-chat-message-text] {
+:is([data-chat-message-text], .chat-markdown-preview-content) {
     min-width: 0;
     line-height: 1.55;
 }
 
-[data-chat-message-text] :is(h1, h2, h3, h4, h5, h6) {
+:is([data-chat-message-text], .chat-markdown-preview-content) :is(h1, h2, h3, h4, h5, h6) {
     margin: 0;
     line-height: 1.25;
     font-weight: 700;
     text-wrap: pretty;
 }
 
-[data-chat-message-text] h1 { font-size: 1.4em; }
-[data-chat-message-text] h2 { font-size: 1.22em; }
-[data-chat-message-text] h3 { font-size: 1.1em; }
-[data-chat-message-text] :is(h4, h5, h6) { font-size: 1em; }
+:is([data-chat-message-text], .chat-markdown-preview-content) h1 { font-size: 1.4em; }
+:is([data-chat-message-text], .chat-markdown-preview-content) h2 { font-size: 1.22em; }
+:is([data-chat-message-text], .chat-markdown-preview-content) h3 { font-size: 1.1em; }
+:is([data-chat-message-text], .chat-markdown-preview-content) :is(h4, h5, h6) { font-size: 1em; }
 
-[data-chat-message-text] :is(ul, ol) { padding-inline-start: 1.5em; }
-[data-chat-message-text] li + li { margin-block-start: 0.16em; }
-[data-chat-message-text] blockquote {
+:is([data-chat-message-text], .chat-markdown-preview-content) :is(ul, ol) { padding-inline-start: 1.5em; }
+:is([data-chat-message-text], .chat-markdown-preview-content) li + li { margin-block-start: 0.16em; }
+:is([data-chat-message-text], .chat-markdown-preview-content) blockquote {
     padding-inline: 0.8em;
     border-inline-start: 3px solid var(--gold);
     color: var(--muted);
 }
 
-[data-chat-message-text] :is(blockquote, li) > :first-child { margin-block-start: 0; }
-[data-chat-message-text] :is(blockquote, li) > :last-child { margin-block-end: 0; }
-[data-chat-message-text] hr { width: 100%; border: 0; border-top: 1px solid var(--border); }
-[data-chat-message-text] :is(:not(pre) > code, kbd) {
+:is([data-chat-message-text], .chat-markdown-preview-content) :is(blockquote, li) > :first-child { margin-block-start: 0; }
+:is([data-chat-message-text], .chat-markdown-preview-content) :is(blockquote, li) > :last-child { margin-block-end: 0; }
+:is([data-chat-message-text], .chat-markdown-preview-content) hr { width: 100%; border: 0; border-top: 1px solid var(--border); }
+:is([data-chat-message-text], .chat-markdown-preview-content) :is(:not(pre) > code, kbd) {
     border-radius: 0.25em;
     padding: 0.07em 0.3em;
     background: var(--field);
