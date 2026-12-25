@@ -48,7 +48,7 @@ def daemon_python(root: Path) -> Path:
     return shared_runtime.python(root)
 
 
-_RUNTIME_PROBE = """import sys
+_CORE_RUNTIME_PROBE = """import sys
 from importlib.metadata import version
 def parsed(name): return tuple(int(part) for part in version(name).split('.')[:2])
 assert sys.version_info >= (3, 11)
@@ -63,10 +63,19 @@ from croniter import croniter
 from PIL import Image
 """
 
+# A manutenção verifica o transporte de push. Uma instância anterior ainda pode iniciar
+# o daemon e entregar os avisos no portal antes de preparar essas bibliotecas.
+_RUNTIME_PROBE = _CORE_RUNTIME_PROBE + """
+assert (2, 3) <= parsed('pywebpush') < (2, 4)
+assert (1, 9) <= parsed('py-vapid') < (2, 0)
+from pywebpush import WebPusher
+from py_vapid import Vapid02
+"""
 
-def _runtime_ready(executable: Path) -> bool:
+
+def _runtime_ready(executable: Path, *, include_push: bool = False) -> bool:
     if not executable.is_file(): return False
-    probe = _RUNTIME_PROBE
+    probe = _RUNTIME_PROBE if include_push else _CORE_RUNTIME_PROBE
     try:
         result = subprocess.run([str(executable), "-I", "-B", "-c", probe], text=True, capture_output=True, check=False, timeout=10)
         return result.returncode == 0
@@ -113,7 +122,7 @@ def ensure_runtime(root: Path, show_progress: bool = False, allow_install: bool 
     """Prepara o runtime; ``use_sudo`` autoriza somente a instalação global do pip."""
     try:
         executable = daemon_python(root)
-        if _runtime_ready(executable) and (not repair or not allow_install):
+        if _runtime_ready(executable, include_push=allow_install) and (not repair or not allow_install):
             return True, "Runtime Python do Shikigami está pronto."
         if not allow_install:
             return False, "O runtime Python do Shikigami não possui os componentes necessários. Use a manutenção para instalá-los."

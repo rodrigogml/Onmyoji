@@ -64,6 +64,8 @@ from onmyoji_daemon.setup_initial import (
 PYTHON_COMPONENTS = (
     ("aiohttp", "Daemon", "Daemon, Telegram e Mini Apps"),
     ("cryptography", "Daemon", "Daemon e certificados locais"),
+    ("pywebpush", "Daemon", "Notificações Web Push"),
+    ("py-vapid", "Daemon", "Identificação do servidor Web Push"),
     ("pywin32", "Windows e Excel", "Serviço do Windows e MCP Excel desktop"),
     ("boto3", "Daemon", "MCP AWS"),
     ("paramiko", "Daemon", "MCP SSH"),

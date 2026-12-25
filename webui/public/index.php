@@ -138,6 +138,7 @@ $sections = [
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Geral', 'icon' => 'safe', 'menu' => 'settings'],
     'codex' => ['label' => 'Codex CLI', 'group' => 'Geral', 'icon' => 'agent', 'menu' => 'settings'],
     'execucao' => ['label' => 'Execução das conversas', 'group' => 'Geral', 'icon' => 'clock', 'menu' => 'settings'],
+    'notificacoes' => ['label' => 'Notificações', 'group' => 'Geral', 'icon' => 'bell', 'menu' => 'settings'],
     'especialistas' => ['label' => 'Especialistas', 'group' => 'Geral', 'icon' => 'agent', 'menu' => 'settings'],
     'developer-instructions' => ['label' => 'Developer Instructions', 'group' => 'Geral', 'icon' => 'file', 'menu' => 'settings'],
     'cloudflare' => ['label' => 'Cloudflare', 'group' => 'Geral', 'icon' => 'cloudflare', 'menu' => 'settings'],
@@ -183,7 +184,8 @@ if (!is_string($section) || !isset($sections[$section])) {
     http_response_code(404);
     exit('Seção não encontrada.');
 }
-$chatLive = $section === 'conversas' && webConversationsConfigured($root);
+$conversationsEnabled = webConversationsConfigured($root);
+$chatLive = $section === 'conversas' && $conversationsEnabled;
 $isChannelMedia = in_array($section, ['anexos', 'audio', 'telegram'], true);
 $isEccovox = $section === 'eccovox';
 $chatStartsInList = $section === 'conversas' && (!isset($_GET['section']) || isset($_GET['project']));
@@ -813,6 +815,7 @@ switch ($section) {
         }
         break;
     case 'execucao':
+    case 'notificacoes':
     case 'especialistas':
     case 'notas':
         $enabled = true;

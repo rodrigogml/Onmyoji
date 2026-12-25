@@ -1,0 +1,112 @@
+.notice-settings {
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+}
+
+.notice-settings [hidden], .notice-settings [data-notice-status]:empty,
+.notice-devices:empty, .notice-actions:not(:has(button:not([hidden]))) {
+    display: none;
+}
+
+.notice-settings .form-fields {
+    gap: .85rem;
+}
+
+.notice-settings p, .notice-devices small {
+    max-width: 72ch;
+    margin: 0;
+    color: var(--muted);
+    font-size: .9rem;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+
+.notice-settings .form-field {
+    max-width: 26rem;
+}
+
+.notice-state, .notice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .6rem .85rem;
+    align-items: center;
+}
+
+.notice-state strong {
+    display: inline-flex;
+    gap: .5rem;
+    align-items: center;
+    font-size: .96rem;
+}
+
+.notice-state strong::before {
+    content: "";
+    width: .6rem;
+    height: .6rem;
+    border-radius: 50%;
+    background: var(--muted);
+}
+
+.notice-state strong[data-active]::before {
+    background: var(--mint);
+}
+
+.notice-settings [data-notice-status][data-error] {
+    color: var(--red);
+}
+
+.notice-settings .primary-button {
+    white-space: normal;
+    min-height: 2.65rem;
+    overflow-wrap: anywhere;
+}
+
+.notice-settings .switch-field:has(input:disabled) {
+    opacity: .7;
+    cursor: default;
+}
+
+.notice-devices {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    list-style: none;
+}
+
+.notice-devices li {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: .8rem;
+}
+
+.notice-devices li + li {
+    margin-block-start: .95rem;
+    padding-block-start: .95rem;
+    border-top: 1px solid var(--border);
+}
+
+.notice-devices li > div {
+    display: grid;
+    gap: .2rem;
+    overflow-wrap: anywhere;
+    min-width: 0;
+    flex: 1 1 13rem;
+}
+
+.notice-devices strong {
+    font-size: .95rem;
+}
+
+.notice-settings dialog {
+    width: min(26rem, calc(100vw - 2rem));
+}
+
+@media (max-width: 34rem) {
+    .notice-actions, .notice-actions button {
+        width: 100%;
+    }
+}

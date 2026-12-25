@@ -202,6 +202,20 @@ No menu **Opções** da conversa aberta ou do cartão, **Arquivar** envia o hist
 
 No celular, toque em **Ver conversas** para voltar à lista. Ao reabrir a conversa no mesmo navegador e com a mesma conta, o compositor recupera o texto, os arquivos anexados e as gravações concluídas, inclusive em uma nova aba. O rascunho fica no navegador até o envio.
 
+## Notificações de conversas por e-mail
+
+Com as conversas Web habilitadas, abra **Configurações → Geral → Notificações** em cada navegador que deve receber avisos. O cadastro começa desativado.
+
+1. Confira o nome do dispositivo. Escolha **Ativar neste dispositivo** e conceda a permissão do navegador para receber avisos em segundo plano. **Usar só no portal** funciona sem essa permissão.
+2. Confira **Novas conversas por e-mail** em **Eventos**. Na checagem automática da conta de e-mail, escolha **Novo chat de notificação** como destino.
+3. Selecione **Enviar notificação de teste**. No modo **Portal e sistema**, o teste usa o serviço de push mesmo com o portal em foco. O aceite pelo serviço confirma o envio. Confira também se o sistema exibiu o aviso.
+
+Quando o agente publica a primeira mensagem do novo chat, o portal em foco mostra **Abrir conversa**. Em segundo plano, o navegador cadastrado pode apresentar o aviso pelo sistema. O texto diz apenas que uma conversa começou a partir de um e-mail. Ao tocar no aviso, entre na conta se necessário para abrir a conversa. Fechar o aviso mantém a mensagem como não lida.
+
+Em **Dispositivos cadastrados**, use **Remover** para revogar os avisos de um navegador. **Sair deste dispositivo** também solicita a remoção do cadastro local. Desligar a opção de e-mail vale para o dispositivo atual e preserva a checagem da conta.
+
+Para [Web Push](https://developer.mozilla.org/en-US/docs/Web/API/Push_API), use o endereço HTTPS habitual do painel. [No iPhone e no iPad](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/), abra o aplicativo pela Tela de Início antes de ativar. Se o navegador bloquear a permissão, libere-a nas configurações do site. Se a inscrição expirar, volte à página e selecione **Ativar em segundo plano**.
+
 ## Compartilhar arquivos e links com uma conversa
 
 No Android com o aplicativo instalado pelo Chrome e no Windows com o aplicativo instalado pelo Edge, abra **Compartilhar** no aplicativo de origem e selecione o nome do Shikigami. Se o destino ainda não aparecer no Android, [atualize o aplicativo instalado](#atualizar-o-aplicativo-instalado-no-android). No iPhone e iPad, use **Anexar arquivos** no compositor ou cole o link.

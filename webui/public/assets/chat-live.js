@@ -1561,6 +1561,13 @@ export function initializeChat(chat) {
                     selectionFailure = connectionMessage(error);
                     return;
                 }
+                if (hasLinkedId) {
+                    selectionFailure = '';
+                    saveSelection(closedSelection);
+                    notifyChat(searchOpen, { kind: 'warning', text: 'Esta conversa não está mais disponível.' },
+                        { key: 'chat-linked-missing' });
+                    return;
+                }
                 saveSelection(null);
             }
         }
@@ -2599,6 +2606,11 @@ export function initializeChat(chat) {
     chat.addEventListener('portal:chat-landing', () => {
         closeConversationMenu();
         clearSelection();
+    });
+    chat.addEventListener('portal:chat-linked', () => {
+        closeConversationMenu();
+        clearSelection();
+        void loadConversations();
     });
     chat.addEventListener('portal:chat-project', ({ detail }) => {
         projects.chooseFilter(detail.project);

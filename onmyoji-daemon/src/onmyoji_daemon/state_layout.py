@@ -21,7 +21,7 @@ from .config_publication import operational_file_mode, publish_file
 
 
 LAYOUT_VERSION = 9
-SETUP_VERSION = "2026.12.24.8"
+SETUP_VERSION = "2026.12.25.0"
 APPS_DIRECTORY = Path("shikigami-miniapps")
 MINIAPPS_STATE = APPS_DIRECTORY / ".state"
 MINIAPPS_TMP = APPS_DIRECTORY / ".tmp"
@@ -60,6 +60,11 @@ def version_path(root: Path) -> Path:
 
 def state_path(root: Path, *parts: str) -> Path:
     return root.resolve() / "state" / Path(*parts)
+
+
+def web_push_key_path(root: Path) -> Path:
+    """Chave VAPID gerada pela instância e compartilhada entre as inscrições Web."""
+    return state_path(root, "daemon", "services", "gateway", "web-push-vapid.pem")
 
 
 def execution_policy_path(root: Path) -> Path:

@@ -86,7 +86,7 @@ dialog [data-portal-notifications],
     background: var(--surface-hover);
 }
 
-.portal-notification-retry {
+.portal-notification-retry, .portal-notification-link {
     margin-block-start: 0.6rem;
     padding: 0;
     border: 0;
@@ -97,6 +97,8 @@ dialog [data-portal-notifications],
     font-size: 0.875rem;
     text-decoration: underline;
 }
+
+.portal-notification a:not([hidden]) { display: inline-block; }
 
 @keyframes portal-notification-enter {
     from { transform: translateY(-100%); opacity: 0; }

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|specialists(?:/[a-z0-9][a-z0-9_-]*(?:/profile)?)?|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/execution-settings|/options|/learning|/memory-sessions|/transcribe|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser|/stop|/resume-queue)?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|specialists(?:/[a-z0-9][a-z0-9_-]*(?:/profile)?)?|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/execution-settings|/notifications|/options|/learning|/memory-sessions|/transcribe|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser|/stop|/resume-queue)?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 const WEB_TASKS_PATH = '~\A/api/tasks(?:/(?:settings|preview|dictation|tags|folders(?:/[a-f0-9]{32}|/inbox)?|[a-f0-9]{32}(?:/(?:run|postpone|complete|reopen|resolve))?))?\z~D';
@@ -160,6 +160,40 @@ function handleWebBrowserPanelRoute(string $root, string $method, bool $secure):
     handleWebConversations($root, $resource, $method, $secure, '');
 }
 
+function webConversationsEndpoint(string $root): ?array
+{
+    try {
+        $endpointPath = resolveOnmyojiPath($root, 'tmp/web-ui/conversations-endpoint.json');
+        $raw = $endpointPath !== null && is_file($endpointPath) ? @file_get_contents($endpointPath, false, null, 0, 4097) : false;
+        $endpoint = is_string($raw) && strlen($raw) <= 4096 ? json_decode($raw, true, 4) : null;
+    } catch (RuntimeException) {
+        return null;
+    }
+    $port = $endpoint['port'] ?? null;
+    $token = $endpoint['token'] ?? null;
+    if (($endpoint['host'] ?? null) !== '127.0.0.1' || !is_int($port) || $port < 1 || $port > 65535
+        || !is_string($token) || preg_match('/\A[A-Za-z0-9_-]{43}\z/', $token) !== 1) {
+        return null;
+    }
+    return $endpoint;
+}
+
+/** O logout com CSRF verificado continua funcionando mesmo que o Gateway esteja parado. */
+function disconnectWebNotifications(string $root, mixed $owner, mixed $device): void
+{
+    if (!is_string($owner) || !is_string($device) || preg_match('/\A[a-f0-9]{64}\z/D', $owner) !== 1
+        || preg_match('/\A[a-f0-9]{32}\z/D', $device) !== 1 || !($endpoint = webConversationsEndpoint($root))) {
+        return;
+    }
+    ['port' => $port, 'token' => $token] = $endpoint;
+    $context = stream_context_create(['http' => [
+        'method' => 'POST', 'timeout' => 1.0, 'follow_location' => 0,
+        'header' => "Content-Type: application/json\r\nAuthorization: Bearer $token\r\nX-Onmyoji-Principal: $owner\r\nConnection: close\r\n",
+        'content' => json_encode(['action' => 'disconnect', 'device' => $device], JSON_THROW_ON_ERROR),
+    ]]);
+    @file_get_contents("http://127.0.0.1:$port/api/conversations/notifications", false, $context, 0, 256);
+}
+
 function handleWebConversations(string $root, string $path, string $method, bool $secure, ?string $queryOverride = null): never
 {
     header('Content-Type: application/json; charset=UTF-8');
@@ -169,6 +203,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     }
     $usage = $path === '/api/codex/usage';
     $executionSettings = $path === '/api/conversations/execution-settings';
+    $notifications = $path === '/api/conversations/notifications';
     $turnControl = str_ends_with($path, '/stop') || str_ends_with($path, '/resume-queue');
     $codexSettings = $path === '/api/codex/settings';
     $codexLogin = $path === '/api/codex/login';
@@ -193,7 +228,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         $path === '/api/specialists/settings' => ['GET', 'POST'],
         in_array($path, ['/api/specialists/browse', '/api/specialists/validate', '/api/specialists/refresh'], true) => ['POST'],
         $specialists => ['GET'],
-        $executionSettings, $browser, $path === '/api/conversations/learning', $path === '/api/conversations/memory-sessions' => ['GET', 'POST'],
+        $executionSettings, $notifications, $browser, $path === '/api/conversations/learning', $path === '/api/conversations/memory-sessions' => ['GET', 'POST'],
         $turnControl => ['POST'],
         $transcription => ['POST'],
         $path === '/api/tasks' => ['GET', 'POST'],
@@ -305,26 +340,18 @@ function handleWebConversations(string $root, string $path, string $method, bool
         && !in_array($path, ['/api/conversations/learning', '/api/conversations/memory-sessions'], true) && !webConversationsConfigured($root)) {
         webConversationsError(503, 'service_unavailable');
     }
-    try {
-        $endpointPath = resolveOnmyojiPath($root, 'tmp/web-ui/conversations-endpoint.json');
-        $raw = $endpointPath !== null && is_file($endpointPath) ? @file_get_contents($endpointPath, false, null, 0, 4097) : false;
-        $endpoint = is_string($raw) && strlen($raw) <= 4096 ? json_decode($raw, true, 4) : null;
-    } catch (RuntimeException) {
+    $endpoint = webConversationsEndpoint($root);
+    if (!$endpoint) {
         webConversationsError(503, 'service_unavailable');
     }
-    $port = $endpoint['port'] ?? null;
-    $token = $endpoint['token'] ?? null;
-    if (($endpoint['host'] ?? null) !== '127.0.0.1' || !is_int($port) || $port < 1 || $port > 65535
-        || !is_string($token) || preg_match('/\A[A-Za-z0-9_-]{43}\z/', $token) !== 1) {
-        webConversationsError(503, 'service_unavailable');
-    }
+    ['port' => $port, 'token' => $token] = $endpoint;
 
     $options = [
         'method' => $method,
         'header' => "Accept: application/json\r\nAuthorization: Bearer $token\r\nX-Onmyoji-Principal: $owner\r\nConnection: close\r\n",
         'timeout' => match (true) {
             $browserSettings => 36.0,
-            $specialists, $executionSettings, $turnControl => 10.0,
+            $specialists, $executionSettings, $notifications, $turnControl => 10.0,
             $browser => 8.0,
             $codexSettings, $usage && $method === 'POST' => 85.0,
             $file && $method === 'GET', $fork, $resume => 60.0,
@@ -337,6 +364,12 @@ function handleWebConversations(string $root, string $path, string $method, bool
     ];
     if ($browserVault) {
         $options['header'] .= "X-Onmyoji-Browser-Vault: real\r\n";
+    }
+    if ($notifications) {
+        $pushHost = parse_url('https://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST);
+        if (is_string($pushHost) && preg_match('/\A[a-zA-Z0-9.\[\]:-]{1,253}\z/D', $pushHost)) {
+            $options['header'] .= "X-Onmyoji-Push-Host: $pushHost\r\n";
+        }
     }
     if ($content !== null) {
         $options['header'] .= "Content-Type: application/json\r\n";

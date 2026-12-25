@@ -133,6 +133,8 @@ $icon = static function (string $name): string {
         'folder' => '<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>',
         'folder-search' => '<path d="M12 18.5H5.5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2H9l2 2h7.5a2 2 0 0 1 2 2v2"/><circle cx="16.5" cy="15" r="3.5"/><path d="m19 17.5 2.5 2.5"/>',
         'clock' => '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l2.8 2"/>',
+        'bell' => '<path d="M18 10a6 6 0 0 0-12 0c0 5-2 5-2 7h16c0-2-2-2-2-7ZM10 20a2.5 2.5 0 0 0 4 0M12 2v2"/>',
+        'devices' => '<rect x="2.5" y="4" width="15.5" height="12" rx="2"/><path d="M10 16v4m-4 0h7"/><rect x="15" y="9" width="7" height="12" rx="1.5" fill="var(--surface)"/><path d="M18 18.5h1"/>',
         'calendar' => '<rect x="3.5" y="5.5" width="17" height="15" rx="2"/><path d="M7.5 3.5v4m9-4v4m-13 3h17"/>',
         'calendar-today' => '<rect x="3.5" y="5.5" width="17" height="15" rx="2"/><path d="M7.5 3.5v4m9-4v4m-13 3h17"/><circle cx="12" cy="15.5" r="1.5" fill="currentColor"/>',
         'calendar-week' => '<rect x="3.5" y="5.5" width="17" height="15" rx="2"/><path d="M7.5 3.5v4m9-4v4m-13 3h17m-12 5.5h7m-2.5-2.5 2.5 2.5-2.5 2.5"/>',
@@ -256,7 +258,8 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <link rel="stylesheet" href="<?= $escape($versionedAsset('keepass-vault.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('portal.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('mcp-memory.css')) ?>">
-    <link rel="stylesheet" href="assets/portal-notifications.css">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('portal-notifications.css')) ?>">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('web-notifications.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('codex-settings.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('execution-settings.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('specialists.css')) ?>">
@@ -281,12 +284,17 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <script src="<?= $escape($versionedAsset('codex-usage.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('codex-settings.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('execution-settings.js')) ?>" type="module"></script>
+    <script src="<?= $escape($versionedAsset('web-notifications.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('specialists-settings.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('cloudflare.js')) ?>" type="module"></script>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Ir para o conteúdo</a>
-<div class="app-shell<?= $isChat ? ' chat-shell' : '' ?>" data-settings-shell>
+<div class="app-shell<?= $isChat ? ' chat-shell' : '' ?>" data-settings-shell
+    <?php if ($conversationsEnabled && isset($_SESSION['webAuth']['account'])) : ?>
+     data-notice-scope="<?= hash_hmac('sha256', 'onmyoji/web-notifications/v1', $_SESSION['webAuth']['account']) ?>"
+     data-notice-csrf="<?= $escape($csrf) ?>"
+    <?php endif; ?>>
     <header class="topbar">
         <button class="brand settings-toggle" type="button" data-settings-toggle aria-controls="settings-drawer" aria-expanded="true" aria-label="<?= $escape($interfaceName . ' · Menu principal') ?>" title="Menu principal" disabled>
             <img src="<?= $escape(skinMenuLogoUrl($skin)) ?>" alt="" width="56" height="56">

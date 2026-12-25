@@ -19,7 +19,7 @@ import unicodedata
 from ..agent_notification.monitor import WEB_NOTIFICATION_THREAD
 from ..agent_notification.origin import EMAIL_MONITOR, EMAIL_RECEIVED, UNKNOWN_EVENT
 from ..setup_initial import WEB_REASONING_SUMMARIES
-from . import interactions
+from . import interactions, notification_store
 
 if TYPE_CHECKING:
     from ..telegram_persistence import GatewayStore
@@ -738,11 +738,12 @@ class WebConversationRepository:
                 (owner, conversation)).fetchone() is not None
 
     def publish_event(self, inbox: str, event: dict, text: str, thread: str | None) -> str:
-        """Grava a mensagem e agenda o título de novos chats na transação de entrega."""
+        """Grava a mensagem e agenda título e aviso de novos chats na transação de entrega."""
         if self.db.execute("SELECT 1 FROM web_messages WHERE inbox_id=? AND role='assistant'", (inbox,)).fetchone():
             return "confirmed"
         channel = event["response_channel"]
         now = time.time()
+        notify_email = False
         if channel["type"] == "web_existing":
             conversation = channel["conversation"]
             if not self.event_destination(channel["value"], conversation):
@@ -755,6 +756,7 @@ class WebConversationRepository:
             email_monitor = bool(event.get("monitor_account"))
             event_type = event.get("event_type", EMAIL_RECEIVED if email_monitor else UNKNOWN_EVENT)
             event_source = event.get("event_source", EMAIL_MONITOR if email_monitor else None)
+            notify_email = channel["type"] == "web_new" and event_type == EMAIL_RECEIVED and event_source == EMAIL_MONITOR
             title = "Notificação de e-mail" if event_type == EMAIL_RECEIVED else "Evento"
             self.db.execute("""INSERT INTO conversations(chat_id,generation,updated_at,codex_thread_id,instruction_baseline_hash,
                 initial_model,initial_effort,initial_service_tier) VALUES (?,0,?,?,?,?,?,?)""",
@@ -769,6 +771,8 @@ class WebConversationRepository:
             VALUES (?,?,?,?,'assistant',?,?,'completed',?,?)""",
             (conversation, self._sequence(conversation), secrets.token_urlsafe(18), inbox, public_text, _search_key(public_text), now, now))
         self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
+        if notify_email:
+            notification_store.enqueue_email(self.db, channel["value"], conversation, now)
         return "confirmed"
 
     def _thread(self, gateway_id: str) -> str | None:
@@ -882,6 +886,7 @@ class WebConversationRepository:
             self.store.learning.discard(gateway_id, delete=True)
             self.db.execute("DELETE FROM inbox_items WHERE chat_id=? AND origin='web'", (gateway_id,))
             self.db.execute("DELETE FROM execution_turns WHERE conversation_id=?", (gateway_id,))
+            notification_store.discard_conversation(self.db, owner, conversation)
             self.db.execute("DELETE FROM web_conversations WHERE id=?", (conversation,))
             # Fences a finalizer that has already been scheduled with the old generation.
             self.db.execute("""UPDATE conversations SET generation=generation+1,codex_thread_id=NULL,
@@ -1214,6 +1219,8 @@ class WebConversationRepository:
                 self.db.execute("""UPDATE web_conversations SET last_read_sequence=?,read_revision=?,
                     unread_since=CASE WHEN ? IS NULL THEN COALESCE(unread_since,?) END WHERE id=?""",
                                 (current_sequence, current_revision, current_sequence, time.time(), conversation))
+                if current_sequence:
+                    notification_store.discard_conversation(self.db, owner, conversation)
             return {"revision": current_revision, "last_read_sequence": current_sequence}
 
     def update_preferences(self, owner: str, conversation: str, *, revision: int, title: str | None, pinned: bool | None,
@@ -1298,6 +1305,8 @@ class WebConversationRepository:
                     revision=revision+1 WHERE id=:id""", {**values, "title_search": _search_key(values["title"]),
                     "auto_title": auto_title, "id": conversation})
                 if values["archived"] != current["archived"]:
+                    if values["archived"]:
+                        notification_store.discard_conversation(self.db, owner, conversation)
                     gateway_id = owned[-2]
                     thread = self._thread(gateway_id)
                     if thread or current["sync_pending"] or self._busy(gateway_id):

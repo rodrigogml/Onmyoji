@@ -33,6 +33,7 @@ from ..mcp.eccovox.service import EccoVoxError
 from .audio import AUDIO_SUFFIXES
 from .codex_configuration import WebCodexConfiguration
 from .goals import WebConversationGoals
+from .notifications import PATH as NOTIFICATIONS_PATH, WebNotifications
 from .project_browser import browse_project_workspaces
 from .projects import PROJECT_OPTIONS, normalize_specialists_folder, validate_project_workspace
 from .repository import WebConversationError
@@ -293,6 +294,7 @@ class _LocalServer(ThreadingHTTPServer):
         self.codex_configuration = WebCodexConfiguration(gateway, self.invalidate_codex_state)
         self.lifecycle = _ThreadLifecycleWorker(gateway)
         self.titles = WebConversationTitles(gateway) if conversations_enabled else None
+        self.notifications = WebNotifications(gateway) if conversations_enabled else None
         self.token = secrets.token_urlsafe(32)
         self.slots = threading.BoundedSemaphore(self.request_queue_size)
         self.thumbnail_lock = threading.Lock()
@@ -677,6 +679,11 @@ class _Handler(BaseHTTPRequestHandler):
         return 200, catalog.settings() if key == "settings" else catalog.detail(key, project)
 
     def _dispatch(self, owner, path, query):
+        if path == NOTIFICATIONS_PATH:
+            if query:
+                raise ValueError
+            return self.server.notifications.dispatch(owner, self._json() if self.command == "POST" else None,
+                                                      self.headers.get("X-Onmyoji-Push-Host", ""))
         if route := SPECIALIST_PATH.fullmatch(path):
             return self._specialists(owner, route, query)
         from ..mcp.browser.service import CONVERSATION_PATH as BROWSER_SESSION_PATH, SETTINGS_PATH as BROWSER_SETTINGS_PATH
@@ -1111,7 +1118,7 @@ class _Handler(BaseHTTPRequestHandler):
                   or TURN_CONTROL_PATH.fullmatch(target.path)
                   or READ_PATH.fullmatch(target.path) or PLANNING_ANSWER_PATH.fullmatch(target.path)):
                 allowed = "POST"
-            elif target.path in ("/api/conversations", "/api/conversations/learning", MEMORY_SESSIONS_PATH, PROJECTS_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+            elif target.path in ("/api/conversations", "/api/conversations/learning", MEMORY_SESSIONS_PATH, NOTIFICATIONS_PATH, PROJECTS_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
             elif target.path == OPTIONS_PATH:
                 allowed = "GET"
@@ -1309,6 +1316,10 @@ class WebConversationsServer:
     def titles(self):
         return self.server.titles
 
+    @property
+    def notifications(self):
+        return self.server.notifications
+
     def start(self):
         host, port = self.server.server_address
         browser = getattr(self.server.gateway, "browser", None)
@@ -1326,6 +1337,8 @@ class WebConversationsServer:
             self.server.lifecycle.start()
         if self.server.titles is not None:
             self.server.titles.thread.start()
+        if self.notifications is not None:
+            self.notifications.thread.start()
         if self.voice_replies is not None:
             self.voice_replies.thread.start()
 
@@ -1358,6 +1371,8 @@ class WebConversationsServer:
                     self.voice_replies.close()
                 if self.server.titles is not None:
                     self.server.titles.close()
+                if self.notifications is not None:
+                    self.notifications.close()
                 self.server.lifecycle.close()
                 browser = getattr(self.server.gateway, "browser", None)
                 if browser is not None:

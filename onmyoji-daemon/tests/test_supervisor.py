@@ -260,7 +260,7 @@ def test_runtime_install_creates_private_environment(tmp_path, monkeypatch):
     base_python = tmp_path / "base-python.exe"; base_python.touch()
     manifest = tmp_path / "configs" / "onmyoji-system.toml"; manifest.parent.mkdir(parents=True)
     manifest.write_text('[python]\nmode = "isolated"\nbase_python = ' + json.dumps(str(base_python)) + '\n', encoding="utf-8")
-    monkeypatch.setattr(management, "_runtime_ready", lambda _executable: False)
+    monkeypatch.setattr(management, "_runtime_ready", lambda _executable, *, include_push: False)
     calls = []
     def run(command, **_kwargs):
         calls.append(command)
@@ -297,7 +297,7 @@ def test_runtime_check_rejects_missing_jsonschema(tmp_path, monkeypatch):
 
 
 def test_explicit_runtime_repair_installs_even_when_probe_succeeds(tmp_path, monkeypatch):
-    monkeypatch.setattr(management, "_runtime_ready", lambda _executable: True)
+    monkeypatch.setattr(management, "_runtime_ready", lambda _executable, *, include_push: True)
     calls = []
     monkeypatch.setattr(management.shared_runtime, "ensure", lambda *args: calls.append(args) or "reparado")
 
@@ -368,7 +368,7 @@ def test_external_runtime_is_not_changed_without_install_permission(tmp_path, mo
     executable = tmp_path / "python.exe"; executable.touch()
     manifest.write_text('[python]\nmode = "global"\nexecutable = ' + json.dumps(str(executable)) + '\n', encoding="utf-8")
     checked = []
-    monkeypatch.setattr(management, "_runtime_ready", lambda value: checked.append(value) or False)
+    monkeypatch.setattr(management, "_runtime_ready", lambda value, *, include_push: checked.append(value) or False)
     calls = []
     monkeypatch.setattr(management.subprocess, "run", lambda command, **_kwargs: calls.append(command) or SimpleNamespace(returncode=0, stdout="", stderr=""))
     monkeypatch.setattr(management.shared_runtime, "run_with_progress", lambda command, **_kwargs: calls.append(command) or (0, ""))

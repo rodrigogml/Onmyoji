@@ -17,6 +17,7 @@ from onmyoji_daemon.rpc import RpcError
 from onmyoji_daemon.state_layout import codex_home
 from onmyoji_daemon.telegram_persistence import GatewayPersistenceError
 from onmyoji_daemon.web_conversations import titles
+from onmyoji_daemon.web_conversations.notifications import WebNotifications
 from .test_mcp_email import account, configure
 from .test_mcp_email_monitor import Imap, HttpFactory, RetentionImap, monitor, raw_message
 
@@ -113,7 +114,11 @@ def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkey
     mailbox = Imap()
     worker = monitor(gateway.settings.root, mailbox, HttpFactory(), time.time)
     title_worker = titles.WebConversationTitles(gateway)
-    gateway._web_conversations = SimpleNamespace(titles=title_worker)
+    notifications = WebNotifications(gateway)
+    device = "a" * 32
+    assert notifications.dispatch(owner, {"action": "register", "device": device,
+                                          "label": "Portal", "subscription": None}, "")[0] == 200
+    gateway._web_conversations = SimpleNamespace(titles=title_worker, notifications=notifications)
     title_worker.thread.start()
     try:
         assert worker.run("default")["baseline"] == 1
@@ -149,6 +154,7 @@ def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkey
         client.complete(thread)
         gateway._notification_sync()
         assert all(item["last_reply_sequence"] == 0 for item in gateway.store.web_list(owner))
+        assert not gateway.database.execute("SELECT 1 FROM web_notifications").fetchall()
 
         mailbox.messages[4] = raw_message("Aprovação")
         assert worker.run("default")["counts"]["acceptance_uncertain"] == 1
@@ -181,6 +187,11 @@ def test_mail_filter_and_gateway_publish_once_and_allow_web_followup(lab, monkey
             assert chats[0]["title"] == "Acompanhamento"
         assert gateway.store.web_list("b" * 64) == []
         chat = chats[0]["id"]
+        assert notifications.wake.is_set() == (channel == "web_new")
+        page = notifications.dispatch(owner, {"action": "claim", "device": device}, "")[1]
+        assert [item["conversation"] for item in page["items"]] == ([chat] if channel == "web_new" else [])
+        assert gateway.database.execute("SELECT owner,kind,conversation_id FROM web_notifications").fetchall() == (
+            [(owner, "email.received", chat)] if channel == "web_new" else [])
         history = gateway.store.web_history(owner, chat)["messages"]
         assert [(entry["role"], entry["text"]) for entry in history] == [("assistant", notice)]
         gateway.store.web_submit(owner, chat, "a" * 16, "Qual é o valor?")

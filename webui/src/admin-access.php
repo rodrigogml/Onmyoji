@@ -36,6 +36,15 @@ function requireWebAdministrator(string $root, bool $secure, string $method, boo
         && preg_match('/\A(?:[a-f0-9-]{36}|empty|limit|unavailable)\z/D', $shareToken) === 1) {
         $loginAction .= '&share=' . $shareToken;
         $loginDestination .= '?share=' . $shareToken;
+    } elseif (!$json && $miniAppPath === null && ($_GET['section'] ?? null) === 'conversas'
+        && is_string($_GET['conversation'] ?? null) && preg_match('/\A[A-Za-z0-9_-]{16,64}\z/D', $_GET['conversation']) === 1) {
+        // O destino é sempre local. O Gateway verifica o proprietário após a autenticação.
+        $target = 'section=conversas&conversation=' . $_GET['conversation'];
+        $loginAction .= '&' . $target;
+        $loginDestination .= '?' . $target;
+    } elseif (!$json && $miniAppPath === null && ($_GET['section'] ?? null) === 'notificacoes') {
+        $loginAction .= '&section=notificacoes';
+        $loginDestination .= '?section=notificacoes';
     }
     $action = $json ? null : ($_GET['auth'] ?? null);
     if ($action !== null && !in_array($action, ['entrar', 'sair'], true)) {
@@ -60,6 +69,10 @@ function requireWebAdministrator(string $root, bool $secure, string $method, boo
                     exit;
                 }
                 if ($action === 'sair') {
+                    if ($administrator !== null && isset($_POST['notice_device'])) {
+                        require_once __DIR__ . '/instance.php';
+                        disconnectWebNotifications($root, $_SESSION['webAuth']['account'] ?? null, $_POST['notice_device']);
+                    }
                     logoutWebAccount($root, $secure);
                     header('Location: /?auth=entrar', true, 303);
                     exit;

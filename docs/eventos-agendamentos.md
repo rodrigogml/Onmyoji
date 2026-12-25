@@ -49,6 +49,14 @@ O monitor de e-mail oferece um ingresso interno autenticado no RPC do daemon. El
 
 O novo chat abre com o título provisório **Notificação de e-mail**. Após a entrega, o Gateway usa o mesmo gerador das conversas Web para resumir a notificação publicada em um título em texto simples. Se a sugestão falhar, o título provisório permanece. Uma renomeação manual tem prioridade sobre a sugestão.
 
+O destinatário pode [ativar avisos por dispositivo](../webui/docs/ui-guide.md#notificações-de-conversas-por-e-mail). A publicação de um chat `web_new` de origem `mcp.email` e tipo `email.received` grava as entregas para os dispositivos habilitados na mesma transação da primeira mensagem. O aviso independe do título automático. Checagens sem resposta pública, testes de amostra, reenvios do mesmo evento, mensagens em chats existentes e a migração do histórico não produzem avisos.
+
+A aba ativa tem cinco segundos para reservar o aviso e mais cinco para confirmar a exibição. Sem confirmação, um entregador independente envia Web Push aos navegadores inscritos. Dispositivos no modo só portal podem receber o aviso em até cinco minutos. Leitura, arquivamento ou exclusão da conversa cancelam entregas pendentes. A mensagem continua disponível no histórico se o serviço de push falhar.
+
+O Gateway limita os avisos a uma hora e reaproveita o identificador nas novas tentativas. Falhas transitórias admitem até três novas tentativas após 15, 60 e 300 segundos, respeitando `Retry-After`. Respostas 404 e 410 retiram a inscrição de push e preservam os avisos no portal. Estas tentativas se aplicam apenas à notificação do dispositivo. O turno do agente e a publicação da mensagem não são repetidos.
+
+O Web Push usa `pywebpush` e `py-vapid` no Python do daemon. Em uma instalação anterior, atualize os componentes do daemon e reinicie o daemon e o lançador Web. A carga cifrada contém o nome da instância e referências ao aviso, ao tipo de evento e à conversa. O endereço de contato VAPID usa o host do painel. Preserve a [chave da instância e o banco do Gateway](state-layout.md) nas cópias de segurança.
+
 O controle **Ingresso de eventos de e-mail** na aba **Agendador** altera `email_monitor_enabled` no Gateway. Esse campo vale para o RPC autenticado do monitor. Quando está ausente, a preferência herda `enabled` para preservar o comportamento de instalações anteriores. O listener HTTP geral é controlado por `enabled`.
 
 Cada novo chat de evento guarda o tipo e o produtor registrados pelo ingresso autenticado. O monitor usa `email.received` e `mcp.email`, inclusive quando a checagem é executada pelo agendador. A migração reconhece os chats antigos pelo recibo confirmado da primeira mensagem. Chats de evento sem evidência da origem ficam disponíveis em **Todos os eventos** com o rótulo **Evento**.

@@ -29,6 +29,7 @@ Se o PHP legado estiver em execução no Windows e bloquear a mudança da pasta,
 | [Especialistas das conversas Web](../onmyoji-daemon/docs/especialistas-web.md) | `configs/daemon/services/gateway/specialists.toml` |
 | [Execução das conversas](daemon.md#execução-das-conversas) | `configs/daemon/services/gateway/execution.toml` |
 | Registro do Gateway e contatos Telegram | `state/daemon/services/gateway/` e `state/daemon/services/telegram/` |
+| [Notificações Web](../webui/docs/ui-guide.md#notificações-de-conversas-por-e-mail) | Inscrições e entregas no banco do Gateway. Chave privada VAPID em `state/daemon/services/gateway/web-push-vapid.pem`, gerada no primeiro acesso à configuração de push. |
 | Sessões OAuth de Callbacks | `state/daemon/services/callbacks/oauth/` |
 | Disparos gerados de Tarefas e e-mail | `state/daemon/services/tasks/schedules/` |
 

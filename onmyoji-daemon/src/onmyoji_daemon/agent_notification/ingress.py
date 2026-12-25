@@ -410,7 +410,11 @@ class NotificationIngress:
                     self.database.execute("UPDATE execution_turns SET delivery_state='sending' WHERE execution_id=?", (execution,))
             if local_delivery:
                 if kind == "web_new" and state == "confirmed":
-                    titles = getattr(getattr(self, "_web_conversations", None), "titles", None)
+                    web = getattr(self, "_web_conversations", None)
+                    notices = getattr(web, "notifications", None)
+                    if notices is not None:
+                        notices.wake.set()
+                    titles = getattr(web, "titles", None)
                     if titles is not None:
                         titles.wake.set()
                 return

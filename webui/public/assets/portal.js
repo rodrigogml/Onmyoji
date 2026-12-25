@@ -165,7 +165,9 @@ import { initializeDaemon } from './daemon-controls.js';
         headers.set('Accept', 'application/json');
         return fetch(url, { ...options, mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
             headers, cache: 'no-store',
-        }).then((response) => response.json());
+        }).then(response => response.status === 401
+            ? response.json().then(reply => ({ ...reply, expiredSession: true }))
+            : response.json());
     }
 
     const tunnelHealthSelector = '[data-cloudflare-tunnel-live-status]';
@@ -562,6 +564,11 @@ import { initializeDaemon } from './daemon-controls.js';
             }
             const reply = await fetchPortal(requestUrl, { signal: controller.signal, headers });
             if (navigation !== controller) return;
+            if (reply.expiredSession && url.origin === location.origin && navigationSection === 'conversas'
+                && /^[A-Za-z0-9_-]{16,64}$/.test(url.searchParams.get('conversation') ?? '')) {
+                location.assign('/?section=conversas&conversation=' + url.searchParams.get('conversation'));
+                return;
+            }
             if (!reply.ok || !reply.navigation || !reply.markup) {
                 notify({ kind: 'error', text: reply.message?.text || 'Não foi possível carregar esta seção.' }, navigationFeedback);
                 return;
@@ -600,6 +607,9 @@ import { initializeDaemon } from './daemon-controls.js';
                 chat.toggleAttribute('data-chat-landing', landing);
                 if (landing) chat.dispatchEvent(new Event('portal:chat-landing'));
                 openChatList(chat, { mobileOnly: !landing });
+                if (existingChat && /^[A-Za-z0-9_-]{16,64}$/.test(url.searchParams.get('conversation') ?? '')) {
+                    chat.dispatchEvent(new Event('portal:chat-linked'));
+                }
                 const project = url.searchParams.get('project');
                 if (project && /^[A-Za-z0-9_-]{16,64}$/.test(project)) {
                     chat.dispatchEvent(new CustomEvent('portal:chat-project', {
