@@ -29,7 +29,12 @@ try {
             require_once __DIR__ . '/src/memory-maintenance.php';
             $result = memoryMaintenanceCall($root, $job);
         } else {
-            $result = daemonControlCall($root, ['--action', $job['action']], 180);
+            $restarting = $job['action'] === 'restart';
+            $startedAt = $restarting ? hrtime(true) : null;
+            $result = daemonControlCall($root, ['--action', $job['action']], $restarting ? WEBUI_DAEMON_RESTART_PROCESS_TIMEOUT : 180);
+            if ($startedAt !== null && ($result['ok'] ?? false) === true) {
+                $result['message'] = 'Daemon reiniciado em ' . daemonRestartDuration($startedAt) . '.';
+            }
         }
         $job['status'] = ($result['ok'] ?? false) === true ? 'success' : 'error';
         $job['message'] = $result['message'] ?? 'O controle não confirmou a operação. Consulte o estado atual.';

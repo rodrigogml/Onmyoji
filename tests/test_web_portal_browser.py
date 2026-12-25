@@ -2520,7 +2520,7 @@ UPDATE_GUIDE_CHECK = r"""
         return window.failedDaemonPoll && daemon?.getAttribute('aria-current') === 'step'
             && daemon.querySelector('[data-update-detail]').textContent.includes('Aguardando a retomada do daemon')
             && marker && getComputedStyle(marker, '::before').borderTopStyle === 'solid'
-            && countdown?.textContent.trim() && ${phaseMatches('pull', 'done')}
+            && /^(?:[34]:[0-5][0-9]|5:00)$/.test(countdown?.textContent.trim()) && ${phaseMatches('pull', 'done')}
             && ${phaseMatches('reload', 'waiting')} && !document.querySelector('#portal-notifications [data-portal-notification=error]');
     })()`, 'A perda de comunicação antes de receber a fase do daemon deve mostrar a espera no passo de reinício.');
     await waitForGuide(`performance.timeOrigin > ${originalDocument} && sessionStorage.getItem('fixtureReloadStep') === '1'`,

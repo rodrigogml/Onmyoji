@@ -262,7 +262,7 @@ def test_windows_restart_waits_for_stop_and_never_starts_after_stop_failure(tmp_
     ok, _message = management._run_service_action(tmp_path, "restart")
 
     assert ok is (failure is None)
-    assert events == ({None: ["stop", "STOPPED", "start", "RUNNING"], "stop-command": ["stop"], "stop-state": ["stop", "STOPPED"]}[failure])
+    assert events == ({None: ["stop", "STOPPED", "start"], "stop-command": ["stop"], "stop-state": ["stop", "STOPPED"]}[failure])
 
 
 @pytest.mark.parametrize("scope, uid, use_sudo, prefix", [

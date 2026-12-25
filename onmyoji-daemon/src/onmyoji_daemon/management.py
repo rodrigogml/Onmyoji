@@ -31,7 +31,7 @@ from .linux_service import ServiceLimits, load_execution_profile, provision_acco
 from .config_publication import write_instance_text
 
 
-UPDATE_DAEMON_READY_TIMEOUT = 120
+UPDATE_DAEMON_READY_TIMEOUT = 300
 
 
 def daemon_root(root: Path) -> Path: return root.resolve() / "configs" / "daemon"
@@ -415,7 +415,7 @@ def daemon_action(root: Path, action: str, use_sudo: bool = False) -> tuple[bool
         previous = _daemon_identity(root)
         stopped, message = stop_background(root)
         if not stopped: return False, message
-        started, message = start_background(root)
+        started, message = start_background(root, timeout=UPDATE_DAEMON_READY_TIMEOUT)
         if not started: return False, message
         return _wait_for_daemon(root, previous=previous)
     except (OSError, subprocess.SubprocessError) as error:
@@ -882,7 +882,9 @@ def service_action(root: Path, action: str, use_sudo: bool = False) -> tuple[boo
         ok, message = _run_service_action(root, action, use_sudo)
         if not ok: return False, message
         if action in {"stop", "force"}: return _wait_for_daemon_stopped(root, previous, service=True)
-        return _wait_for_daemon(root, previous=previous if action == "restart" else None, service=True)
+        if action == "restart":
+            return _wait_for_daemon(root, previous=previous, service=True, timeout=UPDATE_DAEMON_READY_TIMEOUT)
+        return _wait_for_daemon(root, service=True)
     except (OSError, subprocess.SubprocessError) as error:
         return False, f"Não foi possível controlar o serviço do daemon: {error}"
 
@@ -927,6 +929,9 @@ def _run_service_action(root: Path, action: str, use_sudo: bool = False) -> tupl
     value = subprocess.run(["sc.exe", command, name], text=True, encoding="oem", errors="replace", capture_output=True, check=False)
     accepted = {0, 1056} if command == "start" else {0, 1062}
     if value.returncode not in accepted: return False, (value.stderr or value.stdout).strip()
+    if action == "restart":
+        # A confirmação da nova execução já verifica o estado do serviço.
+        return True, "Partida do serviço solicitada."
     expected = "RUNNING" if command == "start" else "STOPPED"
     confirmed, status = _wait_for_windows_service_state(root, expected)
     if not confirmed: return False, status

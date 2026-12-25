@@ -15,7 +15,7 @@ const stateLabel = {
     waiting: 'Aguardando', running: 'Em andamento', done: 'Concluído', failed: 'Falhou', skipped: 'Dispensado',
 };
 const runningJobs = ['queued', 'running'];
-const reconnectTimeout = 120_000;
+const updateReconnectTimeout = 120_000;
 
 export function createUpdateProgress(main, reportTimeout) {
     let attempt;
@@ -24,6 +24,7 @@ export function createUpdateProgress(main, reportTimeout) {
 
     const list = () => main.querySelector('[data-update-progress]');
     const trigger = () => main.querySelector('#update-guide-trigger');
+    const daemonWaitSeconds = () => Number(list().dataset.daemonWaitSeconds);
 
     function mark(phase, state, detail = '') {
         attempt.steps[phase] = { state, detail };
@@ -88,7 +89,7 @@ export function createUpdateProgress(main, reportTimeout) {
 
         const phase = reconnectPhase();
         const message = phase === 'daemon'
-            ? 'O portal não voltou a responder no prazo de 2 minutos. A retomada do daemon não pôde ser confirmada.'
+            ? `O portal não voltou a responder no prazo de ${daemonWaitSeconds() / 60} minutos. A retomada do daemon não pôde ser confirmada.`
             : 'O portal deixou de responder durante a atualização. Não foi possível confirmar o andamento desta etapa.';
         attempt.timedOut = true;
         trigger()?.removeAttribute('data-portal-busy');
@@ -173,10 +174,13 @@ export function createUpdateProgress(main, reportTimeout) {
             attempt.awaitingJob = true;
         }
         if (!hasPendingJob()) return false;
-        if (!attempt.deadline) setDeadline(Date.now() + reconnectTimeout);
+        const phase = reconnectPhase();
+        if (!attempt.deadline) {
+            const timeout = phase === 'daemon' ? daemonWaitSeconds() * 1000 : updateReconnectTimeout;
+            setDeadline(Date.now() + timeout);
+        }
         attempt.disconnected = true;
         if (!attempt.timedOut) {
-            const phase = reconnectPhase();
             advance(phase, phase === 'daemon'
                 ? 'Aguardando a retomada do daemon e a resposta do portal…'
                 : 'Aguardando o portal voltar a responder…');

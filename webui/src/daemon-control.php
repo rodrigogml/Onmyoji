@@ -3,6 +3,16 @@
 declare(strict_types=1);
 
 const MEMORY_JOB_TIMEOUTS = ['memory_migrate' => 600, 'memory_prepare' => 2700, 'memory_rebuild' => 1200];
+const WEBUI_DAEMON_RESTART_PROCESS_TIMEOUT = WEBUI_UPDATE_DAEMON_WAIT_SECONDS + 60;
+
+function daemonRestartDuration(int|float $startedAt): string
+{
+    $seconds = (int) ((hrtime(true) - $startedAt) / 1_000_000_000);
+    if ($seconds === 0) {
+        return 'menos de 1 s';
+    }
+    return $seconds < 60 ? $seconds . ' s' : sprintf('%d min %d s', intdiv($seconds, 60), $seconds % 60);
+}
 
 function daemonControlCall(string $root, array $arguments, int $timeout = 12): array
 {
@@ -32,7 +42,8 @@ function daemonReadJob(string $root): ?array
         return null;
     }
     $timeout = $job['status'] === 'running' && isset(MEMORY_JOB_TIMEOUTS[$job['action']])
-        ? MEMORY_JOB_TIMEOUTS[$job['action']] + 60 : 240;
+        ? MEMORY_JOB_TIMEOUTS[$job['action']] + 60
+        : ($job['action'] === 'restart' ? WEBUI_DAEMON_RESTART_PROCESS_TIMEOUT + 60 : 240);
     if (in_array($job['status'], ['queued', 'running'], true) && time() - $job['created'] > $timeout) {
         $job['status'] = 'error';
         $job['message'] = 'O controle excedeu o tempo esperado. Consulte o estado atual antes de tentar novamente.';

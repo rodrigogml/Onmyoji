@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 const WEBUI_UPDATE_JOB_FILE = 'job.json';
-const WEBUI_UPDATE_DAEMON_WAIT_SECONDS = 120;
+const WEBUI_UPDATE_DAEMON_WAIT_SECONDS = 300;
 const WEBUI_UPDATE_JOB_STEPS = [
     'queued' => 'Preparando atualização…',
     'validate' => 'Validando atualização…',

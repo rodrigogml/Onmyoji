@@ -18,7 +18,8 @@ $job['phase'] = updateJobPhase($job);
 $job['message'] = WEBUI_UPDATE_JOB_STEPS['validate'];
 $integrating = false;
 $restartStarted = false;
-$progress = static function (string $step) use ($root, &$job, &$integrating, &$restartStarted): void {
+$restartStartedAt = null;
+$progress = static function (string $step) use ($root, &$job, &$integrating, &$restartStarted, &$restartStartedAt): void {
     if (($job['step'] ?? null) === $step) {
         return;
     }
@@ -28,8 +29,12 @@ $progress = static function (string $step) use ($root, &$job, &$integrating, &$r
     if ($step === 'merge') {
         $integrating = true;
     }
+    if ($step === 'stop') {
+        $restartStartedAt ??= hrtime(true);
+    }
     if (in_array($step, ['start', 'restart'], true)) {
         $restartStarted = true;
+        $restartStartedAt ??= hrtime(true);
         $job['deadline'] ??= time() + WEBUI_UPDATE_DAEMON_WAIT_SECONDS;
     }
     try {
@@ -57,7 +62,7 @@ try {
         default => throw new RuntimeException('A etapa da atualização é inválida.'),
     };
     $job['status'] = 'success';
-    $job['message'] = $result;
+    $job['message'] = $restartStarted ? $result . ' O reinício levou ' . daemonRestartDuration($restartStartedAt) . '.' : $result;
     $job['restarted'] = $restartStarted;
     if (($integrating || $operation === 'daemon') && $headBefore !== null) {
         try {

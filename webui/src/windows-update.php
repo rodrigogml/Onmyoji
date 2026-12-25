@@ -54,7 +54,8 @@ function updateWindowsCall(string $root, string $python, string $action): string
 {
     $timeout = match ($action) {
         'inspect', 'check-control' => 20,
-        'stop', 'start' => 180,
+        'stop' => 180,
+        'start' => WEBUI_UPDATE_DAEMON_WAIT_SECONDS + 60,
         'migrate' => 60,
     };
     $relative = PHP_OS_FAMILY === 'Windows' ? 'webui/windows_update.py' : 'webui/linux_update.py';

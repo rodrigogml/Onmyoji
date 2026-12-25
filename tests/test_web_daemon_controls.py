@@ -107,6 +107,10 @@ def test_daemon_worker_confirms_restart_stop_start_and_preserves_failures(contro
             assert result['job']['status'] == 'success'
             assert result['state']['active'] is active
             assert result['job']['action'] == action
+            if action == 'restart':
+                assert result['job']['message'].startswith('Daemon reiniciado em ')
+            else:
+                assert result['job']['message'] == 'Operação concluída e confirmada.'
             assert not result['update_busy']
         (root / 'fixture-fail').touch()
         assert request(browser, url, API, {'action': 'restart', 'confirm': True}, csrf=csrf)[0] == 202

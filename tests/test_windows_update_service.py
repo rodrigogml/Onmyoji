@@ -177,16 +177,16 @@ def test_start_requires_rpc_for_the_current_service_pid_and_revision(service_ins
     monkeypatch.setattr(service.management, "configuration_revision", lambda _root: "current")
     monkeypatch.setattr(service.management, "_confirmed_daemon", lambda _root: {
         "pid": instance.registry.pid, "setup_version": version or service.management.SETUP_VERSION,
-        "configuration_revision": "current" if elapsed >= 35 else "previous",
+        "configuration_revision": "current" if elapsed >= 150 else "previous",
     })
     if ready:
         service.control_service(instance.root, "start")
-        assert elapsed == 35
+        assert elapsed == 150
     else:
         with pytest.raises(service.WindowsUpdateServiceError) as error:
             service.control_service(instance.root, "start")
         assert error.value.code == "service_readiness_failed"
-        assert elapsed == service.READINESS_TIMEOUT
+        assert elapsed == 300
 
 
 @pytest.mark.parametrize("authorized", [True, False])

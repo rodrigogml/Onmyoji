@@ -69,7 +69,7 @@ function updateRestartDaemon(string $root, string $revision, Closure $progress):
     return updateWithLock($root, static function () use ($root, $revision, $progress): string {
         $installed = updateRequireDaemonRestart($root, $revision);
         $progress('restart');
-        $result = daemonControlCall($root, ['--action', 'restart'], 180);
+        $result = daemonControlCall($root, ['--action', 'restart'], WEBUI_DAEMON_RESTART_PROCESS_TIMEOUT);
         if (($result['ok'] ?? false) !== true) {
             throw new RuntimeException($result['message'] ?? 'Não foi possível confirmar o reinício do daemon.');
         }

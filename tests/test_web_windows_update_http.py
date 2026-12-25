@@ -373,7 +373,7 @@ def test_update_prefers_upstream_and_restarts_only_after_installing_it(local_pre
     assert 'data-update-guide="restart"' in restart_page
     assert restart_page.count('class="kpi-increase"') == 1
     _, result = request(fields(restart_page, "update:restart-daemon"), ajax=True)
-    assert result["ok"] and result["message"]["text"] == "Daemon reiniciado com a versão 2026.11.29.10."
+    assert result["ok"] and result["message"]["text"].startswith("Daemon reiniciado com a versão 2026.11.29.10. O reinício levou ")
     assert git(root, "rev-parse", "HEAD") == head
     assert read_state()["daemon_calls"] == ["restart"]
     current = request()
@@ -399,6 +399,8 @@ def test_version_only_update_waits_for_daemon_before_requesting_reload(local_pre
     finish_job(web, fields(web(), "update:resume"))
     job = json.loads(job_path.read_text(encoding="utf-8"))
     assert job["status"] == "success" and job["restarted"] and job["reload"]
+    assert "O reinício levou " in job["message"]
+    assert job["deadline"] >= job["created"] + 300
     assert operations(read_state()) == ["stop", "start", "start"]
     state = read_state()
     assert state["service"] == "running" and state["daemon_version"] == "2026.11.29.9"
