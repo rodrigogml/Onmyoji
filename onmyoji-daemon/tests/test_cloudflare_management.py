@@ -828,6 +828,46 @@ def test_registered_tunnel_recovers_after_new_ingress_was_accepted_without_respo
     assert list(remote.tunnels) == [identifier] and list(remote.dns) == ["alterado.example.com"]
 
 
+@pytest.mark.parametrize("response_lost", [False, True])
+def test_registered_tunnel_applies_origin_scheme_change_in_place(available_connector, monkeypatch, response_lost):
+    service, remote, _process = available_connector
+    tunnel = registered_forward(service, url="https://127.0.0.1:3000")
+    key, hostname = tunnel["alias"], tunnel["hostname"]
+    change_registered(service, "set-registered-tunnel-active", tunnel, active=True)
+    [identifier] = remote.tunnels
+    dns_before = deepcopy(remote.dns[hostname])
+    remote.calls.clear()
+    remote.add_ingress_then_timeout = response_lost
+    request = remote.request
+
+    def keep_original_ingress_on_withdrawal(token, method, path, body=None, **options):
+        if method == "PUT" and path.endswith("/configurations") and len(body["config"]["ingress"]) == 1:
+            return None
+        return request(token, method, path, body, **options)
+
+    monkeypatch.setattr(remote, "request", keep_original_ingress_on_withdrawal)
+
+    result = change_registered(service, "update-registered-tunnel", tunnel,
+                               expected="failed" if response_lost else "succeeded",
+                               hostname_label="registro", zone="main", destination_type="forward",
+                               destination_url="http://127.0.0.1:3000")
+
+    saved = service.catalog.read()["tunnels"][key]
+    assert saved["destination_url"] == "http://127.0.0.1:3000"
+    if response_lost:
+        assert result["error_code"] == "cloudflare_unavailable" and saved["configuration_pending"]
+        service.registered.reconcile(key)
+    saved = service.catalog.read()["tunnels"][key]
+    assert saved["enabled"] and not saved["configuration_pending"] and saved["tunnel_id"] == identifier
+    assert remote.configurations[identifier]["ingress"][0] == {
+        "hostname": hostname, "service": saved["destination_url"], "originRequest": {"noTLSVerify": False},
+    }
+    assert remote.dns[hostname] == dns_before
+    assert [(method, path) for _, method, path in remote.calls if method != "GET"] == [
+        ("PUT", f"/accounts/{ACCOUNT}/cfd_tunnel/{identifier}/configurations"),
+    ]
+
+
 def test_registered_deactivation_retries_only_owned_dns_and_retains_requested_inactive_state(available_connector):
     service, remote, _process = available_connector
     tunnel = registered_forward(service)

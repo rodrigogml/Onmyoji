@@ -627,7 +627,10 @@ class RegisteredTunnels:
                         self._origin(state, replacement)
                     if journal and journal["tunnel_id"] and replacement["account"] != entry["account"]:
                         raise TunnelError("tunnel_account_in_use", "O túnel remoto pertence à conta atual. Escolha uma zona da mesma conta.")
-                    if journal and journal["publication"] is not None:
+                    publication = journal["publication"] if journal else None
+                    if publication is not None and (publication["hostname"], publication["zone"]) != (
+                        replacement["hostname"], replacement["zone"]
+                    ):
                         self._withdraw(state, entry, self._identity(state, entry, journal), journal, progress)
                     if journal and not journal["tunnel_id"] and replacement["account"] != entry["account"]:
                         self._path(key).unlink(missing_ok=True)
