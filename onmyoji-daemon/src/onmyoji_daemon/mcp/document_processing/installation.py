@@ -1,15 +1,16 @@
-"""Preparo assíncrono de componentes documentais no Python compartilhado da instância."""
+"""Preparo assíncrono do Python compartilhado pelas telas de manutenção e documentos."""
 from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 import sys
 import time
 from uuid import uuid4
 
-from ... import runtime
+from ... import python_components, runtime
 from ...config_publication import write_instance_text
 from ...state_layout import state_path
 from ..configuration import profile_catalog_revision
@@ -22,6 +23,7 @@ from .paths import reject_links
 
 
 COMPONENTS = {
+    **{("python", key): label for key, label in python_components.OPERATIONS.items()},
     ("pdf", "base"): "PDF e OCR básico",
     ("ocr", "base"): "PDF e OCR básico",
     ("ocr", "cpu"): "PaddleOCR para CPU",
@@ -32,13 +34,20 @@ MESSAGES = {
     "queued": "Aguardando o início da preparação.",
     "running": "Preparação em andamento. Você pode sair da tela e voltar mais tarde.",
     "success": "Preparação concluída. Execute o diagnóstico para conferir o ambiente.",
-    "error": "Preparação interrompida. Confira o Python, as permissões e a rede pelo setup local antes de repetir.",
+    "error": "Preparação interrompida. Confira o diagnóstico em Python e bibliotecas antes de repetir.",
+}
+STAGES = {**python_components.OPERATIONS, "models": "Download e validação dos modelos"}
+ERRORS = {
+    "changed": "O ambiente mudou. Atualize o diagnóstico antes de repetir a operação.",
+    "permission": "A conta da instância não pode alterar esse Python. Confira as permissões ou escolha o ambiente isolado.",
+    "busy": "Outra manutenção do sistema está em andamento. Aguarde a conclusão.",
+    "failed": "A etapa falhou. Verifique o diagnóstico, o acesso à rede e as permissões antes de tentar novamente.",
 }
 START_TIMEOUT = 60
 
 
 def available(namespace: str) -> bool:
-    return namespace in {"pdf", "ocr"} or (namespace == "excel" and os.name == "nt")
+    return namespace in {"pdf", "ocr", "python"} or (namespace == "excel" and os.name == "nt")
 
 
 def _path(root: Path) -> Path:
@@ -75,14 +84,22 @@ def _pending(job: dict) -> bool:
 
 def _public(job: dict, phase: str) -> dict:
     component = COMPONENTS[job["namespace"], job["tier"]]
+    stage = STAGES.get(str(job.get("step")))
+    message = MESSAGES[phase]
+    if phase == "error":
+        message = ERRORS.get(str(job.get("error")), message)
+    if stage and stage != component and phase in {"running", "error"}:
+        component += " · " + stage
     return {"id": job["id"], "namespace": job["namespace"], "status": phase,
-            "message": f"{component} · {MESSAGES[phase]}"}
+            "message": f"{component} · {message}"}
 
 
-def status(root: Path) -> dict | None:
+def status(root: Path, *, current_runtime: str | None = None) -> dict | None:
     """Detecta partidas expiradas e processos interrompidos sem repetir uma instalação."""
     job = _read(root)
     if not job:
+        return None
+    if current_runtime is not None and job["runtime"] != current_runtime and job["status"] in {"success", "error"}:
         return None
     if job["status"] == "queued" and not _pending(job):
         return _public(job, "error")
@@ -98,23 +115,31 @@ def status(root: Path) -> dict | None:
     return _public(job, job["status"])
 
 
-def start(root: Path, namespace: str, tier: str, runtime_mode: str) -> dict:
-    """Reserva uma única preparação pela WebUI antes de liberar a requisição HTTP."""
-    require(available(namespace) and (namespace, tier) in COMPONENTS,
-            "unsupported_installation", "Preparação indisponível neste ambiente.")
-    python = runtime.configuration(root)
-    require(python["mode"] == runtime_mode, "runtime_changed",
-            "O modo do Python mudou. Reabra o diagnóstico e confirme novamente.")
-    job = {"id": uuid4().hex, "namespace": namespace, "tier": tier,
-           "created": time.time(), "runtime": profile_catalog_revision(python)}
+@contextmanager
+def exclusive(root: Path):
+    """Uma seleção de interpretador não pode atravessar uma preparação reservada ou ativa."""
     busy = "Outra preparação está em andamento. Acompanhe o resultado na aba Diagnóstico."
     try:
         with _lease(root):
             current = _read(root)
             require(not current or not _pending(current), "installation_busy", busy)
-            _write(root, job, "queued")
+            yield
     except ExcelExceptions as error:
         raise DocumentError("installation_busy", busy) from error
+
+
+def start(root: Path, namespace: str, tier: str, runtime_mode: str, *, expected_runtime: str | None = None) -> dict:
+    """Reserva uma única preparação pela WebUI antes de liberar a requisição HTTP."""
+    require(available(namespace) and (namespace, tier) in COMPONENTS,
+            "unsupported_installation", "Preparação indisponível neste ambiente.")
+    with exclusive(root):
+        python = runtime.configuration(root)
+        revision = profile_catalog_revision(python)
+        require(python["mode"] == runtime_mode and (expected_runtime is None or expected_runtime == revision),
+                "runtime_changed", ERRORS["changed"])
+        job = {"id": uuid4().hex, "namespace": namespace, "tier": tier,
+               "created": time.time(), "runtime": revision}
+        _write(root, job, "queued")
 
     loader = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
               "runpy.run_module('onmyoji_daemon.mcp.document_processing.installation', run_name='__main__')")
@@ -126,9 +151,45 @@ def start(root: Path, namespace: str, tier: str, runtime_mode: str) -> dict:
             cwd=root, start_new_session=os.name != "nt", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except OSError as error:
-        _write(root, job, "error")
+        with _lease(root):
+            if (_read(root) or {}).get("id") == job["id"]:
+                _write(root, job, "error")
         raise DocumentError("installation_failed", "Não foi possível iniciar a preparação.") from error
     return _public(job, "queued")
+
+
+def _prepare(root: Path, job: dict) -> None:
+    def report(step):
+        if step in STAGES and step != job.get("step"):
+            job["step"] = step
+            _write(root, job, "running")
+
+    # A requisição que reservou o trabalho libera a trava do painel ao retornar.
+    operation = FileLease(root / "tmp/web-ui/update/operation.lock")
+    until = time.monotonic() + 10
+    while True:
+        try:
+            operation.acquire()
+            break
+        except ExcelExceptions:
+            if time.monotonic() >= until:
+                raise
+            time.sleep(0.1)
+    try:
+        namespace, tier = job["namespace"], job["tier"]
+        if not available(namespace) or job["runtime"] != profile_catalog_revision(runtime.configuration(root)):
+            raise DocumentError("runtime_changed", ERRORS["changed"])
+        if namespace == "python":
+            from ...python_environment import operation_allowed
+            if not operation_allowed(root):
+                raise PermissionError
+            python_components.prepare(root, tier, report)
+        elif namespace == "excel":
+            excel.prepare_components(root)
+        else:
+            ocr.install_runtime(root, "base" if tier == "base" else "advanced", gpu=tier == "gpu")
+    finally:
+        operation.close()
 
 
 def _run(root: Path, identifier: str) -> int:
@@ -150,15 +211,16 @@ def _run(root: Path, identifier: str) -> int:
             return 1
         _write(root, job, "running")
         try:
-            namespace, tier = job["namespace"], job["tier"]
-            if not available(namespace) or job["runtime"] != profile_catalog_revision(runtime.configuration(root)):
-                _write(root, job, "error")
-                return 1
-            if namespace == "excel":
-                excel.prepare_components(root)
+            _prepare(root, job)
+        except Exception as error:
+            if isinstance(error, DocumentError) and error.code == "runtime_changed":
+                job["error"] = "changed"
+            elif isinstance(error, PermissionError):
+                job["error"] = "permission"
+            elif isinstance(error, ExcelExceptions):
+                job["error"] = "busy"
             else:
-                ocr.install_runtime(root, "base" if tier == "base" else "advanced", gpu=tier == "gpu")
-        except Exception:
+                job["error"] = "failed"
             _write(root, job, "error")
             return 1
         _write(root, job, "success")

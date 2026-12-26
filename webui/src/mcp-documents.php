@@ -75,5 +75,6 @@ function submitMcpDocument(string $root, array $instance, string $section, strin
     if (!in_array($action, ['diagnose', 'installation'], true)) {
         ignore_user_abort(true);
     }
-    return mcpDocumentCall($root, $instance, $section, $action, $input);
+    $execute = static fn (): array => mcpDocumentCall($root, $instance, $section, $action, $input);
+    return $action === 'install' ? withPythonMaintenanceLock($root, $execute) : $execute();
 }

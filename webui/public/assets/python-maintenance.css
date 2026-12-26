@@ -1,0 +1,105 @@
+.python-maintenance {
+    container: python / inline-size;
+    overflow-wrap: anywhere;
+}
+.python-maintenance [hidden] { display: none !important; }
+.python-maintenance p { margin: 0; }
+.python-maintenance .form-fields {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: stretch;
+}
+.python-maintenance .form-fields > button { justify-self: start; }
+.python-maintenance a:not(.cloudflare-tab) {
+    color: var(--gold);
+    text-decoration: underline;
+    text-underline-offset: 0.16em;
+}
+.python-actions, .python-toolbar, .python-job {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem 1rem;
+}
+.python-toolbar {
+    justify-content: space-between;
+    margin-block-end: 1rem;
+}
+.python-toolbar > div, .python-paths, .python-choice, .python-filters, .python-checks {
+    display: grid;
+    gap: 0.3rem;
+    min-width: 0;
+}
+.python-maintenance [data-py-status], .python-maintenance > .python-warning, .python-job {
+    margin-block-end: 1rem;
+}
+.python-maintenance [data-py-status] { color: var(--muted); }
+.python-maintenance [data-state="error"], .python-maintenance [data-state="incompatible"] { color: var(--danger-text); }
+.python-maintenance [data-state="missing"] { color: var(--warning); }
+.python-maintenance [data-state="ready"] { color: var(--mint); }
+.python-job, .python-warning {
+    padding: 0.8rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: 0.65rem;
+    background: var(--surface);
+}
+.python-job progress { inline-size: 5rem; accent-color: var(--gold); }
+.python-job span { flex: 1 1 15rem; }
+.python-warning { border-color: var(--warning-border); background: var(--warning-subtle); }
+.python-paths, .python-checks { padding: 0; margin: 0; list-style: none; }
+.python-paths dt { color: var(--muted); font-size: 0.875rem; }
+.python-paths dd {
+    margin: 0;
+    font: 0.9rem/1.5 ui-monospace, monospace;
+    color: var(--text);
+}
+.python-paths dd:not([hidden]) + dt { margin-block-start: 0.5rem; }
+.python-choice, .python-filters { gap: 1rem; }
+.python-choice { padding-top: 1rem; border-top: 1px solid var(--border); }
+.python-choice select { text-overflow: ellipsis; min-width: 0; }
+.python-filters { grid-template-columns: 3fr 2fr; align-items: end; }
+.python-recipe, .python-checks li {
+    display: grid;
+    align-items: center;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.75rem;
+    padding: 1rem clamp(0.95rem, 1.65vw, 1.65rem);
+}
+.python-recipe + .python-recipe, .python-checks li + li { border-top: 1px solid var(--border); }
+.python-recipe svg { color: var(--gold); width: 1.2rem; height: 1.2rem; }
+.python-recipe p { margin-block-start: 0.2rem; }
+.python-coverage { display: inline-block; margin-inline-end: 0.45rem; font-size: 0.8rem; white-space: nowrap; }
+.python-recipe strong { display: block; }
+.python-recipe a, .python-checks span { font-size: 0.875rem; }
+.python-recipe:focus-within { background: var(--surface-hover); }
+.python-ocr .python-actions { grid-column: 2 / -1; }
+.python-checks li { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 0; }
+.python-checks li:last-child { padding-bottom: 0; }
+.python-checks button { margin-block-start: 0.5rem; }
+.python-maintenance .data-table-frame { margin: 0; padding: 0; min-width: 0; }
+#python-packages { width: 100%; table-layout: fixed; font-size: 0.9rem; }
+#python-packages :is(th, td) { text-align: start; width: auto; white-space: normal; vertical-align: top; }
+#python-packages thead :is(:nth-child(2), :nth-child(5)) { width: 15%; }
+#python-packages small { display: block; color: var(--muted); font-size: 0.8rem; font-weight: 400; }
+#python-packages td > div + div { margin-top: 0.55rem; }
+@container python (max-width: 48rem) {
+    #python-packages, #python-packages tbody, #python-packages tr, #python-packages tbody th { display: block; }
+    #python-packages thead { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
+    #python-packages tr { padding-block: 0.8rem; border-top: 1px solid var(--border); }
+    #python-packages tbody :is(th, td) { padding: 0.25rem 0; background: none; }
+    #python-packages td {
+        display: grid;
+        grid-template-columns: 34% minmax(0, 1fr);
+        gap: 0.5rem;
+    }
+    #python-packages td::before { content: attr(data-label); color: var(--muted); font-size: 0.84rem; }
+    #python-packages td > * { grid-column: 2; }
+}
+@container python (max-width: 34rem) {
+    .python-maintenance .cloudflare-tablist { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .python-maintenance .cloudflare-tab { justify-content: center; padding-inline: 0.1rem; font-size: 0.8rem; }
+    .python-maintenance .cloudflare-tab svg { display: none; }
+    .python-filters { grid-template-columns: minmax(0, 1fr); }
+    .python-recipe { grid-template-columns: auto minmax(0, 1fr); }
+    .python-recipe > button { grid-column: 2; justify-self: start; }
+    .python-checks li { grid-template-columns: minmax(0, 1fr); gap: 0.3rem; }
+}

@@ -12,6 +12,7 @@ declare(strict_types=1);
                     <span class="form-field-hint" data-notice-permission></span>
                 </div>
                 <p data-notice-hint>Com o portal em uso, o aviso aparece aqui. Em segundo plano, o navegador pode mostrar uma notificação do sistema.</p>
+                <a class="primary-button secondary-button" href="?section=python&amp;tab=ambiente&amp;component=push" data-notice-prepare hidden>Preparar o Web Push</a>
                 <label class="form-field" data-notice-label-field hidden>
                     <span>Nome do dispositivo</span>
                     <input type="text" data-notice-label maxlength="64" autocomplete="off" required>

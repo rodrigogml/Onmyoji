@@ -15,6 +15,8 @@ IMAGE_REQUIREMENT = "Pillow>=12.1,<14"
 VALIDATION_REQUIREMENT = "jsonschema>=4,<5"
 DANFSE_REQUIREMENT = "BrazilFiscalReport==1.5.0"
 SETUPTOOLS_REQUIREMENT = "setuptools>=65"
+MCP_REQUIREMENTS = (SETUPTOOLS_REQUIREMENT, MCP_REQUIREMENT, OAUTH_REQUIREMENT, EMAIL_REQUIREMENT,
+                    IMAGE_REQUIREMENT, VALIDATION_REQUIREMENT, DANFSE_REQUIREMENT)
 
 
 class McpRuntimeError(RuntimeError):
@@ -57,6 +59,6 @@ def ensure_mcp_runtime(root: Path, progress: Callable[[str], None] | None = None
     """
     try:
         installation_options = {"use_sudo": True} if use_sudo else {}
-        return shared_runtime.ensure(root, [SETUPTOOLS_REQUIREMENT, MCP_REQUIREMENT, OAUTH_REQUIREMENT, EMAIL_REQUIREMENT, IMAGE_REQUIREMENT, VALIDATION_REQUIREMENT, DANFSE_REQUIREMENT], _probe(), progress, **installation_options)
+        return shared_runtime.ensure(root, list(MCP_REQUIREMENTS), _probe(), progress, **installation_options)
     except shared_runtime.RuntimeError as error:
         raise McpRuntimeError(str(error)) from error

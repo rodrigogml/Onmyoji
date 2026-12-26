@@ -27,6 +27,7 @@ $conversationApi = $taskPanelRoute || $browserPanelRoute || preg_match(WEB_CONVE
 $skillsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'skills' && array_key_exists('api', $_GET);
 $notesApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'notas' && array_key_exists('api', $_GET);
 $daemonApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'daemon' && ($_GET['api'] ?? null) === 'daemon';
+$pythonApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'python' && ($_GET['api'] ?? null) === 'python';
 $memoryApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-memory' && ($_GET['api'] ?? null) === 'memory';
 $instructionsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'developer-instructions' && array_key_exists('api', $_GET);
 $signaturePrepare = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-email' && ($_GET['signature_prepare'] ?? null) === '1';
@@ -50,7 +51,7 @@ if (!$conversationApi && !$skillsApi && !$notesApi && !$memoryApi && !$instructi
 
 require __DIR__ . '/../src/auth.php';
 requireWebAdministrator(
-    $root, $secure, $method, $conversationApi || $skillsApi || $notesApi || $daemonApi || $memoryApi || $instructionsApi || $signaturePrepare || $emailMonitorEditor,
+    $root, $secure, $method, $conversationApi || $skillsApi || $notesApi || $daemonApi || $pythonApi || $memoryApi || $instructionsApi || $signaturePrepare || $emailMonitorEditor,
     $opensMiniApp ? '/apps/' . $miniAppLaunch[1] : null,
 );
 
@@ -94,6 +95,10 @@ if ($notesApi) {
 }
 require __DIR__ . '/../src/update.php';
 require_once __DIR__ . '/../src/daemon-control.php';
+if ($pythonApi) {
+    require __DIR__ . '/../src/python-maintenance.php';
+    handlePythonMaintenance($root, $method, $secure);
+}
 if ($daemonApi) {
     handleDaemonApi($root, $method, $secure);
 }
@@ -212,12 +217,14 @@ if (!in_array($eccovoxTab, ['integracao', 'gateway', 'mcp'], true)) {
 }
 $eccovoxChannel = ($_GET['channel'] ?? '') === 'telegram' ? 'telegram' : 'web';
 $documentTab = in_array($_GET['tab'] ?? '', ['limites', 'diagnostico'], true) ? $_GET['tab'] : 'perfis';
+$pythonTab = in_array($_GET['tab'] ?? '', ['bibliotecas', 'diagnostico'], true) ? $_GET['tab'] : 'ambiente';
 $dataTablesTab = ($_GET['tab'] ?? '') === 'autoria' ? 'autoria' : 'schemas';
 $documentReport = null;
 $returnToSection = '?section=' . $section . match ($section) {
     'cloudflare' => '&tab=' . $cloudflareTab,
     'eccovox' => '&tab=' . $eccovoxTab . '&channel=' . $eccovoxChannel,
     'mcp-pdf', 'mcp-ocr', 'mcp-excel' => '&tab=' . $documentTab,
+    'python' => '&tab=' . $pythonTab,
     'mcp-data-tables' => '&tab=' . $dataTablesTab,
     default => '',
 };
@@ -815,6 +822,7 @@ switch ($section) {
         }
         break;
     case 'execucao':
+    case 'python':
     case 'notificacoes':
     case 'especialistas':
     case 'notas':
@@ -1092,7 +1100,6 @@ switch ($section) {
         break;
     default:
         $planned = [
-            'python' => ['Runtime', 'Bibliotecas e componentes', 'Diagnóstico'],
             'conversas' => ['Threads', 'Mensagens e anexos'],
         ];
         foreach ($planned[$section] as $operation) {

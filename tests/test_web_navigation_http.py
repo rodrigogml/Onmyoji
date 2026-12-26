@@ -19,10 +19,16 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN_SECTIONS = (
-    "conversas", "visao-geral", "projetos", "apps", "keepass-access", "tuneis", "mcp", "daemon", "telegram",
-    "mini-apps", "agendamentos", "python",
+    "conversas", "tarefas", "notas", "visao-geral", "projetos", "apps", "keepass-access",
+    "daemon", "agendamentos", "python",
 )
-SETTINGS_SECTIONS = ("skin", "keepass", "codex", "cloudflare", "hosts", "skills", "git", "mcp-email")
+SETTINGS_SECTIONS = (
+    "skin", "anexos", "audio", "keepass", "codex", "execucao", "notificacoes", "especialistas",
+    "developer-instructions", "cloudflare", "hosts", "skills", "git", "telegram", "mcp-email", "mcp-ssh",
+    "mcp-browser", "mcp-memory", "mcp-pdf", "mcp-ocr", "mcp-excel", "mcp-data-tables", "mcp-todoist",
+    "mcp-forward-email", "mcp-omie", "mcp-notion", "eccovox", "mcp-mysql", "mcp-aws", "mcp-bis2cmd",
+    "mcp-bis10cmd", "mcp-google", "mcp-spotify", "mcp-vintem", "mcp-nfse",
+)
 SECTIONS = MAIN_SECTIONS + SETTINGS_SECTIONS
 
 
@@ -150,7 +156,9 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
                 assert navigation.toggles == [("button", True, "settings-drawer")], section
                 assert not navigation.has_legacy_menu, section
                 assert navigation.labels == {"main": "Navegação principal", "settings": "Configurações"}, section
-                assert [group.strip() for group in navigation.settings_groups] == ["Geral", "MCP: Ferramentas"], section
+                assert [group.strip() for group in navigation.settings_groups] == [
+                    "Geral", "Canais de comunicação", "MCP: Ferramentas", "MCP: Integrações",
+                ], section
                 assert [route for route, _ in navigation.links["main"]] == list(MAIN_SECTIONS), section
                 assert [route for route, _ in navigation.links["settings"]] == list(SETTINGS_SECTIONS), section
                 assert navigation.active_routes() == [(section, "page")], section
@@ -170,11 +178,19 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
             assert result["fragments"] == ["portal-view"]
             assert "<h1>E-mail</h1>" in result["markup"]
             assert 'id="mcp-email-accounts"' in result["markup"]
-            request = Request(f"http://{address}/?section=mcp", headers={"Accept": "application/json"})
+            request = Request(f"http://{address}/?section=python&tab=bibliotecas", headers={"Accept": "application/json"})
             with browser.open(request, timeout=5) as response:
                 result = json.load(response)
-            assert 'id="mcp-email-shortcut"' in result["markup"]
-            assert "Gerenciar contas de e-mail" in result["markup"]
-            assert read_section("publicacao").active_routes() == [("mini-apps", "page")]
+            assert result["navigation"] is True and result["section"] == "python"
+            assert result["fragments"] == ["portal-view"]
+            assert "<h1>Python e bibliotecas</h1>" in result["markup"]
+            for tab in ("ambiente", "bibliotecas", "diagnostico"):
+                assert f'data-portal-tab="{tab}"' in result["markup"]
+                assert f'data-portal-panel="{tab}"' in result["markup"]
+            assert 'aria-controls="python-panel-bibliotecas" aria-selected="true"' in " ".join(result["markup"].split())
+            assert read_section("tuneis").active_routes() == [("cloudflare", "page")]
+            with browser.open(f"http://{address}/?section=publicacao", timeout=5) as response:
+                assert urllib.parse.urlsplit(response.url).query == "section=mini-apps"
+                assert 'data-portal-view="mini-apps"' in response.read().decode("utf-8")
         finally:
             server.terminate()

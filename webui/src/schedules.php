@@ -89,7 +89,7 @@ function readSchedulerService(string $root): array
     } elseif ($result['state'] === 'failed') {
         $error = strtolower((string) ($status['last_error'] ?? ''));
         $result['diagnostic'] = match (true) {
-            str_contains($error, 'no module named') => 'Faltam dependências no Python do daemon. Confira Configurações → Python e bibliotecas.',
+            str_contains($error, 'no module named') => 'Faltam dependências no Python do daemon. Confira Manutenção → Python e bibliotecas.',
             str_contains($error, 'workspace'), str_contains($error, 'project_directory'), str_contains($error, 'onmyoji-system.toml') =>
                 'Verifique se o workspace do daemon existe e fica fora da pasta da instância.',
             str_contains($error, 'did not become ready'), str_contains($error, 'timed out') =>

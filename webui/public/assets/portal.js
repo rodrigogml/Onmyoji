@@ -471,15 +471,23 @@ import { initializeDaemon } from './daemon-controls.js';
     }
 
     async function initializeChat(view) {
-        if (!view?.dataset.portalChat || view.dataset.portalChatStarted) return;
-        view.dataset.portalChatStarted = 'true';
+        if (!view?.dataset.portalChat || view.dataset.portalChatStarted || view.dataset.portalChatLoading) return;
+        const chat = view.querySelector('[data-chat]');
+        if (!chat) return;
+        const wasInert = chat.inert;
+        view.dataset.portalChatLoading = 'true';
+        chat.inert = true;
         try {
             const module = await import(view.dataset.portalChatModule
                 || (view.dataset.portalChat === 'live' ? '/assets/chat-live.js' : '/assets/chat.js'));
-            module.initializeChat(view.querySelector('[data-chat]'));
+            chat.inert = wasInert;
+            module.initializeChat(chat);
+            view.dataset.portalChatStarted = 'true';
         } catch {
-            delete view.dataset.portalChatStarted;
+            chat.inert = wasInert;
             if (view.isConnected) notify({ kind: 'error', text: 'Falha ao carregar as conversas. Recarregue a página para tentar novamente.' });
+        } finally {
+            delete view.dataset.portalChatLoading;
         }
     }
 

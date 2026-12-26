@@ -40,6 +40,7 @@ from onmyoji_daemon.mcp.reconciliation import McpReconciliationError
 from onmyoji_daemon.mcp.credentials import CredentialError, KeePassCredentialResolver
 from onmyoji_daemon.mcp.eccovox import EccoVoxError, EccoVoxService
 from onmyoji_daemon import runtime as python_runtime
+from onmyoji_daemon.python_components import PYTHON_COMPONENTS
 from onmyoji_daemon.telegram_stickers import MAX_CONTEXT_LENGTH, STATIC_STICKER_TARGET_BYTES, STICKER_ID, convert_static as convert_static_sticker, discover as discover_stickers, discover_static_sources, load as load_sticker_catalog, save as save_sticker_catalog, sticker_folder, suggested_identifier
 from onmyoji_daemon import management as daemon_management
 from onmyoji_daemon.linux_service import DEDICATED_SETUP_ENVIRONMENT, ServiceLimits, account_command, account_name as linux_account_name, limits_json, limits_summary, linux_tool, load_execution_profile, provision_account, recommended_limits, save_execution_profile, validate_account
@@ -60,32 +61,6 @@ from onmyoji_daemon.setup_initial import (
     system_path, validate_codex_executable, validate_codex_login,
     validate_codex_selection, validate_setup_python, validate_system,
     codex_setup_environment, verify_state_layout, workspace_directory, writable_directory_relation,
-)
-PYTHON_COMPONENTS = (
-    ("aiohttp", "Daemon", "Daemon, Telegram e Mini Apps"),
-    ("cryptography", "Daemon", "Daemon e certificados locais"),
-    ("pywebpush", "Daemon", "Notificações Web Push"),
-    ("py-vapid", "Daemon", "Identificação do servidor Web Push"),
-    ("pywin32", "Windows e Excel", "Serviço do Windows e MCP Excel desktop"),
-    ("boto3", "Daemon", "MCP AWS"),
-    ("paramiko", "Daemon", "MCP SSH"),
-    ("setuptools", "Base MCP", "Host MCP e instalação de componentes"),
-    ("mcp", "Base MCP", "Host de todas as integrações MCP"),
-    ("pykeepass", "Base MCP", "Vault, OAuth e integrações com credenciais"),
-    ("IMAPClient", "Base MCP", "MCP E-mail"),
-    ("jsonschema", "Base MCP", "Validação de dados e schemas MCP"),
-    ("croniter", "Daemon", "Agendamentos e expressões cron"),
-    ("tzdata", "Daemon", "Fusos horários IANA dos agendamentos"),
-    ("PyMuPDF", "Documentos", "MCP PDF e OCR"),
-    ("pypdf", "Documentos", "MCP PDF"),
-    ("reportlab", "Documentos", "MCP PDF"),
-    ("Pillow", "Daemon e documentos", "Miniaturas no chat, MCP PDF e OCR"),
-    ("openpyxl", "Documentos", "MCP PDF e OCR"),
-    ("pyHanko", "Documentos", "MCP PDF e PDF/A"),
-    ("ocrmypdf", "OCR básico", "MCP OCR e PDF pesquisável"),
-    ("paddleocr", "OCR avançado", "MCP OCR avançado"),
-    ("paddlepaddle", "OCR avançado", "MCP OCR avançado CPU ou NVIDIA"),
-    ("paddlepaddle-gpu", "OCR avançado", "MCP OCR avançado NVIDIA"),
 )
 TEXT_LOGO = """⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢰⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
 ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⡀⣚⡀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀

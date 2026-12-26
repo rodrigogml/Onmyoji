@@ -43,6 +43,9 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php elseif ($section === 'execucao') : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
     <?php require __DIR__ . '/view-execution-settings.php'; ?>
+<?php elseif ($section === 'python') : ?>
+    <?php $renderPageHeader($current['icon'], $current['label']); ?>
+    <?php require __DIR__ . '/view-python.php'; ?>
 <?php elseif ($section === 'notificacoes') : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
     <?php require __DIR__ . '/view-web-notifications.php'; ?>

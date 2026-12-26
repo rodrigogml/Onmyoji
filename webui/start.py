@@ -520,6 +520,8 @@ def _start_php(php: Path, host: str, port: int, ready: str, proxy_token: str = "
         environment["ONMYOJI_WEBUI_PROXY_TOKEN"] = proxy_token
         environment["ONMYOJI_WEBUI_PROXY_SCHEME"] = "https" if secure_proxy else "http"
     environment["ONMYOJI_WEBUI_READY_TOKEN"] = ready
+    # A manutenção precisa continuar acessível quando o ambiente escolhido não inicia.
+    environment["ONMYOJI_WEBUI_PYTHON"] = sys.executable
     php_tmp = ROOT / "tmp/web-ui/php"
     upload_tmp = ROOT / "tmp/web-ui/uploads"
     for directory in (php_tmp, upload_tmp):

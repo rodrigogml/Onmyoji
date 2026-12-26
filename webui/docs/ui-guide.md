@@ -70,6 +70,17 @@ Em **Configurações**, o botão **Preparar e ativar busca híbrida** solicita o
 
 Em **Memórias**, revise as instruções preservadas e o histórico de cada uma. Em **Aprendizado**, configure a extração por conversa e avalie as sugestões. Consulte o [guia da memória](../../onmyoji-daemon/docs/mcp-memory.md).
 
+## Python e bibliotecas
+
+Abra **Manutenção → Python e bibliotecas** no menu principal. Use **Atualizar dados** para consultar o servidor sem alterar o ambiente.
+
+- Em **Ambiente**, confira o Python compartilhado pela instância. **Alterar ambiente** permite escolher entre um ambiente isolado e o Python global. Salvar a seleção preserva as bibliotecas existentes. Confira o destino antes de confirmar uma instalação global, pois ela pode afetar outros programas.
+- Em **Instalar ou reparar**, escolha um grupo ou **Todos os básicos**. O preparo continua ao sair da página. Aguarde o resultado antes de iniciar outra manutenção. Para OCR avançado, escolha CPU ou GPU NVIDIA. A escolha substitui a variante anterior.
+- Em **Bibliotecas**, filtre por biblioteca, grupo ou uso. Confira as versões instaladas e exigidas. O filtro **Pendências dos básicos** exclui as alternativas de OCR avançado.
+- Em **Diagnóstico**, execute a verificação e use **Preparar** junto a uma pendência para corrigi-la. Ao concluir, reinicie o daemon em **Serviços → Daemon** quando precisar carregar as mudanças.
+
+Veja os [requisitos do ambiente e o escopo das preparações](../../docs/runtime-python.md#manutenção-pela-webui).
+
 ## PDF, OCR e Excel
 
 Abra **Configurações › MCP: Ferramentas** e escolha **PDF**, **OCR** ou **Excel**. Cada tela usa os mesmos perfis do setup local. Se o workspace ainda não estiver definido, configure um diretório de trabalho do Codex externo à instância pelo setup.
@@ -205,6 +216,8 @@ No celular, toque em **Ver conversas** para voltar à lista. Ao reabrir a conver
 ## Notificações de conversas por e-mail
 
 Com as conversas Web habilitadas, abra **Configurações → Geral → Notificações** em cada navegador que deve receber avisos. O cadastro começa desativado.
+
+Se aparecer **Preparar o Web Push**, siga o atalho para [Python e bibliotecas](#python-e-bibliotecas), confirme a preparação de **Notificações Web Push** e confira o diagnóstico. Reinicie o daemon e volte à tela de notificações para cadastrar o dispositivo.
 
 1. Confira o nome do dispositivo. Escolha **Ativar neste dispositivo** e conceda a permissão do navegador para receber avisos em segundo plano. **Usar só no portal** funciona sem essa permissão.
 2. Confira **Novas conversas por e-mail** em **Eventos**. Na checagem automática da conta de e-mail, escolha **Novo chat de notificação** como destino.

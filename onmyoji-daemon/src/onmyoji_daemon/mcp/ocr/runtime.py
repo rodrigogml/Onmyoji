@@ -18,6 +18,7 @@ from ..document_processing.contracts import DocumentError
 BASE_REQUIREMENTS = ("PyMuPDF==1.26.7", "pypdf==6.1.1", "reportlab==4.4.4", "Pillow==12.1.0", "openpyxl==3.1.5", "pyHanko==0.31.0")
 OCR_REQUIREMENTS = ("ocrmypdf==17.13.0",)
 ADVANCED_REQUIREMENTS = ("paddleocr[doc-parser]==3.7.0", "paddlepaddle==3.2.0")
+GPU_REQUIREMENT = "paddlepaddle-gpu==3.2.0"
 
 
 def advanced_directory(root: Path) -> Path:
@@ -240,42 +241,56 @@ def _run_install(command: list[str], *, timeout: int = 1200, environment: dict |
         progress(f"{stage} Concluída.")
 
 
-def install_runtime(root: Path, tier: str = "base", gpu: bool = False, progress: Callable[[str], None] | None = None) -> dict:
-    """Instala versões explícitas no runtime privado, somente por ação do setup.
+def install_runtime(root: Path, tier: str = "base", gpu: bool = False, progress: Callable[[str], None] | None = None,
+                    *, on_step: Callable[[str], None] | None = None) -> dict:
+    """Instala versões explícitas no Python selecionado, somente por ação administrativa.
 
     Tesseract, Ghostscript e veraPDF são dependências nativas diagnosticadas;
-    não alteramos pacotes globais nem executamos instaladores administrativos.
+    o preparo não executa seus instaladores. O painel recebe apenas as etapas.
     """
     if tier not in {"base", "advanced", "pdfa"}:
         raise DocumentError("invalid_argument", "Nível de instalação inválido.")
     from ..runtime import ensure_mcp_runtime, mcp_runtime_python
+    from ... import runtime as shared_runtime
     preparation = installation_directory(root)
     environment = local_process_environment(preparation)
+    environment.pop("PIP_BREAK_SYSTEM_PACKAGES", None)
+    if not shared_runtime.is_isolated(root):
+        environment["PIP_BREAK_SYSTEM_PACKAGES"] = "1"
+    if on_step:
+        on_step("mcp")
     if progress:
         ensure_mcp_runtime(root, progress=progress)
     else:
         ensure_mcp_runtime(root)
     executable = mcp_runtime_python(root)
+    if on_step:
+        on_step(("gpu" if gpu else "cpu") if tier == "advanced" else "documents")
+
+    def installer() -> list[str]:
+        # O Python que inicia o painel pode não ter pip. O runtime já foi preparado acima.
+        try:
+            controller = pip_command()
+        except DocumentError:
+            return shared_runtime._pip_command(executable, [])
+        return [*controller, "--python", str(executable)]
+
     if tier == "advanced":
-        executable = advanced_python(root)
-        if not executable.is_file():
-            if progress:
-                ensure_mcp_runtime(root, progress=progress)
-            else:
-                ensure_mcp_runtime(root)
-            executable = advanced_python(root)
+        # O OCR avançado usa o mesmo interpretador que a base MCP acabou de validar.
         requirements = list(ADVANCED_REQUIREMENTS)
         # CPU e GPU compartilham o pacote importável paddle; não manter ambos.
-        _run_install([*pip_command(), "--python", str(executable), "uninstall", "--yes", "paddlepaddle", "paddlepaddle-gpu"], environment=environment, cwd=preparation, stage="Removendo a variante OCR avançada anterior.", progress=progress)
+        _run_install([*installer(), "uninstall", "--yes", "paddlepaddle", "paddlepaddle-gpu"], environment=environment, cwd=preparation, stage="Removendo a variante OCR avançada anterior.", progress=progress)
         if gpu:
             # Official CUDA 12.6 wheels are not published on PyPI.
-            _run_install([*pip_command(), "--python", str(executable), "install", "--disable-pip-version-check", "--no-input", "paddlepaddle-gpu==3.2.0", "--index-url", "https://www.paddlepaddle.org.cn/packages/stable/cu126/"], environment=environment, cwd=preparation, stage="Instalando PaddleOCR com suporte NVIDIA CUDA 12.6.", progress=progress)
+            _run_install([*installer(), "install", "--disable-pip-version-check", "--no-input", GPU_REQUIREMENT, "--index-url", "https://www.paddlepaddle.org.cn/packages/stable/cu126/"], environment=environment, cwd=preparation, stage="Instalando PaddleOCR com suporte NVIDIA CUDA 12.6.", progress=progress)
             requirements.pop()
             _run_install([str(executable), "-I", "-B", "-c", "import paddle; assert paddle.is_compiled_with_cuda() and paddle.device.cuda.device_count() > 0"], timeout=60, environment=environment, cwd=preparation, stage="Validando a GPU NVIDIA para OCR avançado.", progress=progress)
-        _run_install([*pip_command(), "--python", str(executable), "install", "--disable-pip-version-check", "--no-input", *requirements], environment=environment, cwd=preparation, stage="Instalando bibliotecas do OCR avançado.", progress=progress)
+        _run_install([*installer(), "install", "--disable-pip-version-check", "--no-input", *requirements], environment=environment, cwd=preparation, stage="Instalando bibliotecas do OCR avançado.", progress=progress)
+        if on_step:
+            on_step("models")
         prepare_advanced_models(root, device="gpu:0" if gpu else "cpu", progress=progress)
     else:
-        _run_install([*pip_command(), "--python", str(executable), "install", "--disable-pip-version-check", "--no-input", *BASE_REQUIREMENTS, *OCR_REQUIREMENTS], environment=environment, cwd=preparation, stage="Instalando bibliotecas PDF e OCR básico.", progress=progress)
+        _run_install([*installer(), "install", "--disable-pip-version-check", "--no-input", *BASE_REQUIREMENTS, *OCR_REQUIREMENTS], environment=environment, cwd=preparation, stage="Instalando bibliotecas PDF e OCR básico.", progress=progress)
     return {"tier": tier, "installed": True, "capabilities": get_capabilities(root)}
 
 

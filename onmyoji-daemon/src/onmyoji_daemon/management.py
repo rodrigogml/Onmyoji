@@ -48,12 +48,14 @@ def daemon_python(root: Path) -> Path:
     return shared_runtime.python(root)
 
 
-_CORE_RUNTIME_PROBE = """import sys
+_VERSION_PROBE = """import sys
 from importlib.metadata import version
 def parsed(name): return tuple(int(part) for part in version(name).split('.')[:2])
 assert sys.version_info >= (3, 11)
-assert (3, 10) <= parsed('aiohttp') < (4, 0)
 assert (42, 0) <= parsed('cryptography') < (47, 0)
+"""
+_CORE_RUNTIME_PROBE = _VERSION_PROBE + """
+assert (3, 10) <= parsed('aiohttp') < (4, 0)
 assert (4, 0) <= parsed('jsonschema') < (5, 0)
 assert (7, 0) <= parsed('croniter') < (8, 0)
 assert parsed('tzdata') >= (2024, 1)
@@ -65,12 +67,14 @@ from PIL import Image
 
 # A manutenção verifica o transporte de push. Uma instância anterior ainda pode iniciar
 # o daemon e entregar os avisos no portal antes de preparar essas bibliotecas.
-_RUNTIME_PROBE = _CORE_RUNTIME_PROBE + """
+_PUSH_IMPORTS = """
 assert (2, 3) <= parsed('pywebpush') < (2, 4)
 assert (1, 9) <= parsed('py-vapid') < (2, 0)
 from pywebpush import WebPusher
 from py_vapid import Vapid02
 """
+WEB_PUSH_PROBE = _VERSION_PROBE + _PUSH_IMPORTS
+_RUNTIME_PROBE = _CORE_RUNTIME_PROBE + _PUSH_IMPORTS
 
 
 def _runtime_ready(executable: Path, *, include_push: bool = False) -> bool:

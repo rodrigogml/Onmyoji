@@ -94,6 +94,7 @@ export function mountNoticeSettings(root, { read, save, request, schedule }) {
         if (closed || !snapshot) return;
         const current = local();
         const allowed = canPush() && Notification.permission !== 'denied' && snapshot.public_key && registration;
+        field('prepare').hidden = Boolean(snapshot.public_key);
         const activePush = current?.push && allowed && !needsRenewal && Notification.permission === 'granted';
         state.textContent = !current ? 'Desativadas' : activePush ? 'Portal e sistema' : 'Só no portal';
         state.toggleAttribute('data-active', Boolean(current));

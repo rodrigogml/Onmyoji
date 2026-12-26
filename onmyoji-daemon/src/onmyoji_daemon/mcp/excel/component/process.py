@@ -24,13 +24,14 @@ class FileLease:
         reject_links(self.path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         reject_links(self.path)
-        stream = self.path.open("a+b")
+        # No Windows, uma trava do PHP pode cobrir até um arquivo vazio. Sem buffer,
+        # o fechamento não repete a escrita negada e a reserva continua recuperável.
+        stream = self.path.open("a+b", buffering=0)
         try:
             if os.name == "nt":
                 import msvcrt
                 if stream.seek(0, os.SEEK_END) == 0:
                     stream.write(b"\0")
-                    stream.flush()
                 stream.seek(0)
                 msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
             else:

@@ -39,7 +39,7 @@ function webOperationPython(string $root, array $instance): string
             return $candidate;
         }
     }
-    throw new RuntimeException('Python da instância indisponível. Confira Configurações → Python e bibliotecas no painel Web.');
+    throw new RuntimeException('Python da instância indisponível. Confira Manutenção → Python e bibliotecas no painel Web.');
 }
 
 /**
@@ -48,7 +48,7 @@ function webOperationPython(string $root, array $instance): string
 function webPythonOperation(
     string $root, array $instance, string $module, string $label, string $action,
     int $timeout, #[SensitiveParameter] array $input, array $sensitiveFields = [], int $maxInputBytes = 8192,
-    int $maxOutputBytes = 262144
+    int $maxOutputBytes = 262144, ?string $controller = null
 ): array
 {
     $source = resolveOnmyojiPath($root, 'onmyoji-daemon/src');
@@ -57,7 +57,7 @@ function webPythonOperation(
     if ($source === null || $directory === null || !function_exists('proc_open')) {
         throw new RuntimeException($unavailable);
     }
-    $python = webOperationPython($root, $instance);
+    $python = $controller ?? webOperationPython($root, $instance);
     $payload = json_encode((object) $input, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     if ($payload === false || strlen($payload) > $maxInputBytes) {
         throw new RuntimeException("Dados {$label} inválidos.");

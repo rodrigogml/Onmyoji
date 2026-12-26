@@ -52,10 +52,50 @@ function updateWriteJob(string $root, array $job): void
     }
 }
 
+/** A reserva cobre também o intervalo entre a resposta do PHP e a partida do instalador. */
+function pythonPreparationBusy(string $root): bool
+{
+    $path = resolveOnmyojiPath($root, 'state/mcp/document-installation.json');
+    if ($path === null || !is_file($path)) {
+        return false;
+    }
+    $raw = @file_get_contents($path, false, null, 0, 4097);
+    $job = is_string($raw) && strlen($raw) <= 4096 ? json_decode($raw, true, 4) : null;
+    if (($job['status'] ?? null) === 'queued' && is_numeric($job['created'] ?? null)) {
+        $age = microtime(true) - (float) $job['created'];
+        return $age >= 0 && $age < 60;
+    }
+    if (($job['status'] ?? null) !== 'running') {
+        return false;
+    }
+    // Um processo encerrado abruptamente deixa o estado gravado, mas libera a trava.
+    $file = resolveOnmyojiPath($root, 'state/mcp/document-installation.lock');
+    $lock = $file !== null ? @fopen($file, 'rb') : false;
+    if (!$lock) {
+        return false;
+    }
+    try {
+        return !flock($lock, LOCK_SH | LOCK_NB);
+    } finally {
+        fclose($lock);
+    }
+}
+
 function updateJobInProgress(string $root): bool
 {
     return in_array(updateReadJob($root)['status'] ?? null, ['queued', 'running'], true)
+        || pythonPreparationBusy($root)
         || (function_exists('daemonReadJob') && in_array(daemonReadJob($root)['status'] ?? null, ['queued', 'running'], true));
+}
+
+function withPythonMaintenanceLock(string $root, callable $operation): array
+{
+    return updateWithLock($root, static function () use ($root, $operation): array {
+        if (updateJobInProgress($root) || updateWindowsReadRecovery($root) !== null) {
+            throw new RuntimeException('Aguarde a manutenção em andamento ou conclua a recuperação do sistema antes de alterar o Python.');
+        }
+        return $operation();
+    });
 }
 
 /** Mantém a fase do daemon mesmo quando o worker volta a restaurar alterações ou verificar o resultado. */
