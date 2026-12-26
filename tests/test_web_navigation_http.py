@@ -20,11 +20,11 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 ROOT = Path(__file__).resolve().parents[1]
 MAIN_SECTIONS = (
     "conversas", "tarefas", "notas", "visao-geral", "projetos", "apps", "keepass-access",
-    "daemon", "agendamentos", "python",
+    "daemon", "agendamentos",
 )
 SETTINGS_SECTIONS = (
     "skin", "anexos", "audio", "keepass", "codex", "execucao", "notificacoes", "especialistas",
-    "developer-instructions", "cloudflare", "hosts", "skills", "git", "telegram", "mcp-email", "mcp-ssh",
+    "developer-instructions", "cloudflare", "hosts", "skills", "python", "git", "telegram", "mcp-email", "mcp-ssh",
     "mcp-browser", "mcp-memory", "mcp-pdf", "mcp-ocr", "mcp-excel", "mcp-data-tables", "mcp-todoist",
     "mcp-forward-email", "mcp-omie", "mcp-notion", "eccovox", "mcp-mysql", "mcp-aws", "mcp-bis2cmd",
     "mcp-bis10cmd", "mcp-google", "mcp-spotify", "mcp-vintem", "mcp-nfse",
@@ -162,6 +162,9 @@ def test_all_sections_share_one_navigation_drawer(tmp_path: Path) -> None:
                 assert [route for route, _ in navigation.links["main"]] == list(MAIN_SECTIONS), section
                 assert [route for route, _ in navigation.links["settings"]] == list(SETTINGS_SECTIONS), section
                 assert navigation.active_routes() == [(section, "page")], section
+                if section == "python":
+                    assert navigation.view == "settings"
+                    assert navigation.hidden == {"main": True, "settings": False}
             request = Request(f"http://{address}/?section=keepass-access", headers={"Accept": "application/json"})
             with browser.open(request, timeout=5) as response:
                 result = json.load(response)

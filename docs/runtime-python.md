@@ -15,7 +15,7 @@ Daemon, MCP, OAuth, e-mail, BTG, Mini Apps e OCR resolvem o mesmo interpretador.
 > [!IMPORTANT]
 > Ambientes antigos em `configs/daemon/venv`, `configs/mcp/venv` e `configs/mcp/ocr/advanced` não são removidos automaticamente, mas não são mais selecionados pelo Onmyōji.
 
-O instalador inicial solicita o modo e o Python. Depois da instalação, abra **Manutenção → Python e bibliotecas** no painel Web.
+O instalador inicial solicita o modo e o Python. Depois da instalação, abra **Configurações → Geral → Python e bibliotecas** no painel Web.
 
 ## Manutenção pela WebUI
 

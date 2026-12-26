@@ -72,7 +72,7 @@ Em **Memórias**, revise as instruções preservadas e o histórico de cada uma.
 
 ## Python e bibliotecas
 
-Abra **Manutenção → Python e bibliotecas** no menu principal. Use **Atualizar dados** para consultar o servidor sem alterar o ambiente.
+Abra **Configurações → Geral → Python e bibliotecas**. Use **Atualizar dados** para consultar o servidor sem alterar o ambiente.
 
 - Em **Ambiente**, confira o Python compartilhado pela instância. **Alterar ambiente** permite escolher entre um ambiente isolado e o Python global. Salvar a seleção preserva as bibliotecas existentes. Confira o destino antes de confirmar uma instalação global, pois ela pode afetar outros programas.
 - Em **Instalar ou reparar**, escolha um grupo ou **Todos os básicos**. O preparo continua ao sair da página. Aguarde o resultado antes de iniciar outra manutenção. Para OCR avançado, escolha CPU ou GPU NVIDIA. A escolha substitui a variante anterior.
@@ -421,7 +421,7 @@ No desktop, arraste a alça na borda direita do menu ou da lista de conversas pa
 
 O logotipo e o nome na barra superior abrem o menu principal, que usa o nome do Shikigami como título. A área dos links rola enquanto **Configurações** e **Sair deste dispositivo** ficam no rodapé.
 
-A engrenagem do rodapé abre **Configurações** na mesma lateral. O grupo **Geral** começa por **Cofres KeePass**, seguido de **Codex CLI**, **Cloudflare** e **Atualização do sistema**. A seta no cabeçalho volta ao menu principal e devolve o foco à engrenagem.
+A engrenagem do rodapé abre **Configurações** na mesma lateral. No grupo **Geral**, **Python e bibliotecas** fica imediatamente antes de **Atualização do sistema**. A seta no cabeçalho volta ao menu principal e devolve o foco à engrenagem.
 
 Abra **Configurações › MCP: Ferramentas › E-mail**. A lista mostra as contas da instância, inclusive as cadastradas no configurador. Com **Adicionar conta**, escolha IMAP ou POP3 para recebimento e SMTP para envio e selecione o perfil e a entrada KeePass da senha. A conta nova é salva como **Inativa**. **Ativar conta** testa cada conexão, e **Testar conexão** está disponível para contas ativas e inativas. O teste confirma a sessão e a autenticação sem ler mensagens nem enviar e-mail. Alterações de conexão em uma conta ativa só são salvas se o novo teste passar.
 

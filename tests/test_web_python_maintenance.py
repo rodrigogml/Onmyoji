@@ -220,6 +220,15 @@ def test_python_screen_filters_selection_and_live_progress(python_panel, tmp_pat
     await resize(1440);
     await command('Page.navigate', {url: base + '/?section=python&tab=ambiente&component=push'});
     await waitFor("document.querySelector('[data-py-target=push]:enabled')", 'Preparo do Web Push ausente.');
+    if (!await evaluate(`(() => {
+        const main = document.querySelector('nav[data-drawer-view=main]');
+        const settings = document.querySelector('nav[data-drawer-view=settings]');
+        const python = settings.querySelector('a[href="?section=python"][aria-current=page]');
+        return python?.closest('.navigation-group').querySelector('p').textContent.trim() === 'Geral'
+            && python.closest('li').nextElementSibling?.querySelector('a[href="?section=git"]')
+            && !main.querySelector('a[href="?section=python"]')
+            && ![...main.querySelectorAll('.navigation-group > p')].some(label => label.textContent.trim() === 'Manutenção');
+    })()`)) throw new Error('Python deve ficar em Geral antes da atualização, sem Manutenção no menu principal.');
     await waitFor("document.querySelector('[data-py-coverage=push]').innerText.includes('/3 compatíveis')", 'Resumo ausente.');
     await fits('ambiente');
     await click('[data-py-target=push]');
