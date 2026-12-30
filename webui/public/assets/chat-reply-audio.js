@@ -64,7 +64,7 @@ export function bindReplyAudio(player, retry) {
             notice('Carregando áudio…', { loading: true });
             audio.load();
         }
-        void audio.play().catch(error => {
+        return audio.play().catch(error => {
             updateToggle();
             if (!audio.error && error.name !== 'AbortError') notice('Toque em Reproduzir para ouvir.');
         });
@@ -104,6 +104,7 @@ export function bindReplyAudio(player, retry) {
     retryButton.addEventListener('click', retry);
 
     return {
+        audio,
         get hasSource() { return Boolean(source); },
         setSource(file, href) {
             if (source === href) return;

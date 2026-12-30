@@ -36,6 +36,7 @@ MAX_SEARCH = 200
 MAX_PREVIEW = 180
 MAX_TEXT = 16_000
 MAX_REPLY = 64_000
+REPLY_MODES = ("text", "audio", "radio")
 MAX_ACTIVITY = MAX_REPLY
 ACTIVITY_PAGE = 32
 ACTIVITY_PAGE_BYTES = 128 * 1024
@@ -368,7 +369,7 @@ _CATALOG_COLUMNS = """w.id,w.title,w.created_at,w.updated_at,w.pinned,w.revision
 _MESSAGE_PUBLIC_COLUMNS = """m.id,m.sequence,m.role,m.text,m.state,m.failure_code,m.client_message_id,
     m.created_at,m.updated_at,i.state,e.state,e.result,e.completed_at,e.user_cancelled,reply.id"""
 _MESSAGE_COLUMN_PATTERN = _MESSAGE_PUBLIC_COLUMNS + """,
-    m.voice_state,CASE WHEN m.role='assistant' THEN
+    m.voice_state,m.radio_reply,CASE WHEN m.role='assistant' THEN
         json_set(i.turn_context,'$.specialist',json((SELECT a.author FROM web_specialist_replies a WHERE a.message_id=m.id)))
         ELSE i.turn_context END,
     {activity_inbox},
@@ -389,7 +390,7 @@ _MESSAGE_FROM = """FROM web_messages m
     LEFT JOIN web_messages reply ON m.role='assistant' AND reply.inbox_id=m.inbox_id AND reply.role='user'
     LEFT JOIN web_turn_details d ON m.role='user' AND d.inbox_id=i.id AND d.execution_id IS i.execution_id"""
 _MODEL_CHANGE_COLUMNS = """id,sequence,'model_change',text,'completed',NULL,NULL,created_at,created_at,
-    NULL,NULL,NULL,NULL,NULL,NULL,NULL,'{}',NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL"""
+    NULL,NULL,NULL,NULL,NULL,NULL,NULL,0,'{}',NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL"""
 _FORK_TURN = """CASE WHEN m.role='assistant' AND m.intermediate=0 AND m.state='completed' AND i.state='done' THEN
     CASE WHEN m.inherited_thread_id=:thread THEN m.inherited_turn_id
         WHEN e.thread_id=:thread AND e.state='terminal' AND e.result IN ('completed','completed_silent') THEN e.turn_id END END"""
@@ -1369,8 +1370,9 @@ class WebConversationRepository:
 
     def _project_message(self, row: tuple[Any, ...], activity_before: int | None = None, *,
                          export_activity: bool = False, protection: str = "hidden") -> dict[str, Any]:
-        message = _public_message(row[:-11])
-        voice_state, turn_context, activity_inbox, details_inbox, plan, details_updated, blocks, intermediate, media_final, queue, resume_token = row[-11:]
+        message = _public_message(row[:-12])
+        (voice_state, radio_reply, turn_context, activity_inbox, details_inbox, plan, details_updated,
+         blocks, intermediate, media_final, queue, resume_token) = row[-12:]
         if message["role"] == "specialist_interaction":
             event = interactions.present(turn_context, message["text"], protection)
             message["text"] = event["payload"].get("summary", "") if event["phase"] == "response" else ""
@@ -1416,9 +1418,11 @@ class WebConversationRepository:
             message["block_reply"] = context["web_block_reply"]
         if context.get("web_planning") is True:
             message["planning"] = True
-        if voice_state == "requested":
+        if radio_reply:
+            message["reply_mode"] = "radio"
+        elif voice_state == "requested":
             message["reply_mode"] = "audio"
-        elif voice_state:
+        if voice_state and message["role"] == "assistant":
             message["voice_state"] = voice_state
         if activity_inbox is not None:
             self._project_activity(message, activity_inbox, activity_before, export_activity=export_activity,
@@ -1782,7 +1786,8 @@ class WebConversationRepository:
         if context.get("web_separate") or context.get("specialist") or context.get("specialist_prompt") or not self.store.learning.can_append(
                 inbox, "web:" + conversation, generation, submitted):
             return None
-        if any(context.get(key) != submitted.get(key) for key in ("web_execution", "web_project", "web_instructions", "web_planning")):
+        if any(context.get(key) != submitted.get(key) for key in
+               ("web_execution", "web_project", "web_instructions", "web_planning", "web_radio_reply")):
             return None
         combined = "\n\n".join(part for part in (old_text, text) if part.strip())
         files = list(dict.fromkeys([*json.loads(old_attachments), *identifiers]))
@@ -1807,8 +1812,9 @@ class WebConversationRepository:
         now = max(time.time(), math.nextafter(updated, math.inf))
         self.db.execute("UPDATE inbox_items SET text=?,attachment_ids=?,turn_context=? WHERE id=?",
                         (combined, json.dumps(files), json.dumps(context, ensure_ascii=False), inbox))
+        voice_requested = context.get("web_voice_reply") or context.get("web_radio_reply")
         self.db.execute("UPDATE web_messages SET text=?,text_search=?,updated_at=?,voice_state=? WHERE id=?",
-                        (combined, _search_key(combined), now, "requested" if context.get("web_voice_reply") else None, message))
+                        (combined, _search_key(combined), now, "requested" if voice_requested else None, message))
         self.attachments.attach(message, files)
         self.db.execute("INSERT INTO web_queue_receipts VALUES (?,?,?,?)", (conversation, client_message_id, message, fingerprint))
         self.db.execute("UPDATE web_conversations SET updated_at=? WHERE id=?", (now, conversation))
@@ -1854,7 +1860,8 @@ class WebConversationRepository:
                             context["web_project"].get(key) != target_context["web_project"].get(key)
                             for key in ("workspace", "specialists_folder"))):
                     raise WebConversationError("steer_specialist_conflict", "O turno atual tem outro destinatário ou trabalho.")
-                if (context.get("web_planning") is True) != (target_context.get("web_planning") is True):
+                if any((context.get(key) is True) != (target_context.get(key) is True)
+                       for key in ("web_planning", "web_radio_reply")):
                     raise WebConversationError("steer_mode_conflict", "A mensagem está em outro modo e será mantida na fila.")
                 context["web_steer_execution"] = target[0]
                 self.db.execute("UPDATE inbox_items SET route='steer',turn_context=? WHERE id=?",
@@ -1902,7 +1909,7 @@ class WebConversationRepository:
 
         attachment_count_limit = MAX_MESSAGE_ATTACHMENTS if attachment_count_limit is None else attachment_count_limit
         _validate_id(client_message_id)
-        if not isinstance(text, str) or reply_mode not in ("audio", "text") or type(planning) is not bool:
+        if not isinstance(text, str) or reply_mode not in REPLY_MODES or type(planning) is not bool:
             raise WebConversationError("invalid_request", "Mensagem inválida.")
         identifiers = [] if attachment_ids is None else attachment_ids
         if (not isinstance(identifiers, list) or len(identifiers) > attachment_count_limit or
@@ -1922,6 +1929,8 @@ class WebConversationRepository:
                    if identifiers else encoded_text)
         if reply_mode == "audio":
             payload = b"\0voice\0" + payload
+        elif reply_mode == "radio":
+            payload = b"\0radio\0" + payload
         if notes:
             payload = b"\0voice-notes\0" + json.dumps(notes, separators=(",", ":")).encode("ascii") + b"\0" + payload
         if requested_skills:
@@ -1929,7 +1938,7 @@ class WebConversationRepository:
         if block_reply is not None:
             from ..execution_gateway.response import MAX_REPLY_BYTES
 
-            if (text or notes or reply_mode != "text" or requested_skills or not isinstance(block_reply, dict)
+            if (text or notes or reply_mode == "audio" or requested_skills or not isinstance(block_reply, dict)
                     or set(block_reply) != {"message_id", "block_id", "value"}):
                 raise WebConversationError("invalid_block_reply", "A ação deve responder a um único bloco.")
             _validate_id(block_reply["message_id"])
@@ -2034,6 +2043,9 @@ class WebConversationRepository:
                 context["voice_note_ids"] = notes
             if reply_mode == "audio":
                 context["web_voice_reply"] = True
+            elif reply_mode == "radio":
+                # Só a opção de áudio pede concisão ao agente. O rádio adapta a narração após o turno.
+                context["web_radio_reply"] = True
             if resolve_options is not None:
                 if hasattr(resolve_options, "with_speed"):
                     actual_model, actual_effort, actual_speed = resolve_options.with_speed(model, effort, speed)
@@ -2067,8 +2079,11 @@ class WebConversationRepository:
             if inbox is None:
                 raise WebConversationError("idempotency_conflict", "A solicitação já está associada a outra mensagem.")
             identifier, now = secrets.token_urlsafe(18), time.time()
-            self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,payload_hash,text,text_search,state,created_at,updated_at,voice_state)
-                VALUES (?,?,?,?,'user',?,?,?,?,'pending',?,?,?)""", (conversation, self._sequence(conversation), identifier, inbox, client_message_id, fingerprint, text, _search_key(text), now, now, "requested" if reply_mode == "audio" else None))
+            self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,client_message_id,
+                payload_hash,text,text_search,state,created_at,updated_at,voice_state,radio_reply)
+                VALUES (?,?,?,?,'user',?,?,?,?,'pending',?,?,?,?)""",
+                (conversation, self._sequence(conversation), identifier, inbox, client_message_id, fingerprint,
+                 text, _search_key(text), now, now, "requested" if reply_mode != "text" else None, reply_mode == "radio"))
             self.attachments.attach(identifier, identifiers)
             self.store.learning.admit(inbox, gateway_id, generation, "web", context)
             if block_reply is not None:
@@ -2385,15 +2400,16 @@ class WebConversationRepository:
         """Materializa resposta Web na mesma transação da terminalidade do turno."""
         if state not in {"completed", "failed", "uncertain"}:
             raise ValueError("Estado de projeção Web inválido.")
-        row = self.db.execute("""SELECT m.conversation_id,m.inbox_id,m.state,e.state,e.user_cancelled,c.generation,i.generation,m.voice_state,
-                m.failure_code
+        row = self.db.execute("""SELECT m.conversation_id,m.inbox_id,m.state,e.state,e.user_cancelled,c.generation,i.generation,
+                m.voice_state,m.radio_reply,m.failure_code
             FROM execution_turns e JOIN inbox_items i ON i.execution_id=e.execution_id AND i.origin='web' AND i.route!='steer'
             JOIN web_messages m ON m.inbox_id=i.id AND m.role='user'
             JOIN conversations c ON c.chat_id=e.conversation_id WHERE e.execution_id=? ORDER BY m.sequence LIMIT 1""",
             (execution,)).fetchone()
         if row is None:
             return
-        conversation, inbox, previous, ledger_state, cancelled, generation, submitted_generation, voice_state, previous_failure = row
+        (conversation, inbox, previous, ledger_state, cancelled, generation, submitted_generation,
+         voice_state, radio_reply, previous_failure) = row
         if ledger_state != ("uncertain" if state == "uncertain" else "terminal"):
             return
         if cancelled or generation != submitted_generation:
@@ -2402,9 +2418,10 @@ class WebConversationRepository:
             recover_web_output and state == "completed" and previous == "failed" and previous_failure != "cancelled"
         )
         if state == "completed" and media_final and publish:
-            published = self.db.execute("""UPDATE web_messages SET intermediate=0,log_only=0,updated_at=? WHERE id=(
+            published = self.db.execute("""UPDATE web_messages SET intermediate=0,log_only=0,updated_at=?,
+                radio_reply=?,voice_state=? WHERE id=(
                 SELECT id FROM web_messages WHERE inbox_id=? AND intermediate=1 ORDER BY sequence DESC LIMIT 1)""",
-                (time.time(), inbox)).rowcount
+                (time.time(), radio_reply, "pending" if radio_reply else None, inbox)).rowcount
             if not published:
                 state, failure_code = "failed", "empty_result"
         elif state == "completed" and not text.strip() and response is None:
@@ -2431,11 +2448,15 @@ class WebConversationRepository:
                     text = response_text(blocks) or text
                 identifier = secrets.token_urlsafe(18)
                 public_text = text if len(text) <= MAX_REPLY else text[: MAX_REPLY - 1] + "…"
-                wants_voice = voice_state == "requested" and not any(block["type"] in {"audio", "voice"} for block in blocks or [])
-                self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,text_search,state,created_at,updated_at,voice_state,blocks)
-                    VALUES (?,?,?,?,'assistant',?,?,'completed',?,?,?,?)""",
+                wants_voice = radio_reply or (
+                    voice_state == "requested" and not any(block["type"] in {"audio", "voice"} for block in blocks or [])
+                )
+                self.db.execute("""INSERT INTO web_messages(conversation_id,sequence,id,inbox_id,role,text,text_search,
+                    state,created_at,updated_at,voice_state,radio_reply,blocks)
+                    VALUES (?,?,?,?,'assistant',?,?,'completed',?,?,?,?,?)""",
                     (conversation, self._sequence(conversation), identifier, inbox, public_text, _search_key(public_text),
-                     now, now, "pending" if wants_voice else None, json.dumps(blocks, ensure_ascii=False) if blocks is not None else None))
+                     now, now, "pending" if wants_voice else None, radio_reply,
+                     json.dumps(blocks, ensure_ascii=False) if blocks is not None else None))
                 if blocks is not None:
                     attachments = (response.files[block["attachment_id"]] for block in blocks if "attachment_id" in block)
                     for position, file in enumerate(attachments):

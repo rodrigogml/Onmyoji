@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import threading
 import time
 from subprocess import TimeoutExpired
@@ -21,16 +22,16 @@ from onmyoji_daemon.execution_gateway.media_policy import AudioPolicy
 from onmyoji_daemon.telegram import Gateway
 from onmyoji_daemon.web_conversations.service import start_web_conversations
 from onmyoji_daemon.web_conversations.voice import WebVoiceReplies
-from onmyoji_daemon.web_conversations import narration
+from onmyoji_daemon.web_conversations import narration, voice_segments
 from tests.test_web_chat_attachments_http import transfer
 from tests.test_web_conversations_http import gateway_for, panel, request
 from tests.web_admin_http import create_admin, csrf_from, new_browser, sign_in
 
 
-def wave_bytes():
+def wave_bytes(rate=8000):
     sample = BytesIO()
     with wave.open(sample, "wb") as audio:
-        audio.setparams((1, 2, 8000, 0, "NONE", ""))
+        audio.setparams((1, 2, rate, 0, "NONE", ""))
         audio.writeframes(b"\0\0" * 400)
     return sample.getvalue()
 
@@ -59,6 +60,91 @@ def test_narration_preserves_prose_and_obeys_block_preferences(tmp_path, monkeyp
     assert "Imagem omitida" not in speech and "print(123)" not in speech
     assert ("Altura: 20 metros" if timeout else "A altura é de 20 metros.") in speech
     assert "Confirma? Opções: Sim. Você pode escrever sua resposta." in speech
+
+
+def test_radio_only_adapts_long_prose_and_keeps_component_preferences(tmp_path, monkeypatch):
+    gateway = SimpleNamespace(settings=SimpleNamespace(root=tmp_path),
+                              _execution_model_catalog=lambda **_: {"example-mini": (["low"], "low", None)})
+    voice = replace(AudioPolicy(), voice_max_text=125, narration_table="omit", narration_mermaid="mention")
+    intro = "Concluí a análise dos dados que você me pediu e encontrei 2 falhas."
+    end = "Minha recomendação é que você reinicie o Gateway antes de testar novamente."
+    blocks = [
+        {"type": "markdown", "text": f"**{intro}**\n\n| Nome |\n| --- |\n| Oculto |\n"},
+        {"type": "mermaid", "source": "flowchart LR\nA-->B"},
+        {"type": "text", "text": end},
+        {"type": "question", "question": "Confirma?", "options": [{"label": "Sim"}]},
+    ]
+    calls = []
+
+    def adapt(root, payload, *_args, **kwargs):
+        calls.append(payload)
+        result = root / "output.json"
+        result.write_text(json.dumps({"parts": ["**Encontrei 2 falhas.**", "Reinicie o Gateway e teste."]}),
+                          encoding="utf-8")
+        return kwargs["read_output"](result)
+
+    monkeypatch.setattr(narration, "adapt_message", adapt)
+    assert narration.prepare_narration(gateway, voice, "Teste.", None, radio=True) == "Teste."
+    assert narration.prepare_narration(gateway, voice, "", blocks).startswith(intro)
+    assert not calls
+    speech = narration.prepare_narration(gateway, voice, "", blocks, radio=True)
+    assert speech == ("Encontrei 2 falhas.\n\nHá um diagrama no chat.\n\nReinicie o Gateway e teste."
+                      "\n\nConfirma? Opções: Sim. Responda no chat.")
+    assert len(calls) == 1 and calls[0]["trechos"] == [intro, end]
+    assert 0 < calls[0]["meta_caracteres"] < voice.voice_max_text
+
+
+@pytest.mark.parametrize("output", ["inválido", '{"parts":[]}', '{"parts":[" "]}',
+                                    '{"parts":["Custo de 15."]}', '{"parts":["Custo de 12,50."]}'])
+def test_radio_rejects_corrupt_adaptation_or_changed_numbers(tmp_path, monkeypatch, output):
+    gateway = SimpleNamespace(settings=SimpleNamespace(root=tmp_path),
+                              _execution_model_catalog=lambda **_: {"example-mini": (["low"], "low", None)})
+    voice = replace(AudioPolicy(), voice_max_text=15)
+    original = "O custo foi de 12,50 com entrega até 13/03."
+
+    def adapt(root, *_args, **kwargs):
+        result = root / "output.json"
+        result.write_text(output, encoding="utf-8")
+        return kwargs["read_output"](result)
+
+    monkeypatch.setattr(narration, "adapt_message", adapt)
+    assert narration.prepare_narration(gateway, voice, original, None, radio=True) == original
+
+
+@pytest.mark.parametrize("level", ["summary", "detail"])
+def test_radio_fallback_reads_components_without_model(level):
+    gateway = SimpleNamespace(_execution_model_catalog=lambda **_: {})
+    voice = replace(AudioPolicy(), narration_question=level, narration_chart=level, narration_grid=level,
+                    narration_mermaid="detail", narration_html="detail")
+    blocks = [
+        {"type": "grid", "columns": ["Nome"], "rows": [["A"], ["B"], ["C"], ["D"]],
+         "accepted_changes": [{"row": 0, "column": 0, "value": "Alterado"}]},
+        {"type": "chart", "unit": "kg", "values": [
+            {"label": "A", "value": 2}, {"label": "B", "value": 1}, {"label": "C", "value": 4}]},
+        {"type": "question", "question": "Quais?", "multiple": True, "options": [{"label": "Primeiro"}]},
+        {"type": "question", "question": "Observações?", "free_text": True, "answered": "id"},
+        {"type": "html", "source": "<div>Resultado</div><script>oculto</script>"},
+        {"type": "mermaid", "source": "x" * 9000, "description": "Fluxo"},
+        {"type": "unknown"},
+    ]
+    speech = narration.prepare_narration(gateway, voice, "", blocks, radio=True)
+    assert "A grade no chat tem 4 linhas." in speech
+    assert "B: 1 kg" in speech and "C: 4 kg" in speech
+    assert "Resultado" in speech and "oculto" not in speech and "O diagrama Fluxo." in speech
+    assert "Observações?" in speech and "A pergunta já foi respondida." in speech
+    if level == "detail":
+        assert "Nome: Alterado" in speech and "As demais linhas estão no chat." in speech
+        assert "A: 2 kg" in speech and "Você pode escolher mais de uma opção." in speech
+    else:
+        assert "Alterado" not in speech and "A: 2 kg" not in speech and "Primeiro" not in speech
+
+
+def test_empty_model_description_preserves_component_caption(tmp_path, monkeypatch):
+    gateway = SimpleNamespace(settings=SimpleNamespace(root=tmp_path),
+                              _execution_model_catalog=lambda **_: {"example-mini": (["low"], "low", None)})
+    monkeypatch.setattr(narration, "adapt_message", lambda *args, **kwargs: [""])
+    blocks = [{"type": "mermaid", "description": "Fluxo", "source": "graph LR\nA-->B"}]
+    assert narration.prepare_narration(gateway, AudioPolicy(), "", blocks, radio=True) == "O diagrama Fluxo."
 
 
 def finish(store, chat, text):
@@ -223,3 +309,136 @@ def test_voice_intent_survives_restart_and_deletion_during_synthesis(tmp_path, m
         assert not worker.process_next()
         assert store.web_history(owner, chat)["messages"][-1] == first_reply
         assert len(list(settings.project.rglob("*.blob"))) == 1
+
+
+@pytest.mark.parametrize("case", ["complete", "unavailable", "quota", "stop", "manual"])
+def test_radio_worker_publishes_one_player_and_preserves_text_when_split(tmp_path, monkeypatch, case):
+    gateway = gateway_for(tmp_path)
+    config = McpConfiguration(tmp_path)
+    profiles = config.eccovox()
+    profiles["defaults"]["max_text_characters"] = 20
+    config.save_eccovox(profiles)
+    gateway.settings = replace(gateway.settings, web_audio=replace(
+        gateway.settings.web_audio, voice_enabled=True, voice_format="wav",
+        voice_max_text=20 if case == "manual" else 200,
+        audio_out_bytes=1000 if case == "quota" else 0))
+    monkeypatch.setattr(gateway, "_execution_model_catalog", lambda **_: {})
+    requests = []
+    worker = WebVoiceReplies(gateway)
+
+    def generate(_service, _profile, speech, media_format, **_kwargs):
+        requests.append(speech)
+        assert media_format == "wav" and 0 < len(speech) <= 20
+        if len(requests) == 2 and case == "unavailable":
+            raise OSError
+        if case == "stop":
+            worker.close()
+        return wave_bytes()
+
+    monkeypatch.setattr(EccoVoxService, "speech_bytes", generate)
+    owner = "1" * 64
+    text = "Início do relato. Conclusão final."
+    with closing(gateway.database):
+        store = gateway.store
+        chat = store.web_create(owner)["id"]
+        store.web_submit(owner, chat, uuid4().hex, "Pergunta", reply_mode="audio" if case == "manual" else "radio")
+        finish(store, chat, text)
+        assert worker.process_next()
+        answer = store.web_history(owner, chat)["messages"][-1]
+        assert answer["text"] == text
+        if case == "stop":
+            assert requests == ["Início do relato."]
+            assert answer["voice_state"] == "pending" and "attachments" not in answer
+            assert not list(gateway.settings.project.rglob("*.blob"))
+            return
+        assert not worker.process_next()
+        assert answer["voice_state"] == "ready"
+        attachment, = answer["attachments"]
+        assert attachment["name"] == ("Resposta.wav" if case == "complete" else "Trecho da resposta.wav")
+        assert requests == (["Início do relato."] if case == "manual" else ["Início do relato.", "Conclusão final."])
+        path, = gateway.settings.project.rglob("*.blob")
+        with wave.open(str(path), "rb") as audio:
+            assert audio.getnframes() == (800 if case == "complete" else 400)
+
+
+@pytest.mark.parametrize(("text", "limit", "spoken", "excerpt"), [
+    ("Pergunta?", 9, ["Pergunta?"], False),
+    ("Antes! Depois?", 10, ["Antes!", "Depois?"], False),
+    ("Antes\nDepois", 6, ["Antes", "Depois"], False),
+    ("Um dois três", 7, ["Um dois", "três"], False),
+    ("Abcdef", 3, ["Abc", "def"], False),
+    ("123456789", 1, ["1"], True),
+])
+def test_radio_speech_segments(text, limit, spoken, excerpt):
+    calls = []
+
+    def render(_profile, speech, *_args, **_kwargs):
+        calls.append(speech)
+        return wave_bytes()
+
+    voice = replace(AudioPolicy(), voice_format="wav", voice_max_text=limit)
+    audio, partial = voice_segments.synthesize(SimpleNamespace(speech_bytes=render), voice, text, radio=True,
+                                               maximum=100_000, stopped=lambda: False)
+    assert calls == spoken
+    assert partial is excerpt
+    with wave.open(BytesIO(audio), "rb") as stream:
+        assert stream.getnframes() == 400 * len(spoken)
+
+
+@pytest.mark.parametrize("media_format", ["mp3", "flac"])
+def test_radio_compressed_segments_have_one_playable_track(tmp_path, media_format):
+    converter = shutil.which("ffmpeg")
+    if not converter:
+        pytest.skip("FFmpeg indisponível.")
+    hidden = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    sample = tmp_path / f"sample.{media_format}"
+    subprocess.run([converter, "-nostdin", "-v", "error", "-i", "pipe:0", str(sample)],
+                   input=wave_bytes(), check=True, **hidden)
+    service = SimpleNamespace(root=tmp_path, speech_bytes=lambda *args, **kwargs: sample.read_bytes())
+    voice = replace(AudioPolicy(), voice_format=media_format, voice_max_text=8)
+    audio, excerpt = voice_segments.synthesize(service, voice, "Começo. Fim.", radio=True, maximum=100_000,
+                                              stopped=lambda: False)
+    assert not excerpt and not list((tmp_path / "tmp/web-ui").glob("voice-*"))
+    output = tmp_path / f"result.{media_format}"
+    output.write_bytes(audio)
+    decoded = subprocess.run([converter, "-nostdin", "-v", "error", "-i", str(output), "-f", "s16le", "pipe:1"],
+                             capture_output=True, check=True, **hidden)
+    assert len(decoded.stdout) == 2 * 400 * 2
+
+
+def test_radio_keeps_first_excerpt_without_converter(tmp_path, monkeypatch):
+    monkeypatch.setattr(voice_segments.shutil, "which", lambda _: None)
+    service = SimpleNamespace(root=tmp_path, speech_bytes=lambda *args, **kwargs: b"MP3")
+    voice = replace(AudioPolicy(), voice_max_text=8)
+    result = voice_segments.synthesize(service, voice, "Começo. Fim.", radio=True, maximum=100, stopped=lambda: False)
+    assert result == (b"MP3", True)
+
+
+@pytest.mark.parametrize(("limit", "text"), [(0, "Olá"), (5, None), (5, " ")])
+def test_invalid_speech_does_not_start_synthesis(limit, text):
+    with pytest.raises(ValueError, match="Texto ou limite"):
+        voice_segments.synthesize(SimpleNamespace(), replace(AudioPolicy(), voice_max_text=limit), text,
+                                  radio=True, maximum=100_000, stopped=lambda: False)
+
+
+@pytest.mark.parametrize("problem", ["rate", "truncated", "missing", "invalid"])
+def test_radio_never_joins_unusable_wave_segments(problem):
+    first = wave_bytes()
+    second = {"rate": wave_bytes(16_000), "truncated": first[:-2], "missing": b"", "invalid": b"invalid"}
+    responses = iter([first, second[problem]])
+    service = SimpleNamespace(speech_bytes=lambda *args, **kwargs: next(responses))
+    voice = replace(AudioPolicy(), voice_format="wav", voice_max_text=8)
+    result = voice_segments.synthesize(service, voice, "Começo. Fim.", radio=True, maximum=100_000, stopped=lambda: False)
+    assert result == (first, True)
+
+
+def test_radio_drops_oversized_encoding_and_cleans_temporary_files(tmp_path, monkeypatch):
+    def oversize(command, *, cwd, **_kwargs):
+        (cwd / command[-1]).write_bytes(b"X" * 101)
+
+    monkeypatch.setattr(voice_segments.shutil, "which", lambda _: "ffmpeg")
+    monkeypatch.setattr(voice_segments.subprocess, "run", oversize)
+    service = SimpleNamespace(root=tmp_path, speech_bytes=lambda *args, **kwargs: b"MP3")
+    voice = replace(AudioPolicy(), voice_max_text=8)
+    result = voice_segments.synthesize(service, voice, "Começo. Fim.", radio=True, maximum=100, stopped=lambda: False)
+    assert result == (b"MP3", True) and not list((tmp_path / "tmp/web-ui").glob("voice-*"))

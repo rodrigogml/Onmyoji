@@ -13,7 +13,7 @@ from ..specialists import SpecialistCatalog, SpecialistError
 # Mesmas posições de uma mensagem para a paginação conjunta. O corpo só é
 # convertido em conteúdo público após aplicar a proteção vigente.
 COLUMNS = """id,sequence,'specialist_interaction',body,'completed',NULL,NULL,created_at,created_at,
-    NULL,NULL,NULL,NULL,NULL,NULL,NULL,header,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL"""
+    NULL,NULL,NULL,NULL,NULL,NULL,NULL,0,header,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL"""
 
 # Ler apenas os participantes durante a listagem, sem decodificar entradas e resultados.
 AUTHORS = """SELECT a.conversation_id,a.author,m.id,m.created_at FROM web_specialist_replies a

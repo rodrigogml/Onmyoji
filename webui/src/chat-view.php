@@ -29,6 +29,7 @@ $chatIcon = static function (string $name) use ($icon): string {
         'copy' => '<path d="M7 16H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 4h9a1.5 1.5 0 0 1 1.5 1.5V7"/><rect x="8.5" y="8" width="12" height="12" rx="1.5"/>',
         'wrap' => '<path d="M3 6h18M3 12h14a4 4 0 0 1 0 8h-5m3-3-3 3 3 3M3 18h5"/>',
         'speaker' => '<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13"/>',
+        'radio' => '<circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4m8.4 0a6 6 0 0 0 0-8.4M5 5a10 10 0 0 0 0 14m14 0a10 10 0 0 0 0-14"/>',
         'chevron' => '<path d="m9 6 6 6-6 6"/>',
         'upload' => '<path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/>',
         'download' => '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
@@ -62,7 +63,12 @@ $renderConversationMenu = static function (bool $live) use ($chatIcon): void { ?
                 <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="learning" aria-haspopup="dialog" hidden><?= $chatIcon('memory') ?><span>Aprendizado</span></button>
                 <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="model" data-chat-model-settings aria-haspopup="dialog"><?= $chatIcon('brain') ?><span>Modelo</span></button>
                 <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="customize" data-chat-customize-settings aria-haspopup="dialog"><?= $chatIcon('sliders') ?><span>Personalizar conversa</span></button>
-                <button type="button" role="menuitemcheckbox" tabindex="-1" aria-checked="false" data-chat-menu-action="voice" data-chat-voice-replies hidden><?= $chatIcon('microphone') ?><span>Receber respostas em áudio</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
+                <div class="chat-reply-modes" role="group" aria-label="Modalidade de resposta" data-chat-reply-modes hidden>
+                    <span aria-hidden="true">Modalidade de resposta</span>
+                    <button type="button" role="menuitemradio" tabindex="-1" aria-checked="true" data-chat-menu-action="text" data-chat-reply-mode="text" hidden><?= $chatIcon('chat') ?><span>Texto</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
+                    <button type="button" role="menuitemradio" tabindex="-1" aria-checked="false" data-chat-menu-action="voice" data-chat-reply-mode="audio" data-chat-voice-replies hidden><?= $chatIcon('speaker') ?><span>Texto e áudio</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
+                    <button type="button" role="menuitemradio" tabindex="-1" aria-checked="false" data-chat-menu-action="radio" data-chat-reply-mode="radio" hidden><?= $chatIcon('radio') ?><span>Modo rádio</span><span class="chat-menu-check"><?= $chatIcon('check') ?></span></button>
+                </div>
                 <button type="button" role="menuitem" tabindex="-1" data-chat-menu-action="unread"><?= $chatIcon('unread') ?><span>Marcar como não lida</span></button>
             <?php endif; ?>
             <div class="chat-menu-divider" role="separator"></div>
@@ -245,7 +251,10 @@ if ($chatLive ?? false) :
                 <span class="chat-new-conversation-menu-icon"><?= $chatIcon('menu') ?></span>
             </button>
             <div class="chat-conversation-title">
-                <h1 id="chat-current-title" data-chat-title>Conversas</h1>
+                <div class="chat-title-line">
+                    <h1 id="chat-current-title" data-chat-title>Conversas</h1>
+                    <span class="chat-radio-indicator" data-chat-radio-indicator role="img" aria-label="Modo rádio ativo" title="Modo rádio ativo" hidden><?= $chatIcon('radio') ?><span>Rádio</span></span>
+                </div>
                 <p class="chat-project-context" data-chat-project-context hidden>
                     <span class="chat-project-context-icon" data-chat-project-context-icon></span>
                     <span data-chat-project-context-name></span>
@@ -348,6 +357,10 @@ if ($chatLive ?? false) :
                     <span class="chat-recording-time" data-chat-recording-time aria-label="Duração" hidden></span>
                     <div class="chat-recording-waveform" data-chat-recording-waveform aria-hidden="true" hidden></div>
                     <div class="chat-recording-actions">
+                        <button type="button" class="chat-icon-button" data-chat-recording-pause aria-label="Pausar gravação" title="Pausar gravação" hidden>
+                            <span data-chat-recording-pause-icon><?= $chatIcon('pause') ?></span>
+                            <span data-chat-recording-resume-icon><?= $chatIcon('play') ?></span>
+                        </button>
                         <button type="button" class="chat-icon-button" data-chat-recording-finish aria-label="Parar gravação" title="Parar gravação" hidden><?= $chatIcon('stop') ?></button>
                         <button type="button" class="chat-icon-button" data-chat-recording-transcribe aria-label="Transcrever áudio" title="Transcrever áudio" hidden><?= $chatIcon('transcribe') ?></button>
                         <button type="button" class="chat-icon-button" data-chat-recording-discard aria-label="Descartar gravação" title="Descartar gravação"><?= $chatIcon('delete') ?></button>

@@ -3,6 +3,7 @@ import { openChatList, portalSection } from './chat-navigation.js';
 import { createUpdateProgress } from './update-progress.js';
 import { createKeepassLifecycle } from './keepass-lifecycle.js';
 import { initializeDaemon } from './daemon-controls.js';
+import './portal-media.js';
 
 (() => {
     if (typeof fetch !== 'function') return;

@@ -1356,13 +1356,55 @@ def test_web_uses_the_output_schema_and_stores_a_single_final_composition(web_ga
     assert gateway.store.web.attachments.get(owner, conversation, message["attachments"][0]["id"])["name"] == "resultado.txt"
 
 
-def test_web_recovers_composed_response_once_and_validates_block_replies(web_gateway, monkeypatch):
+@pytest.mark.parametrize("mode", ["audio", "radio"])
+def test_radio_preserves_the_full_prompt_and_narrates_text_even_with_original_audio(web_gateway, mode):
+    gateway, app = web_gateway
+    owner = "a" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    message = "Explique a gravação em detalhes."
+    explanation = "Amostra de áudio. " * 230 + "Conclusão da análise."
+    app.final_response = json.dumps({"version": 1, "blocks": [
+        {"type": "markdown", "text": explanation},
+        {"type": "audio", "source": "outbox", "reference": "amostra.wav", "caption": "Amostra"},
+    ]})
+
+    def prepare(_params, _event):
+        active = next(iter(gateway.app_turns.values()))
+        directory = web_execution_staging(gateway.settings.project, active.execution_id) / "outbox"
+        directory.mkdir(parents=True)
+        with wave.open(str(directory / "amostra.wav"), "wb") as stream:
+            stream.setparams((1, 2, 8000, 0, "NONE", ""))
+            stream.writeframes(bytes(256))
+
+    app.before_completion = prepare
+    receipt = gateway.store.web_submit(owner, conversation, "r" * 16, message, reply_mode=mode)
+    gateway._wake_worker("web:" + conversation)
+    wait_idle(gateway)
+    inputs = next(values["input"] for method, values in app.calls if method == "turn/start")
+    original, reply = gateway.store.web_history(owner, conversation)["messages"]
+    assert original["reply_mode"] == mode
+    assert reply["in_reply_to"] == receipt["id"] and reply["blocks"][0]["text"] == explanation
+    assert reply["blocks"][1]["type"] == "audio" and reply["attachments"][0]["name"] == "amostra.wav"
+    if mode == "radio":
+        assert inputs == [{"type": "text", "text": message}]
+        assert reply["reply_mode"] == "radio" and reply["voice_state"] == "pending"
+        with gateway.database:
+            gateway.database.execute("UPDATE inbox_items SET turn_context='{}' WHERE state='done'")
+        assert gateway.store.web_message(owner, conversation, receipt["id"])["reply_mode"] == "radio"
+        assert gateway.store.web_message(owner, conversation, reply["id"])["reply_mode"] == "radio"
+    else:
+        assert "resposta em áudio" in inputs[-1]["text"]
+        assert "voice_state" not in reply
+
+
+@pytest.mark.parametrize("mode", ["text", "radio"])
+def test_web_recovers_composed_response_once_and_validates_block_replies(web_gateway, monkeypatch, mode):
     gateway, app = web_gateway
     owner = "e" * 64
     conversation = gateway.store.web_create(owner)["id"]
     destination = "web:" + conversation
     app.withhold_start = True
-    gateway.store.web_submit(owner, conversation, "b" * 16, "Pergunte algo")
+    gateway.store.web_submit(owner, conversation, "b" * 16, "Pergunte algo", reply_mode=mode)
     gateway._wake_worker(destination)
     wait_idle(gateway)
     operation, execution = gateway.database.execute("SELECT operation_id,execution_id FROM input_operations").fetchone()
@@ -1378,15 +1420,18 @@ def test_web_recovers_composed_response_once_and_validates_block_replies(web_gat
     gateway._reconcile_conversation(destination)
     gateway._reconcile_conversation(destination)
     assistant, = [item for item in gateway.store.web_history(owner, conversation)["messages"] if item["role"] == "assistant"]
+    if mode == "radio":
+        assert assistant["reply_mode"] == "radio" and assistant["voice_state"] == "pending"
     block, = assistant["blocks"]
     interaction = {"message_id": assistant["id"], "block_id": block["id"],
                    "value": {"selected": ["one", "two"], "text": ""}}
     with pytest.raises(WebConversationError, match="Escolha uma opção"):
         gateway.store.web_submit(owner, conversation, "r" * 16, "", block_reply=interaction)
     interaction["value"] = {"selected": ["two"], "text": ""}
-    answer = gateway.store.web_submit(owner, conversation, "r" * 16, "", block_reply=interaction)
+    answer = gateway.store.web_submit(owner, conversation, "r" * 16, "", block_reply=interaction, reply_mode=mode)
     assert answer["text"].endswith("- Duas")
-    assert gateway.store.web_submit(owner, conversation, "r" * 16, "", block_reply=interaction)["id"] == answer["id"]
+    assert answer.get("reply_mode", "text") == mode
+    assert gateway.store.web_submit(owner, conversation, "r" * 16, "", block_reply=interaction, reply_mode=mode)["id"] == answer["id"]
     with pytest.raises(WebConversationError, match="já foi respondido"):
         gateway.store.web_submit(owner, conversation, "s" * 16, "", block_reply=interaction)
     assert sum(method == "turn/start" for method, _ in app.calls) == 1
@@ -2506,12 +2551,12 @@ def test_web_pre_dispatch_restart_cleans_old_staging_and_uses_the_admitted_blob(
     assert gateway.store.web_message(owner, conversation, receipt["id"])["state"] == "completed"
 
 
-@pytest.mark.parametrize("complete", [False, True])
-def test_text_progress_stays_in_work_log_until_explicit_final_confirmation(web_gateway, complete):
+@pytest.mark.parametrize("complete,mode", [(False, "text"), (True, "text"), (False, "radio"), (True, "radio")])
+def test_text_progress_stays_in_work_log_until_explicit_final_confirmation(web_gateway, complete, mode):
     gateway, app = web_gateway
     owner = "9" * 64
     conversation = gateway.store.web_create(owner, show_activity=True, reasoning_summary="concise", show_execution=True)["id"]
-    gateway.store.web_submit(owner, conversation, "7" * 16, "Verifique",
+    gateway.store.web_submit(owner, conversation, "7" * 16, "Verifique", reply_mode=mode,
         resolve_options=lambda *_: ("probe", "medium"))
     receipt = {}
 
@@ -2544,6 +2589,12 @@ def test_text_progress_stays_in_work_log_until_explicit_final_confirmation(web_g
     records = gateway.store.web_history(owner, conversation)["messages"]
     assert [message["role"] for message in records] == ["user", "assistant"]
     assert records[-1]["text"] == ("Vou verificar os arquivos." if complete else "Resposta 1")
+    assert records[-1]["in_reply_to"] == records[0]["id"]
+    if mode == "radio":
+        assert records[-1]["reply_mode"] == "radio" and records[-1]["voice_state"] == "pending"
+        assert gateway.database.execute("SELECT id FROM web_messages WHERE voice_state='pending'").fetchall() == [(records[-1]["id"],)]
+    else:
+        assert "voice_state" not in records[-1]
     comments = [entry["text"] for entry in records[0].get("activity", [])]
     assert "Vou verificar os arquivos." in comments
     assert "PRIVATE" not in json.dumps(records)

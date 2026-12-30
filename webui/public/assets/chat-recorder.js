@@ -7,8 +7,8 @@ function release(stream) {
     for (const track of stream?.getTracks() ?? []) track.stop();
 }
 
-function elapsed(since) {
-    const seconds = Math.floor((performance.now() - since) / 1000);
+function elapsed(capture) {
+    const seconds = Math.floor(((capture.pausedAt ?? performance.now()) - capture.started) / 1000);
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
@@ -56,6 +56,7 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
     const label = bar.querySelector('[data-chat-recording-label]');
     const clock = bar.querySelector('[data-chat-recording-time]');
     const waveform = bar.querySelector('[data-chat-recording-waveform]');
+    const pause = bar.querySelector('[data-chat-recording-pause]');
     const finish = bar.querySelector('[data-chat-recording-finish]');
     const transcribe = bar.querySelector('[data-chat-recording-transcribe]');
     const discard = bar.querySelector('[data-chat-recording-discard]');
@@ -71,27 +72,71 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
     let session;
     let pickerThread;
 
+    function setSession(capture) {
+        session = capture;
+        document.dispatchEvent(new CustomEvent('chat:recording', { detail: { active: Boolean(session), form } }));
+    }
+
     function render() {
         const active = session && session.thread === getThread();
         bar.hidden = !active;
         button.hidden = Boolean(active);
         button.disabled = Boolean(session) || !canAttach(getThread());
-        const recording = active && session.recorder?.state === 'recording';
+        const paused = active && session.recorder?.state === 'paused';
+        const recording = paused || (active && session.recorder?.state === 'recording');
+        bar.toggleAttribute('data-paused', Boolean(paused));
+        if (pause) {
+            pause.hidden = !recording || !session.recorder.pause || !session.recorder.resume;
+            pause.title = paused ? 'Retomar gravação' : 'Pausar gravação';
+            pause.setAttribute('aria-label', pause.title);
+        }
         clock.hidden = !recording;
         finish.hidden = !recording;
         transcribe.hidden = !recording;
-        waveform.hidden = !recording || !session.stopWaveform;
+        waveform.hidden = !recording || (!paused && !session.stopWaveform);
         if (!active) return;
-        const status = recording ? 'Gravando' : session.recorder ? 'Preparando áudio…' : 'Aguardando microfone…';
+        const status = paused ? 'Pausada' : recording ? 'Gravando' : session.recorder ? 'Preparando áudio…' : 'Aguardando microfone…';
         if (label.textContent !== status) label.textContent = status;
-        if (recording) clock.textContent = elapsed(session.started);
+        if (recording) clock.textContent = elapsed(session);
     }
 
-    function releaseCapture(capture) {
+    function monitor(capture) {
+        capture.stopWaveform = startWaveform(capture.stream, bars);
+        capture.timer = setInterval(() => {
+            clock.textContent = elapsed(capture);
+            if (capture.seconds && performance.now() - capture.started >= capture.seconds * 1000 - 500) {
+                end(capture, 'attach');
+            }
+        }, 250);
+    }
+
+    function stopMonitoring(capture) {
         clearInterval(capture.timer);
         capture.stopWaveform?.();
         capture.stopWaveform = null;
+    }
+
+    function releaseCapture(capture) {
+        stopMonitoring(capture);
         release(capture.stream);
+    }
+
+    function togglePause() {
+        const capture = session;
+        if (!capture?.recorder || capture.finishing) return;
+        if (capture.recorder.state === 'recording') {
+            capture.recorder.pause();
+            capture.pausedAt = performance.now();
+            for (const track of capture.stream.getAudioTracks()) track.enabled = false;
+            stopMonitoring(capture);
+        } else if (capture.recorder.state === 'paused') {
+            for (const track of capture.stream.getAudioTracks()) track.enabled = true;
+            capture.recorder.resume();
+            capture.started += performance.now() - capture.pausedAt;
+            capture.pausedAt = null;
+            monitor(capture);
+        }
+        render();
     }
 
     function end(capture, action) {
@@ -100,7 +145,7 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
         if (capture.recorder && capture.recorder.state !== 'inactive') capture.recorder.stop();
         releaseCapture(capture);
         if (!capture.recorder || action === 'discard') {
-            if (session === capture) session = null;
+            if (session === capture) setSession(null);
         }
         render();
     }
@@ -125,7 +170,7 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
             return;
         }
         const capture = { thread, action: 'attach', parts: [], bytes: 0 };
-        session = capture;
+        setSession(capture);
         if (thread.sendFeedback?.source === 'attachments') report(thread, '');
         changed();
         discard.focus({ preventScroll: true });
@@ -137,7 +182,7 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
         }
         if (capture !== session) return;
         if (!limits || !(limits.bytes > 0)) {
-            session = null;
+            setSession(null);
             report(thread, limits ? 'O rascunho já atingiu o limite de anexos.' : 'Não foi possível consultar os limites de gravação.');
             changed();
             return;
@@ -146,6 +191,10 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
             if (capture !== session || thread !== getThread() || !canAttach(thread)) {
                 release(stream);
+                if (capture === session) {
+                    setSession(null);
+                    changed();
+                }
                 return;
             }
             capture.stream = stream;
@@ -155,7 +204,7 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
                 if (capture.action === 'discard' || !data.size) return;
                 capture.parts.push(data);
                 capture.bytes += data.size;
-                if (capture.bytes >= limits.bytes * 0.97 && recorder.state === 'recording') end(capture, 'attach');
+                if (capture.bytes >= limits.bytes * 0.97 && recorder.state !== 'inactive') end(capture, 'attach');
             });
             recorder.addEventListener('error', () => {
                 if (capture !== session) return;
@@ -167,7 +216,7 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
                 releaseCapture(capture);
                 if (capture !== session) return;
                 const returnFocus = thread === getThread() && bar.contains(document.activeElement);
-                session = null;
+                setSession(null);
                 if (capture.action !== 'discard' && canAttach(thread)) {
                     if (capture.bytes) {
                         const now = new Date();
@@ -182,19 +231,14 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
             }, { once: true });
             recorder.start(500);
             capture.started = performance.now();
-            capture.stopWaveform = startWaveform(stream, bars);
-            capture.timer = setInterval(() => {
-                clock.textContent = elapsed(capture.started);
-                if (limits.seconds && performance.now() - capture.started >= limits.seconds * 1000 - 500) {
-                    end(capture, 'attach');
-                }
-            }, 250);
+            capture.seconds = limits.seconds;
+            monitor(capture);
             render();
             finish.focus({ preventScroll: true });
         } catch (error) {
             if (capture !== session) return;
-            session = null;
             releaseCapture(capture);
+            setSession(null);
             const message = error.name === 'NotAllowedError' ? 'Permita o acesso ao microfone no navegador ou anexe um arquivo de áudio.'
                 : 'Não foi possível usar o microfone. Confira o dispositivo ou anexe um arquivo de áudio.';
             report(thread, message);
@@ -204,6 +248,7 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
     }
 
     button.addEventListener('click', () => { void start(); });
+    pause?.addEventListener('click', togglePause);
     finish.addEventListener('click', () => {
         if (!session) return;
         if (document.activeElement === finish) discard.focus({ preventScroll: true });
@@ -225,6 +270,6 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
         pickerThread = null;
     });
     window.addEventListener('pagehide', () => { if (session) end(session, 'discard'); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden && session?.recorder) leave(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && session?.recorder?.state === 'recording') leave(); });
     return { sync, leave, active: (thread) => Boolean(session && session.thread === thread) };
 }

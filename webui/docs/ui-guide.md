@@ -50,6 +50,8 @@ Configure os limites de entrada e saída separadamente. Cada canal aceita config
 
 Os limites de áudio se somam aos limites de anexos. Um teto de tamanho igual a zero usa o teto geral do canal. Para limitar a duração, disponibilize `ffprobe` e `ffmpeg` no PATH do daemon. Os controles de transcrição de voz e de arquivos de áudio são independentes da síntese. Na Web, a resposta em texto fica disponível se o áudio não puder ser gerado.
 
+Com a síntese habilitada, escolha **Texto**, **Texto e áudio** ou **Modo rádio** no menu da conversa. O rádio reproduz as respostas novas quando a conversa está em foco e o áudio está livre. Durante uma gravação, use **Pausar gravação** e **Retomar gravação** para continuar na mesma nota. [Gravação e modo rádio](modo-radio.md)
+
 Salve e reinicie o daemon para aplicar as mudanças. Para arquivos locais no Codex CLI, valem as permissões da sessão. Em operações de envio solicitadas pelo CLI ao MCP Telegram, valem os limites do Telegram.
 
 ## EccoVox

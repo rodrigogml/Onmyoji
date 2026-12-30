@@ -33,7 +33,7 @@ from .web_conversations.repository import (
 )
 
 
-SCHEMA_VERSION = 46
+SCHEMA_VERSION = 47
 
 # Uma ação explícita de meta tem sua própria retomada e não consome a fila pausada.
 _QUEUE_READY = """NOT EXISTS (
@@ -324,6 +324,12 @@ class GatewayStore:
 
                 migrate_notifications(self.db)
                 self.db.execute("INSERT INTO gateway_schema_migrations VALUES (46,?)", (time.time(),))
+
+            if version <= 46:
+                if "radio_reply" not in {row[1] for row in self.db.execute("PRAGMA table_info(web_messages)")}:
+                    self.db.execute("""ALTER TABLE web_messages ADD COLUMN radio_reply INTEGER NOT NULL DEFAULT 0
+                        CHECK(radio_reply IN (0,1))""")
+                self.db.execute("INSERT INTO gateway_schema_migrations VALUES (47,?)", (time.time(),))
 
     def _migrate_ledger(self) -> None:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox_items)")}

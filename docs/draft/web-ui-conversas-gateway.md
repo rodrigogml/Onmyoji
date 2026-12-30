@@ -72,7 +72,7 @@ Use **Transcrever áudio** durante a gravação ou no cartão da gravação já 
 
 Uma nota enviada pelo microfone pode conter o pedido inteiro do operador. Áudios escolhidos pelo clipe entram como material de referência. Ao enviar esses áudios, o Gateway reconhece o formato pelo conteúdo e aplica as opções de transcrição automática do canal. O áudio enviado fica disponível no histórico e em **Arquivos da conversa**, inclusive se a transcrição automática falhar.
 
-Com a síntese habilitada na instância, abra o menu da conversa e marque **Receber respostas em áudio**. A escolha acompanha a próxima mensagem e os envios seguintes dessa conversa na aba. A resposta em texto aparece primeiro. O Gateway prepara o áudio em segundo plano usando a voz e o limite de texto configurados no perfil de resposta. O operador pode ouvir, pausar e avançar no player do chat. [Serviço EccoVox](../../onmyoji-daemon/src/onmyoji_daemon/mcp/eccovox/service.py)
+Com a síntese habilitada na instância, selecione **Texto e áudio** para reprodução manual ou **Modo rádio** para ouvir as novas respostas automaticamente com a conversa em foco. O Gateway publica o texto primeiro e prepara a voz em segundo plano. Consulte [gravação, pausa e modo rádio](../../webui/docs/modo-radio.md) para as regras de reprodução e os limites de narração.
 
 ## Etapas de entrega e aceite
 

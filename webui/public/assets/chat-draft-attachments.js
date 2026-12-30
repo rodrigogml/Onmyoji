@@ -188,7 +188,7 @@ export function openAttachmentDrafts(accountScope, legacySessionScope) {
             if (attempt != null) {
                 const { identity, text, id: messageId, replyMode } = attempt;
                 if (typeof identity !== 'string' || typeof text !== 'string' || typeof messageId !== 'string'
-                    || !['text', 'audio'].includes(replyMode)) throw new TypeError('Tentativa do rascunho inválida.');
+                    || !['text', 'audio', 'radio'].includes(replyMode)) throw new TypeError('Tentativa do rascunho inválida.');
                 saved = { identity, text, id: messageId, replyMode };
             }
             return update(id, (draft, write) => {

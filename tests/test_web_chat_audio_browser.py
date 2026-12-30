@@ -25,6 +25,8 @@ AUDIO_CHECK = r"""
         window.micCalls = 0;
         window.micMode = 'denied';
         window.testStreams = [];
+        window.captureEvents = [];
+        document.addEventListener('chat:recording', event => captureEvents.push(event.detail.active));
         window.previewBlobs = new Map();
         const createUrl = URL.createObjectURL.bind(URL);
         URL.createObjectURL = blob => {
@@ -116,6 +118,8 @@ AUDIO_CHECK = r"""
         await waitFor(q('[data-chat-title]') + '.textContent === ' + JSON.stringify(name), 'A conversa selecionada não abriu.');
     };
     const mic = '[data-chat-record]', finish = '[data-chat-recording-finish]', discard = '[data-chat-recording-discard]';
+    const pause = '[data-chat-recording-pause]', clock = q('[data-chat-recording-time]');
+    const recordingLabel = q('[data-chat-recording-label]');
     const transcribeLive = '[data-chat-recording-transcribe]';
     const transcribeDraft = '[data-chat-transcribe-file]:not([hidden])';
     const waveform = q('[data-chat-recording-waveform]');
@@ -168,8 +172,10 @@ AUDIO_CHECK = r"""
     await select('Voz principal');
     await click(mic);
     await waitFor(q('#portal-notifications') + '.textContent.includes("microfone")', 'A recusa de permissão não foi informada.');
+    if (!await evaluate("captureEvents.join() === 'true,false'")) throw Error('A recusa do microfone manteve a sessão reservada.');
     await evaluate("window.micMode = 'waiting'");
     await click(mic);
+    await waitFor("typeof grantMicrophone === 'function' && captureEvents.at(-1)", 'A espera pelo microfone não reservou a sessão.');
     await select('Outra conversa');
     await evaluate("grantMicrophone()");
     await waitFor("testStreams.length === 1 && testStreams[0].getTracks()[0].readyState === 'ended'", 'Uma autorização atrasada manteve o microfone ativo.');
@@ -178,6 +184,7 @@ AUDIO_CHECK = r"""
     await waitFor(`!${waveform}.hidden && [...${waveform}.children].some(bar => Number(bar.style.getPropertyValue('--level')) > 0.3)
         && ${q(finish)}.textContent.trim() === '' && ${q(finish)}.getAttribute('aria-label') === 'Parar gravação'`,
         'A gravação deve mostrar barras reativas ao microfone e um botão de parar com ícone.');
+    await click(pause);
     await click(discard);
     await waitFor("testStreams.at(-1).getTracks()[0].readyState === 'ended' && !document.querySelector('[data-chat-draft-files] audio')", 'Descartar manteve áudio ou microfone ativo.');
     if (!await evaluate(`${waveform}.hidden && [...${waveform}.children].every(bar => !bar.style.getPropertyValue('--level'))`)) {
@@ -195,11 +202,34 @@ AUDIO_CHECK = r"""
     await waitFor('!' + q(replies) + '.hidden', 'A opção de resposta falada não apareceu com o perfil configurado.');
     await click(replies);
     await startRecording();
+    const sessionEvents = await evaluate('captureEvents.length');
+    const microphoneCalls = await evaluate('micCalls');
+    await click(pause);
+    await waitFor(`${recordingLabel}.textContent === 'Pausada' && ${q(pause)}.getAttribute('aria-label') === 'Retomar gravação'
+        && !testStreams.at(-1).getAudioTracks()[0].enabled && !${q(finish)}.hidden && !${q(transcribeLive)}.hidden
+        && [...${waveform}.children].every(bar => !bar.style.getPropertyValue('--level'))
+        && document.documentElement.scrollWidth <= innerWidth`, 'Pausar deve silenciar o microfone e manter os controles acessíveis.');
+    const pausedAt = await evaluate(`${clock}.textContent`);
+    await evaluate("Object.defineProperty(document, 'hidden', {value: true, configurable: true}); document.dispatchEvent(new Event('visibilitychange'))");
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    await evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))");
+    if (!await evaluate(`${clock}.textContent === ${JSON.stringify(pausedAt)} && !${clock}.hidden && !${q(preview)}
+        && captureEvents.length === ${sessionEvents} && captureEvents.at(-1)`)) {
+        throw Error('A pausa deve congelar a duração e permitir sair da aba sem finalizar a nota.');
+    }
     if (await evaluate(q(send) + '.disabled')) throw Error('O botão deve permitir consultar o que falta para enviar com o microfone aberto.');
     await click(send);
     await waitFor("/gravação/i.test(document.querySelector('#portal-notifications [data-portal-notification=warning]')?.textContent) && sentPayloads.length === 0 && !document.querySelector('[data-chat-recording-time]').hidden", 'Tentar enviar durante a gravação deve explicar o bloqueio, sem interrompê-la.');
+    await click(pause);
+    await waitFor(`${recordingLabel}.textContent === 'Gravando' && ${q(pause)}.getAttribute('aria-label') === 'Pausar gravação'
+        && testStreams.at(-1).getAudioTracks()[0].enabled && micCalls === ${microphoneCalls}
+        && captureEvents.length === ${sessionEvents} && ${clock}.textContent !== ${JSON.stringify(pausedAt)}
+        && [...${waveform}.children].some(bar => Number(bar.style.getPropertyValue('--level')) > 0.3)`,
+        'Retomar deve continuar a mesma gravação com o microfone, o relógio e a forma de onda ativos.');
+    await click(pause);
     await click(finish);
-    await waitFor(q(preview) + ' && !' + q(send) + '.disabled', 'O áudio concluído não entrou no rascunho.');
+    await waitFor(`${q(preview)} && ${chips}.length === 1 && !${q(send)}.disabled && !captureEvents.at(-1)
+        && testStreams.at(-1).getAudioTracks()[0].readyState === 'ended'`, 'Parar durante a pausa deve criar uma única nota e liberar o microfone.');
     await listen(preview);
     const originalRecording = await previewData();
     if (!originalRecording.type.startsWith('audio/') || !originalRecording.bytes.length) throw Error('A prévia deve ter áudio e conteúdo.');
@@ -312,6 +342,7 @@ AUDIO_CHECK = r"""
     await evaluate("window.micMode = 'record'");
     await startRecording();
     if (!await evaluate(`${q(transcribeLive)}.querySelector('svg').innerHTML`)) throw Error('Faltou o ícone de transcrição.');
+    await click(pause);
     await click(transcribeLive);
     const transcript = 'Texto reconhecido.\nSegunda linha.';
     await waitFor(`${emptyComposer} && ${input}.value === ${JSON.stringify(transcript)} && ${chips}.length === 0

@@ -1,6 +1,7 @@
 """Entrega a síntese EccoVox ao histórico Web a partir das respostas finais persistidas."""
 from __future__ import annotations
 
+from dataclasses import replace
 from io import BytesIO
 import json
 import secrets
@@ -8,11 +9,13 @@ import sqlite3
 import threading
 import time
 
-from ..mcp.eccovox.service import EccoVoxService
 from ..execution_gateway.media_policy import channel_audio, channel_files
+from ..mcp.configuration import McpConfiguration
+from ..mcp.eccovox.service import EccoVoxService
 from .attachments import MAX_RETAINED_ATTACHMENTS, PreparedAttachment, WebAttachmentFiles
 from .narration import prepare_narration
 from .repository import WebConversationError
+from .voice_segments import synthesize
 
 
 class WebVoiceReplies:
@@ -29,8 +32,11 @@ class WebVoiceReplies:
         if self.thread.ident is not None:
             self.thread.join(timeout=2)
 
+    def _stopped(self):
+        return self.closed.is_set() or self.gateway.stop_event.is_set()
+
     def _run(self):
-        while not self.closed.is_set() and not self.gateway.stop_event.is_set():
+        while not self._stopped():
             try:
                 if self.process_next():
                     continue
@@ -58,31 +64,34 @@ class WebVoiceReplies:
 
     def process_next(self) -> bool:
         with self.web.store.lock:
-            task = self.web.db.execute("""SELECT id,text,blocks FROM web_messages WHERE voice_state='pending'
+            task = self.web.db.execute("""SELECT id,text,blocks,radio_reply FROM web_messages WHERE voice_state='pending'
                 ORDER BY created_at,id LIMIT 1""").fetchone()
         if not task:
             return False
-        message, text, serialized = task
+        message, text, serialized, radio = task
         settings = self.gateway.settings
         policy, voice = channel_files(settings, "web"), channel_audio(settings, "web")
         files = WebAttachmentFiles(settings.root, settings.project)
         prepared = None
         try:
             if voice.voice_enabled:
-                speech = prepare_narration(self.gateway, voice, text, json.loads(serialized) if serialized else None)
-                if not speech or self.closed.is_set() or self.gateway.stop_event.is_set():
-                    if not self.closed.is_set() and not self.gateway.stop_event.is_set():
+                if radio:
+                    defaults = McpConfiguration(settings.root).eccovox().get("defaults")
+                    limit = defaults.get("max_text_characters") if isinstance(defaults, dict) else None
+                    if type(limit) is int and 0 < limit < voice.voice_max_text:
+                        voice = replace(voice, voice_max_text=limit)
+                blocks = json.loads(serialized) if serialized else None
+                speech = prepare_narration(self.gateway, voice, text, blocks, radio=radio)
+                if not speech or self._stopped():
+                    if not self._stopped():
                         self._finish(message, None)
                     return True
-                excerpt = len(speech) > voice.voice_max_text
-                if excerpt:
-                    limit = voice.voice_max_text
-                    end = max(speech.rfind(mark, limit // 2, limit) for mark in (". ", "! ", "? ", "\n"))
-                    speech = speech[:end + 1] if end >= 0 else speech[:limit]
-                audio = EccoVoxService(settings.root).speech_bytes(
-                    voice.voice_profile, speech, voice.voice_format,
-                    voice=voice.voice_name or None, language=voice.voice_language or None, speed=voice.voice_speed)
-                if 0 < len(audio) <= min(policy.max_outbound_media_bytes, policy.max_outbound_batch_bytes):
+                maximum = min(policy.max_outbound_media_bytes, policy.max_outbound_batch_bytes)
+                if voice.audio_out_bytes:
+                    maximum = min(maximum, voice.audio_out_bytes)
+                audio, excerpt = synthesize(EccoVoxService(settings.root), voice, speech,
+                                            radio=radio, maximum=maximum, stopped=self._stopped)
+                if not self._stopped() and 0 < len(audio) <= maximum:
                     name = ("Trecho da resposta" if excerpt else "Resposta") + "." + voice.voice_format
                     candidate = files.prepare(BytesIO(audio), len(audio), name)
                     try:
@@ -94,7 +103,7 @@ class WebVoiceReplies:
         except (OSError, ValueError, RuntimeError):
             pass  # O texto final continua disponível quando a síntese falha.
         try:
-            if not self.closed.is_set() and not self.gateway.stop_event.is_set():
+            if not self._stopped():
                 if self._finish(message, prepared):
                     prepared = None  # A conversa agora é proprietária dos bytes.
         finally:

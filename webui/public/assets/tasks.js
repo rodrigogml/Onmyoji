@@ -92,6 +92,13 @@ function requestId() {
 function installDictation(root, request, quick, feedback) {
     const control = root.querySelector('[data-tasks-dictation]');
     const modal = control.closest('dialog');
+    const form = control.form;
+    let reserved = false;
+    function reserveMicrophone(active) {
+        if (reserved === active) return;
+        reserved = active;
+        document.dispatchEvent(new CustomEvent('chat:recording', { detail: { active, form } }));
+    }
     function label(value, recording = false) {
         control.setAttribute('aria-label', value);
         control.setAttribute('aria-pressed', String(recording));
@@ -114,6 +121,7 @@ function installDictation(root, request, quick, feedback) {
         }
         if (preparing) return;
         preparing = true;
+        reserveMicrophone(true);
         control.disabled = true;
         const current = session;
         const active = () => root.isConnected && modal.open && current === session;
@@ -136,12 +144,14 @@ function installDictation(root, request, quick, feedback) {
             });
             recorder.addEventListener('error', () => {
                 stream.getTracks().forEach((track) => track.stop());
+                reserveMicrophone(false);
                 if (active()) feedback('Não foi possível gravar o ditado.');
             });
             recorder.addEventListener('stop', async () => {
                 capture = undefined;
                 clearTimeout(timeout);
                 stream.getTracks().forEach((track) => track.stop());
+                reserveMicrophone(false);
                 if (!active()) {
                     label('Iniciar ditado');
                     return;
@@ -174,14 +184,21 @@ function installDictation(root, request, quick, feedback) {
             if (active()) feedback('Não foi possível acessar o microfone.');
         } finally {
             preparing = false;
+            if (!capture) reserveMicrophone(false);
         }
     });
-    modal.addEventListener('close', () => {
+    function cancelDictation() {
         session += 1;
         if (capture?.state === 'recording') capture.stop();
-    });
-    document.addEventListener('portal:section', () => {
-        if (!root.isConnected && capture?.state === 'recording') capture.stop();
+        if (preparing) reserveMicrophone(false);
+    }
+    modal.addEventListener('close', cancelDictation);
+    window.addEventListener('pagehide', cancelDictation);
+    document.addEventListener('portal:section', function leaveTasks() {
+        if (root.isConnected) return;
+        cancelDictation();
+        window.removeEventListener('pagehide', cancelDictation);
+        document.removeEventListener('portal:section', leaveTasks);
     });
 }
 

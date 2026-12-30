@@ -37,7 +37,7 @@ from .goals import WebConversationGoals
 from .notifications import PATH as NOTIFICATIONS_PATH, WebNotifications
 from .project_browser import browse_project_workspaces
 from .projects import PROJECT_OPTIONS, normalize_specialists_folder, validate_project_workspace
-from .repository import WebConversationError
+from .repository import REPLY_MODES, WebConversationError
 from .skills import web_skill_catalog
 from .titles import WebConversationTitles
 from .turn_control import resume_queue, stop
@@ -1067,7 +1067,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise ValueError
         reply_mode = fields.get("reply_mode", "text")
         planning = fields.get("planning", False)
-        if reply_mode not in ("audio", "text") or type(planning) is not bool:
+        if reply_mode not in REPLY_MODES or type(planning) is not bool:
             raise ValueError
         identifiers = fields.get("attachment_ids", [])
         voice_notes = fields.get("voice_note_ids", [])

@@ -202,6 +202,46 @@ def test_tasks_recover_through_an_already_open_launcher(tasks_panel, tmp_path):
     assert item["title"] == "revisar" and item["priority"] == 3
 
 
+def test_dictation_reserves_media_before_permission_and_releases_on_failure_or_close(tasks_panel, tmp_path):
+    url, _, cookies, _ = tasks_panel
+    run_browser_check(tmp_path, url, cookies, r"""
+        await command('Page.navigate', {url: base + '/?section=tarefas'});
+        await waitFor("document.querySelector('[data-tasks-dates] [aria-current=date]')", 'Tarefas não carregou.');
+        await evaluate(`
+            window.openQuick = () => document.querySelector('[data-tasks-open=create]').click();
+            window.dictate = document.querySelector('[data-tasks-dictation]');
+            window.reserved = async () => (await navigator.locks.query()).held
+                .some(lock => lock.name === 'onmyoji.chat.media');
+            navigator.mediaDevices.getUserMedia = () => new Promise((resolve, reject) => {
+                window.deny = () => reject(new DOMException('denied', 'NotAllowedError'));
+                window.grant = () => {
+                    const audio = new AudioContext();
+                    window.stream = audio.createMediaStreamDestination().stream;
+                    resolve(stream);
+                };
+            });
+            openQuick();
+            dictate.click();
+        `);
+        await waitFor("reserved()", 'O ditado deve bloquear o rádio enquanto aguarda o microfone.');
+        await evaluate("deny()");
+        await waitFor("!dictate.disabled && reserved().then(busy => !busy)", 'A recusa do microfone manteve a reserva.');
+        await evaluate("dictate.click(); dictate.closest('dialog').close()");
+        await waitFor("reserved().then(busy => !busy)", 'O cancelamento da permissão manteve a reserva.');
+        await evaluate("grant()");
+        await waitFor("stream.getTracks()[0].readyState === 'ended' && !dictate.disabled", 'A permissão atrasada reabriu o microfone.');
+        await evaluate("openQuick(); dictate.click(); grant()");
+        await waitFor("dictate.ariaPressed === 'true' && reserved()", 'A gravação deixou de bloquear o rádio.');
+        await evaluate("dictate.closest('dialog').close()");
+        await waitFor("stream.getTracks()[0].readyState === 'ended' && reserved().then(busy => !busy)",
+            'Encerrar o ditado manteve o microfone ou a reserva do rádio.');
+        await evaluate("openQuick(); dictate.click()");
+        await waitFor("reserved()", 'A nova solicitação não reservou o microfone.');
+        await evaluate("document.querySelector('[data-tasks-workspace]').remove(); document.dispatchEvent(new Event('portal:section'))");
+        await waitFor("reserved().then(busy => !busy)", 'Sair da seção manteve a reserva do ditado.');
+    """)
+
+
 def test_quick_entry_date_range_and_completion_in_mobile_browser(tasks_panel, tmp_path):
     url, browser, cookies, csrf = tasks_panel
     status, folder = request(browser, url, "/api/tasks/folders", {"name": "Financeiro"}, csrf=csrf)

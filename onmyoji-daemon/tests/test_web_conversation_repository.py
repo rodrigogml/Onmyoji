@@ -487,6 +487,57 @@ def test_queue_appends_once_and_preserves_receipts_across_reopen(tmp_path):
         assert history["composer_status"] == {"id": first["id"], "sequence": 1, "state": "pending"}
 
 
+def test_radio_migration_preserves_legacy_pending_voice_and_reopens_with_same_receipt(tmp_path):
+    path = tmp_path / "gateway.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        store = create_store(db)
+        conversation = store.web_create(OWNER)["id"]
+        store.web_submit(OWNER, conversation, CLIENT_ID, "Pergunta", reply_mode="audio")
+        inbox, execution = reserve_message(store, conversation)
+        store.bind(execution, "epoch", "thread", "turn")
+        store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+        store.save_terminal_output(execution, "completed", "Resposta", "final", "text", False)
+        before = store.web_history(OWNER, conversation)["messages"]
+        assert before[0]["reply_mode"] == "audio" and before[1]["voice_state"] == "pending"
+        with db:
+            db.execute("ALTER TABLE web_messages DROP COLUMN radio_reply")
+            db.execute("DELETE FROM gateway_schema_migrations WHERE version>=47")
+    with closing(sqlite3.connect(path)) as db:
+        migrated = GatewayStore(db, threading.RLock())
+        assert migrated.web_history(OWNER, conversation)["messages"] == before
+        assert path.with_name("gateway-before-delegation-v46.sqlite3").is_file()
+        receipt = migrated.web_submit(OWNER, conversation, "b" * 24, "Continue", reply_mode="radio")
+    with closing(sqlite3.connect(path)) as db:
+        reopened = GatewayStore(db, threading.RLock())
+        assert reopened.web_submit(OWNER, conversation, "b" * 24, "Continue", reply_mode="radio") == receipt
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_radio_queue_groups_only_compatible_requests_and_preserves_mode_on_edit(store):
+    conversation = store.web_create(OWNER)["id"]
+    ordinary = store.web_submit(OWNER, conversation, CLIENT_ID, "Texto")
+    first = store.web_submit(OWNER, conversation, "e" * 24, "A", reply_mode="radio")
+    radio = store.web_submit(OWNER, conversation, "f" * 24, "B", reply_mode="radio")
+    manual = store.web_submit(OWNER, conversation, "g" * 24, "Áudio manual", reply_mode="audio")
+    assert radio["id"] == first["id"] and radio["text"] == "A\n\nB"
+    assert radio["reply_mode"] == "radio"
+    assert store.web_submit(OWNER, conversation, "f" * 24, "B", reply_mode="radio") == radio
+    for mode in ("audio", "text"):
+        with pytest.raises(WebConversationError) as mismatch:
+            store.web_submit(OWNER, conversation, "f" * 24, "B", reply_mode=mode)
+        assert mismatch.value.code == "idempotency_conflict"
+    history = store.web_history(OWNER, conversation)
+    assert [item["id"] for item in history["queued_messages"]] == [ordinary["id"], radio["id"], manual["id"]]
+    inbox, execution = reserve_message(store, conversation)
+    store.bind(execution, "epoch", "thread", "turn")
+    store.operation_result(store.operation(inbox, execution, "turn/start", None), "accepted")
+    with pytest.raises(WebConversationError) as steer:
+        store.web.queue_action(OWNER, conversation, radio["id"], "steer", revision=radio["queue_revision"])
+    assert steer.value.code == "steer_mode_conflict"
+    edited = store.web.queue_action(OWNER, conversation, radio["id"], "edit", revision=radio["queue_revision"])
+    assert (edited["reply_mode"], edited["text"]) == ("radio", "A\n\nB")
+
+
 def test_queue_preserves_order_across_incompatible_execution_options(store):
     conversation = store.web_create(OWNER)["id"]
     selected_model = "primeiro-modelo"
