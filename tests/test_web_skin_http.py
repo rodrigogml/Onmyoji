@@ -1,6 +1,7 @@
 """Exercita a edição da aparência com sessões independentes e PHP real."""
 
 from html import unescape
+from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
@@ -258,8 +259,11 @@ def test_menu_logo_preserves_portal_logo_and_pwa_resources(skin_panel, tmp_path,
         status, _, saved = open_panel(browser, url, SKIN, fields | {"action": "skin:save", "preview_id": preview_id})
         assert status == 200 and "Skin salva." in saved
         menu_path = logo_src(saved, topbar)
-        assert menu_path != ordinary_topbar and menu_path.startswith(MENU_LOGO + "&")
-        menu_png = resource(menu_path)[1]
+        assert menu_path != ordinary_topbar
+        menu_headers, menu_png = resource(menu_path)
+        assert menu_path == f"/assets/brand/{sha256(menu_png).hexdigest()}.png"
+        assert "immutable" in menu_headers["Cache-Control"]
+        assert resource(ordinary_topbar)[1] == ordinary_logo
         with Image.open(BytesIO(menu_png)) as published:
             assert published.getpixel((0, 0))[3] == 0
             assert published.getpixel((8, 8)) == (248, 54, 56, 255)
@@ -284,7 +288,7 @@ def test_menu_logo_preserves_portal_logo_and_pwa_resources(skin_panel, tmp_path,
             return logo_src(body, r'<div class="admin-login-layout">')
 
         default_login = login_logo_src()
-        assert default_login.startswith("/?asset=login-logo&")
+        assert default_login == f"/assets/brand/{sha256(default_logo).hexdigest()}.png"
         assert resource(default_login)[1] == default_logo
         fields = base | {"revision": skin_field(removed, "revision")}
         status, preview = submit_skin(
@@ -306,6 +310,7 @@ def test_menu_logo_preserves_portal_logo_and_pwa_resources(skin_panel, tmp_path,
         })
         assert status == 200 and login_logo_src() == default_login
         assert resource(default_login)[1] == default_logo
+        assert resource(menu_path)[1] == menu_png
 
 
 def test_login_logo_fits_a_square_relative_to_the_card(skin_panel, tmp_path, monkeypatch):

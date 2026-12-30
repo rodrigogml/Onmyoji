@@ -13,4 +13,4 @@ $pwaPageBackground = skinPwaColor($pwaSkin['palette']['background'] ?? null, SKI
     <?php foreach (skinPwaStartupLinks($pwaSkin) as $startup) : ?>
         <link rel="apple-touch-startup-image" media="<?= $escape($startup['media']) ?>" href="<?= $escape($startup['url']) ?>">
     <?php endforeach; ?>
-    <script src="/assets/pwa.js" defer></script>
+    <script src="<?= $escape(panelAssetUrl('assets/pwa.js')) ?>" data-pwa-worker="<?= $escape(panelAssetUrl('service-worker.js')) ?>" defer></script>

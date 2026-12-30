@@ -196,6 +196,7 @@ function disconnectWebNotifications(string $root, mixed $owner, mixed $device): 
 
 function handleWebConversations(string $root, string $path, string $method, bool $secure, ?string $queryOverride = null): never
 {
+    $started = hrtime(true);
     header('Content-Type: application/json; charset=UTF-8');
     // A coleção de anexos também é encaminhada por lançadores HTTPS já abertos.
     if ($path === '/api/conversations/draft-transcription/attachments') {
@@ -261,6 +262,25 @@ function handleWebConversations(string $root, string $path, string $method, bool
 
     $query = $queryOverride ?? ($_SERVER['QUERY_STRING'] ?? '');
     $goal = str_ends_with($path, '/messages') && $query === 'goal=1';
+    $conversationPage = $path === '/api/conversations' || (str_ends_with($path, '/messages') && !$goal);
+    $modelOptions = $path === '/api/conversations/options' && in_array($query, ['', 'refresh=1'], true);
+    $timedConversation = $conversationPage || $modelOptions;
+    $proxyRequestId = $_SERVER['HTTP_X_ONMYOJI_REQUEST_ID'] ?? '';
+    $requestId = $timedConversation && preg_match('/\A[a-f0-9]{24}\z/D', $proxyRequestId) === 1 ? $proxyRequestId : '';
+    $trace = static function (string $reason = '', array $gatewayHeaders = []) use ($started, $requestId): void {
+        if ($requestId === '') {
+            return;
+        }
+        $gatewayTiming = webConversationsHeaderFields($gatewayHeaders)['server-timing'] ?? '';
+        $timing = 'php;dur=' . (int) round((hrtime(true) - $started) / 1000000);
+        if (preg_match('/\Agateway;dur=[0-9]{1,8}\z/D', $gatewayTiming)) {
+            $timing .= ', ' . $gatewayTiming;
+        }
+        header('Server-Timing: ' . $timing);
+        if ($reason !== '') {
+            header('X-Onmyoji-Upstream: ' . $reason);
+        }
+    };
     $itemQuery = $method === 'GET' && (
         ($specialists && $path !== '/api/specialists/settings' && preg_match('/\Aproject_id=[A-Za-z0-9_-]{16,64}\z/D', $query) === 1)
         || ($portrait && preg_match('/\A(?:project_id=[A-Za-z0-9_-]{16,64}&)?v=[a-zA-Z0-9_-]{1,128}\z/D', $query) === 1)
@@ -338,10 +358,12 @@ function handleWebConversations(string $root, string $path, string $method, bool
         '/api/specialists/validate', '/api/specialists/refresh'], true);
     if (!$specialistAdmin && !$usage && !$executionSettings && !$codexSettings && !$codexLogin && !$tasks && !$browserSettings
         && !in_array($path, ['/api/conversations/learning', '/api/conversations/memory-sessions'], true) && !webConversationsConfigured($root)) {
+        $trace('gateway_unconfigured');
         webConversationsError(503, 'service_unavailable');
     }
     $endpoint = webConversationsEndpoint($root);
     if (!$endpoint) {
+        $trace('gateway_endpoint_missing');
         webConversationsError(503, 'service_unavailable');
     }
     ['port' => $port, 'token' => $token] = $endpoint;
@@ -357,11 +379,15 @@ function handleWebConversations(string $root, string $path, string $method, bool
             $file && $method === 'GET', $fork, $resume => 60.0,
             $method === 'POST' && str_ends_with($path, '/messages') => 12.0,
             $goal, $path === '/api/conversations/options' && str_starts_with($query, 'extensions=1') => 12.0,
+            $conversationPage => 5.0,
             default => 2.0,
         },
         'ignore_errors' => true,
         'follow_location' => 0,
     ];
+    if ($requestId !== '') {
+        $options['header'] .= "X-Onmyoji-Request-Id: $requestId\r\n";
+    }
     if ($browserVault) {
         $options['header'] .= "X-Onmyoji-Browser-Vault: real\r\n";
     }
@@ -383,6 +409,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         }
         $options['header'] .= "Range: $range\r\n";
     }
+    $upstreamStarted = hrtime(true);
     if ($upload) {
         $length = (int) $_SERVER['CONTENT_LENGTH'];
         $limit = $dictation ? 5 * 1024 * 1024 : ($endpoint['max_attachment_bytes'] ?? null);
@@ -398,6 +425,11 @@ function handleWebConversations(string $root, string $path, string $method, bool
         $responseHeaders = $stream === false ? [] : stream_get_meta_data($stream)['wrapper_data'];
     }
     if ($stream === false || preg_match('/\AHTTP\/1\.[01] ([0-9]{3})\b/', $responseHeaders[0] ?? '', $statusMatch) !== 1) {
+        if ($timedConversation && (hrtime(true) - $upstreamStarted) / 1000000000 >= $options['timeout'] * 0.95) {
+            $trace('gateway_timeout');
+            webConversationsError(504, 'gateway_timeout');
+        }
+        $trace('gateway_connect');
         webConversationsError(503, 'service_unavailable');
     }
     $status = (int) $statusMatch[1];
@@ -419,13 +451,20 @@ function handleWebConversations(string $root, string $path, string $method, bool
         }
     }
     $reply = stream_get_contents($stream, WEB_CONVERSATIONS_MAX_REPLY + 1);
+    $timedOut = stream_get_meta_data($stream)['timed_out'];
     fclose($stream);
+    if ($timedConversation && $timedOut) {
+        $trace('gateway_timeout', $responseHeaders);
+        webConversationsError(504, 'gateway_timeout');
+    }
     if (!is_string($reply) || strlen($reply) > WEB_CONVERSATIONS_MAX_REPLY
         || (!in_array($status, [200, 201, 202, 400, 404, 409, 413, 415, 416, 429, 503], true)
             && !($browser && in_array($status, [401, 403, 405], true)))
         || !is_array(json_decode($reply, true))) {
+        $trace('gateway_reply', $responseHeaders);
         webConversationsError(503, 'service_unavailable');
     }
+    $trace('', $responseHeaders);
     http_response_code($status);
     echo $reply;
     exit;

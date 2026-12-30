@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from contextlib import ExitStack, closing
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -39,10 +40,11 @@ from onmyoji_daemon.public_hosts.callbacks import callback_connection
 from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
 from onmyoji_daemon.public_hosts.exception import PublicHostError
 from onmyoji_daemon.registry import CALLBACKS_HTTPS_PORT, SERVICES
-from onmyoji_daemon.state_layout import service_tls_path
+from onmyoji_daemon.state_layout import service_tls_path, state_path
 from onmyoji_daemon.tasks.web import MAX_DICTATION, TASK_PATH
 from onmyoji_daemon.web_panel_hosts import https_origin, read_panel_hosts
 from onmyoji_daemon.web_panel_origin import PanelOriginRegistration
+from onmyoji_daemon.web_request import conversation_operation, log_web_request
 
 
 BACKEND_HOST = "127.0.0.1"
@@ -58,6 +60,12 @@ HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriz
                "te", "trailer", "transfer-encoding", "upgrade"}
 HOST_PATTERN = re.compile(r"(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[0-9a-fA-F:.]+\])(?::[0-9]{1,5})?")
 ASSET_PATTERN = re.compile(r"/assets/(?:[a-z0-9][a-z0-9_-]*\.(?:css|js)|chat-diagram\.html)")
+BRAND_PATTERN = re.compile(r"/assets/brand/([a-f0-9]{64})\.(?:css|png)")
+ASSET_TYPES = {".css": "text/css; charset=UTF-8", ".js": "text/javascript; charset=UTF-8",
+               ".html": "text/html; charset=UTF-8", ".png": "image/png"}
+MAX_ASSET_BYTES = 12 * 1024 * 1024
+PANEL_PHP_CONNECTIONS = 16
+PANEL_CONNECTIONS = 48
 APP_SLUG_PATTERN = r"(?=[a-z0-9-]{1,63}(?:/|$))[a-z0-9]+(?:-[a-z0-9]+)*"
 APP_LAUNCH_PATTERN = re.compile(rf"/apps/{APP_SLUG_PATTERN}/?")
 APP_CONTENT_PATTERN = re.compile(rf"(?P<mount>/apps/{APP_SLUG_PATTERN}/_/[a-f0-9]{{64}}/)(?:[^\x00-\x20\x7f#]*)")
@@ -136,10 +144,20 @@ class _ProxyHandler(BaseHTTPRequestHandler):
     server_version = "Onmyoji"
     sys_version = ""
     timeout = 15
+    _request_id = None
 
     def log_message(self, _format, *_args):
         # Caminhos, cookies e cabeçalhos privados não aparecem no terminal.
         pass
+
+    def send_response_only(self, code, message=None):
+        self._trace_status = code
+        super().send_response_only(code, message)
+
+    def end_headers(self):
+        if self._request_id is not None:
+            self.send_header("X-Request-ID", self._request_id)
+        super().end_headers()
 
     def _request_headers(self) -> tuple[dict[str, str], bool]:
         headers = {}
@@ -172,6 +190,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             raise ValueError("Host não habilitado para o painel.")
         headers["X-Onmyoji-Proxy-Token"] = self.server.proxy_token
         headers["X-Onmyoji-Client"] = str(client)
+        headers["X-Onmyoji-Static-Assets"] = "1"
         headers["Connection"] = "close"
         return headers, False
 
@@ -223,7 +242,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             remaining -= len(chunk)
             yield chunk
 
-    def _upload_error(self, status: int, code: str):
+    def _json_error(self, status: int, code: str):
         body = json.dumps({"error": {"code": code}}).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -251,9 +270,66 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _static_asset(self, path: str, query: str, brand_revision: str | None) -> None:
+        if self.command not in {"GET", "HEAD"}:
+            self.send_response(405)
+            self.send_header("Allow", "GET, HEAD")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        base = state_path(ROOT, "web-ui", "public-skin") if brand_revision else ROOT / "webui/public/assets"
+        asset = base / path.rsplit("/", 1)[1]
+        try:
+            if asset.resolve() != asset or not asset.is_file():
+                raise FileNotFoundError
+            with asset.open("rb") as stream:
+                data = stream.read(MAX_ASSET_BYTES + 1)
+            digest = sha256(data).hexdigest()
+            if len(data) > MAX_ASSET_BYTES or (brand_revision and brand_revision != digest):
+                raise FileNotFoundError
+        except (OSError, RuntimeError):
+            self.send_response(404)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        revision = brand_revision or (digest[:16] if query == "v=" + digest[:16] else None)
+        etag = f'"{digest}"'
+        not_modified = self.headers.get("If-None-Match") == etag
+        self.send_response(304 if not_modified else 200)
+        self.send_header("Content-Type", ASSET_TYPES[asset.suffix])
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("ETag", etag)
+        if revision:
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.send_header("X-Onmyoji-Asset-Revision", revision)
+        else:
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("CDN-Cache-Control", "no-store")
+        if not not_modified:
+            self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command == "GET" and not not_modified:
+            self.wfile.write(data)
+
     def _forward(self):
         self.close_connection = True
+        operation = conversation_operation(self.command, self.path)
+        self._request_id = secrets.token_hex(12) if operation else None
+        self._trace_status, self._trace_reason, self._trace_timings = 0, "", ""
+        started = time.monotonic()
+        try:
+            self._dispatch(operation)
+        finally:
+            if operation:
+                log_web_request("panel_proxy", self._request_id, operation, self._trace_status,
+                                round((time.monotonic() - started) * 1000), reason=self._trace_reason,
+                                timings=self._trace_timings)
+
+    def _dispatch(self, operation: str | None):
         path, _, query = self.path.partition("?")
+        brand = BRAND_PATTERN.fullmatch(path)
         panel_path = path in {"/", "/index.php"}
         gateway_path = (path == "/api/browser/settings" or CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path)
                         or SPECIALIST_PATTERN.fullmatch(path) or PROJECT_PATTERN.fullmatch(path) or TASK_PATH.fullmatch(path))
@@ -273,7 +349,11 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 headers = self._app_headers(headers["Host"])
                 self._forward_dedicated(headers, length)
                 return
-            if not (panel_path or panel_proof or gateway_path or app_launch or app_content or oauth_path or path in PWA_PATHS or ASSET_PATTERN.fullmatch(path)):
+            if brand or ASSET_PATTERN.fullmatch(path):
+                self._request_body_length(False)
+                self._static_asset(path, query, brand[1] if brand else None)
+                return
+            if not (panel_path or panel_proof or gateway_path or app_launch or app_content or oauth_path or path in PWA_PATHS):
                 self.send_error(404)
                 return
             params = parse_qs(query, max_num_fields=64) if panel_path and self.command == "POST" else {}
@@ -284,16 +364,18 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                          and content_type == "application/octet-stream")
             length = self._request_body_length(upload, editor_api, app_content is not None, skin_form,
                                                signature=signature, dictation=dictation)
+            if operation:
+                headers["X-Onmyoji-Request-Id"] = self._request_id
             if app_content:
                 headers = self._app_headers()
         except PanelLaunchError:
-            self._upload_error(503, "service_unavailable")
+            self._json_error(503, "service_unavailable")
             return
         except OverflowError:
             if upload or dictation:
-                self._upload_error(413, "attachment_too_large")
+                self._json_error(413, "attachment_too_large")
             elif signature:
-                self._upload_error(413, "signature_image_too_large")
+                self._json_error(413, "signature_image_too_large")
             else:
                 self.send_error(413)
             return
@@ -334,6 +416,22 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
+        if app_content or oauth_path:
+            self._relay(headers, length, app_content, oauth_path, operation)
+            return
+        if not self.server.php_slots.acquire(blocking=False):
+            if operation:
+                self._trace_reason = "php_busy"
+                self._json_error(503, "panel_busy")
+            else:
+                self.send_error(503)
+            return
+        try:
+            self._relay(headers, length, app_content, oauth_path, operation)
+        finally:
+            self.server.php_slots.release()
+
+    def _relay(self, headers, length, app_content, oauth_path: bool, operation: str | None):
         if app_content:
             try:
                 upstream = _miniapps_connection()
@@ -349,7 +447,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             # A requisição OAuth usa o host validado e dispensa qualquer sessão administrativa.
             headers = {"Host": headers["Host"], "Connection": "close"}
         else:
-            upstream = http.client.HTTPConnection(BACKEND_HOST, self.server.backend_port, timeout=510)
+            timeout = {"catalog": 7.5, "history": 7.5, "create": 7.5, "models": 4.5, "submit": 14}.get(operation, 510)
+            upstream = http.client.HTTPConnection(BACKEND_HOST, self.server.backend_port, timeout=timeout)
         try:
             body = None
             if length is not None:
@@ -361,10 +460,17 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             upstream.close()
             self.send_error(400)
             return
-        except (http.client.HTTPException, OSError):
+        except (http.client.HTTPException, OSError) as error:
             upstream.close()
             if oauth_path:
                 self._callbacks_unavailable()
+            elif operation:
+                if isinstance(error, TimeoutError):
+                    self._trace_reason = "php_timeout"
+                    self._json_error(504, "panel_timeout")
+                else:
+                    self._trace_reason = "php_connection"
+                    self._json_error(502, "panel_unavailable")
             else:
                 self.send_error(503 if app_content else 502)
             return
@@ -377,7 +483,16 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.send_response_only(response.status)
             for name, value in response.getheaders():
                 lower = name.lower()
-                if app_content:
+                if operation and lower == "x-onmyoji-upstream":
+                    if value in {"gateway_unconfigured", "gateway_endpoint_missing", "gateway_connect", "gateway_timeout", "gateway_reply"}:
+                        self._trace_reason = value
+                elif operation and lower == "server-timing":
+                    if re.fullmatch(r"php;dur=[0-9]{1,8}(?:, gateway;dur=[0-9]{1,8})?", value):
+                        self._trace_timings = value
+                        self.send_header(name, value)
+                elif operation and lower == "x-request-id":
+                    continue
+                elif app_content:
                     allowed = lower in APP_RESPONSE_HEADERS or (lower == "location" and value == location) or (
                         lower == "access-control-allow-origin" and value == "null"
                     )
@@ -395,7 +510,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             if self.command != "HEAD":
                 shutil.copyfileobj(response, self.wfile, length=64 * 1024)
         except (http.client.HTTPException, OSError):
-            pass
+            if operation and not self._trace_reason:
+                self._trace_reason = "response_interrupted"
         finally:
             upstream.close()
 
@@ -439,14 +555,17 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 class _TlsProxy(ThreadingHTTPServer):
     daemon_threads = True
     timeout = 0.5
+    request_queue_size = PANEL_CONNECTIONS
 
-    def __init__(self, address: tuple[str, int], context: ssl.SSLContext | None, backend_port: int, proxy_token: str, hostname: str | None = None):
+    def __init__(self, address: tuple[str, int], context: ssl.SSLContext | None, backend_port: int, proxy_token: str,
+                 hostname: str | None = None, *, php_slots: threading.BoundedSemaphore | None = None):
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
         self.secure = context is not None
         self.backend_port = backend_port
         self.proxy_token = proxy_token
         self.allowed_hosts = {address[0], hostname}
-        self._slots = threading.BoundedSemaphore(16)
+        self._slots = threading.BoundedSemaphore(PANEL_CONNECTIONS)
+        self.php_slots = php_slots if php_slots is not None else threading.BoundedSemaphore(PANEL_PHP_CONNECTIONS)
         super().__init__(address, _ProxyHandler)
         if context is not None:
             try:
@@ -602,7 +721,7 @@ def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, por
                         loopback = "127.0.0.1"
                         try:
                             local_proxy = stack.enter_context(
-                                _TlsProxy((loopback, port), context, backend_port, proxy_token, hostname)
+                                _TlsProxy((loopback, port), context, backend_port, proxy_token, hostname, php_slots=proxy.php_slots)
                             )
                         except OSError:
                             loopback = None

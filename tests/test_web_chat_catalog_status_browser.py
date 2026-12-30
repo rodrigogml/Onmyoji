@@ -175,8 +175,12 @@ def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, 
             await checkCard(1440);
             await evaluate(`(() => {
                 window.catalogState = 'running';
+                window.catalogRetry = 0;
                 const original = window.fetch;
                 window.fetch = async (path, options) => {
+                    if (options?.method === 'GET' && String(path).startsWith('/api/conversations?') && ++window.catalogRetry === 1) {
+                        return new Response('{"error":{"code":"service_unavailable"}}', {status: 503});
+                    }
                     const response = await original(path, options);
                     if (!String(path).startsWith('/api/conversations?')) return response;
                     const body = await response.json();
@@ -186,8 +190,8 @@ def test_catalog_polls_background_threads_and_remembers_visible_reply(tmp_path, 
                     return new Response(JSON.stringify(body), {status: response.status, headers: {'Content-Type':'application/json'}});
                 };
             })()`);
-            await waitFor(`(${previewStartsWith('[data-state=running]')}) && document.querySelector(${JSON.stringify(preview + ' [data-chat-context-active]')})`,
-                'O estado em execução deve aparecer antes da prévia do chat fechado.');
+            await waitFor(`window.catalogRetry >= 2 && (${previewStartsWith('[data-state=running]')}) && document.querySelector(${JSON.stringify(preview + ' [data-chat-context-active]')})`,
+                'A consulta deve se recuperar da primeira falha e mostrar o estado em execução.');
             await evaluate("window.catalogState = 'failed'");
             await waitFor(`(${previewStartsWith('[data-state=failed]')}) && document.querySelector(${JSON.stringify(preview + ' [data-state=failed]')})?.textContent === 'Falhou'`,
                 'A falha deve aparecer antes da prévia do chat fechado.');

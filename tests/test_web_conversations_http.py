@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import ssl
 import sys
 import sysconfig
@@ -349,7 +350,7 @@ def test_browser_panel_prepares_and_previews_through_older_proxy(tmp_path, monke
                 chrome.close()
 
 
-def test_projects_and_workspace_revisions_cross_the_authenticated_tls_panel(tmp_path, monkeypatch):
+def test_projects_and_workspace_revisions_cross_the_authenticated_tls_panel(tmp_path, monkeypatch, capsys):
     php = shutil.which("php")
     if not php:
         pytest.skip("PHP CLI não disponível.")
@@ -403,6 +404,24 @@ def test_projects_and_workspace_revisions_cross_the_authenticated_tls_panel(tmp_
         second = request(browser, url, "/api/conversations", {"project_id": project["id"]}, csrf=csrf)[1]["conversation"]["id"]
         assert request(browser, url, "/api/conversations?project=" + project["id"])[1]["conversations"][0]["project_id"] == project["id"]
         assert request(browser, url, "/api/conversations?project=none")[1]["conversations"] == []
+        status, trace_headers, _ = open_panel(browser, url, "/api/conversations")
+        assert status == 200 and re.fullmatch(r"[a-f0-9]{24}", trace_headers["X-Request-ID"])
+        assert re.fullmatch(r"php;dur=\d+, gateway;dur=\d+", trace_headers["Server-Timing"])
+
+        def unavailable_catalog(*_args, **_kwargs):
+            raise sqlite3.OperationalError("fixture private database information")
+
+        with monkeypatch.context() as unavailable:
+            unavailable.setattr(gateway.store, "web_catalog", unavailable_catalog)
+            assert request(browser, url, "/api/conversations", headers={"X-Onmyoji-Request-Id": "a" * 24}) == (
+                503, {"error": {"code": "database_error"}},
+            )
+        recorded = capsys.readouterr().out
+        events = [json.loads(line.removeprefix("web_request ")) for line in recorded.splitlines() if line.startswith("web_request ")]
+        relevant = [item for item in events if item["operation"] == "catalog" and item["status"] == 503]
+        assert len(relevant) == 2 and {item["layer"] for item in relevant} == {"gateway", "panel_proxy"}
+        assert relevant[0]["request_id"] == relevant[1]["request_id"] != "a" * 24
+        assert "fixture private database information" not in recorded
         path = f"/api/conversations/{first}"
         assert request(browser, url, path, {"revision": 1, "project_id": None}, method="PATCH", csrf=csrf)[0] == 400
         assert request(browser, url, path, {"revision": 1, "instructions": "Registre as fontes."}, method="PATCH", csrf=csrf)[0] == 200

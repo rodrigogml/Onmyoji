@@ -774,7 +774,7 @@ session_write_close();
 $workspaceTitle = $instance['name'];
 $brandName = $instance['installed'] ? $workspaceTitle : 'Onmyōji';
 require_once __DIR__ . '/../src/skin.php';
-$skin ??= skinLoad($root);
+$skin = skinPanelAssets($root, $skin ?? skinLoad($root));
 $interfaceName = $skin['displayName'] ?? $brandName;
 $version = $instance['version'];
 $updateChecked = $backgroundUpdate || $updateResult !== null;

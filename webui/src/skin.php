@@ -254,6 +254,7 @@ function skinLoad(string $root): array
 
     $themeConfig = $config;
     $themeContents = $contents ?? '';
+    $imageDigests = $versions;
     $menuLogoRevision = substr((string) $versions['menuLogo'], 0, 20);
     $loginLogoRevision = substr((string) $versions['loginLogo'], 0, 20);
     unset($versions['menuLogo'], $versions['loginLogo']);
@@ -276,25 +277,79 @@ function skinLoad(string $root): array
         'revision' => substr(hash('sha256', $themeContents . implode('', $versions)), 0, 20),
         'menuLogoRevision' => $menuLogoRevision,
         'loginLogoRevision' => $loginLogoRevision,
+        'assetDigests' => $imageDigests,
         'fileRevision' => hash('sha256', $contents === null ? 'absent' : 'file:' . $contents),
     ];
 }
 
+function panelAssetUrl(string $file): string
+{
+    $digest = @hash_file('sha256', __DIR__ . '/../public/' . $file);
+    return '/' . $file . ($digest === false ? '' : '?v=' . substr($digest, 0, 16));
+}
+
 function skinAssetUrl(array $skin, string $asset): string
 {
-    return '/?asset=' . $asset . '&v=' . $skin['revision'];
+    return $skin['publicAssets'][$asset] ?? '/?asset=' . $asset . '&v=' . $skin['revision'];
 }
 
 function skinMenuLogoUrl(array $skin): string
 {
     return isset($skin['menuLogoPath'])
-        ? '/?asset=menu-logo&v=' . $skin['menuLogoRevision']
+        ? ($skin['publicAssets']['menu-logo'] ?? '/?asset=menu-logo&v=' . $skin['menuLogoRevision'])
         : skinAssetUrl($skin, 'logo');
 }
 
 function skinLoginLogoUrl(array $skin): string
 {
-    return '/?asset=login-logo&v=' . $skin['loginLogoRevision'];
+    return $skin['publicAssets']['login-logo'] ?? '/?asset=login-logo&v=' . $skin['loginLogoRevision'];
+}
+
+/** Publica apenas os recursos da Skin salva que o portal já entrega sem sessão. */
+function skinPanelAssets(string $root, array $skin): array
+{
+    $proxyToken = getenv('ONMYOJI_WEBUI_PROXY_TOKEN', true);
+    if (is_string($proxyToken) && $proxyToken !== '' && ($_SERVER['HTTP_X_ONMYOJI_STATIC_ASSETS'] ?? '') !== '1') {
+        return $skin;
+    }
+    $defaultLogo = $root . '/etc/ID Visual/logo_small.png';
+    $defaultDigest = is_file($defaultLogo) ? @hash_file('sha256', $defaultLogo) : false;
+    $images = [
+        'logo' => ['logo', $defaultLogo], 'menu-logo' => ['menuLogo', null],
+        'login-logo' => ['loginLogo', $defaultLogo], 'skin-default-logo' => [null, $defaultLogo],
+        'skin-background' => ['background', null], 'skin-splash' => ['splash', null],
+    ];
+    try {
+        $directory = webAuthDirectory($root, ['state', 'web-ui', 'public-skin'], true);
+        foreach ($images as $asset => [$key, $fallback]) {
+            $source = $skin[$key . 'Path'] ?? $fallback;
+            $digest = ($skin['assetDigests'][$key] ?? null) ?: ($fallback === null ? false : $defaultDigest);
+            if ($source !== null && is_string($digest)) {
+                $name = $digest . '.png';
+                $target = $directory . DIRECTORY_SEPARATOR . $name;
+                if (!is_file($target) || is_link($target)) {
+                    $bytes = @file_get_contents($source, false, null, 0, 12582913);
+                    if ($bytes === false || strlen($bytes) > 12582912 || hash('sha256', $bytes) !== $digest) {
+                        continue;
+                    }
+                    webAuthPublishFile($root, $target, $bytes);
+                }
+                $skin['publicAssets'][$asset] = '/assets/brand/' . $name;
+            }
+        }
+        if ($skin['custom']) {
+            $css = skinCss($skin);
+            $name = hash('sha256', $css) . '.css';
+            $target = $directory . DIRECTORY_SEPARATOR . $name;
+            if (!is_file($target) || is_link($target)) {
+                webAuthPublishFile($root, $target, $css);
+            }
+            $skin['publicAssets']['skin-css'] = '/assets/brand/' . $name;
+        }
+    } catch (RuntimeException) {
+        // A rota pública anterior continua disponível se o estado estiver sem permissão de escrita.
+    }
+    return $skin;
 }
 
 function skinCss(array $skin, string $selector = ':root', ?string $backgroundUrl = null): string

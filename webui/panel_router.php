@@ -69,6 +69,10 @@ if ($pwaType !== null) {
     }
     header('Content-Type: ' . $pwaType);
     header('Cache-Control: no-cache');
+    if (in_array($path, ['/service-worker.js', '/manifest.webmanifest', '/offline.html'], true)) {
+        header('Cache-Control: no-store');
+        header('CDN-Cache-Control: no-store');
+    }
     header('X-Content-Type-Options: nosniff');
     if ($startup) {
         if ($method === 'GET') {
@@ -112,6 +116,38 @@ if ($pwaType !== null) {
     }
     if ($method === 'GET') {
         readfile($file);
+    }
+    return true;
+}
+
+if (preg_match('~\A/assets/brand/([a-f0-9]{64})\.(css|png)\z~D', $path, $brand) === 1) {
+    require_once __DIR__ . '/src/auth.php';
+    $method = $_SERVER['REQUEST_METHOD'];
+    if (!in_array($method, ['GET', 'HEAD'], true)) {
+        header('Allow: GET, HEAD');
+        http_response_code(405);
+        return true;
+    }
+    try {
+        $directory = webAuthDirectory(dirname(__DIR__), ['state', 'web-ui', 'public-skin'], false);
+        $file = $directory === null ? null : $directory . DIRECTORY_SEPARATOR . basename($path);
+        $bytes = $file !== null && is_file($file) && !is_link($file)
+            ? @file_get_contents($file, false, null, 0, 12582913) : false;
+    } catch (RuntimeException) {
+        $bytes = false;
+    }
+    if ($bytes === false || strlen($bytes) > 12582912 || hash('sha256', $bytes) !== $brand[1]) {
+        header('Cache-Control: no-store');
+        http_response_code(404);
+        return true;
+    }
+    header('Cache-Control: public, max-age=31536000, immutable');
+    header('X-Onmyoji-Asset-Revision: ' . $brand[1]);
+    header('Content-Type: ' . ($brand[2] === 'css' ? 'text/css; charset=UTF-8' : 'image/png'));
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Length: ' . strlen($bytes));
+    if ($method === 'GET') {
+        echo $bytes;
     }
     return true;
 }

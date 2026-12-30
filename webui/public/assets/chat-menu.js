@@ -420,9 +420,12 @@ export function bindModelPreferences(chat, { load, save, connectionMessage, proj
             if (target !== request) return;
             if (!Array.isArray(payload.models)) throw new Error('invalid_catalog');
             request.catalog = payload;
-            request.retry = !payload.available && payload.editable;
+            request.retry = payload.editable && (!payload.available || payload.stale || payload.refreshing);
             if (!payload.editable) notice('Preferências de execução indisponíveis.', 'warning');
             else if (!payload.available) notice('Catálogo indisponível. Você pode voltar ao padrão.', 'warning');
+            else if (request.model && !payload.models.some(({ id }) => id === request.model)) {
+                notice(`O modelo salvo (${request.model}) saiu do catálogo. Escolha outro modelo ou herde o padrão.`, 'warning');
+            } else if (payload.stale || payload.refreshing) notice('Exibindo o último catálogo disponível.', 'warning');
             else notice();
         } catch (error) {
             if (target !== request) return;
@@ -483,6 +486,9 @@ export function bindModelPreferences(chat, { load, save, connectionMessage, proj
                 const { revision, model, reasoning_effort: effort } = request.thread.record;
                 request.revision = revision;
                 notice(`A conversa foi alterada. Configuração atual: ${model || 'modelo padrão'}, ${effortLabel(effort) || 'esforço padrão'}. Confira antes de salvar outra vez.`, 'warning');
+            } else if (error.code === 'execution_options_loading') {
+                request.retry = true;
+                notice('Carregando modelos. Tente salvar novamente em instantes.', 'warning');
             } else if (error.code === 'execution_options_unavailable') {
                 request.retry = true;
                 notice('Catálogo indisponível. Tente novamente ou volte ao padrão.', 'warning');

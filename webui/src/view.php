@@ -14,9 +14,7 @@ if ($section === 'keepass' || $section === 'keepass-access') {
     require __DIR__ . '/keepass-screen-fields.php';
 }
 $versionedAsset = static function (string $name): string {
-    $url = 'assets/' . $name;
-    $digest = @hash_file('sha256', __DIR__ . '/../public/' . $url);
-    return $digest === false ? $url : $url . '?v=' . substr($digest, 0, 16);
+    return ltrim(panelAssetUrl('assets/' . $name), '/');
 };
 
 $icon = static function (string $name): string {

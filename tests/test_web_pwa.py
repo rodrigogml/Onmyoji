@@ -96,6 +96,7 @@ def test_pwa_resources_are_served_before_login(pwa_panel, tmp_path, monkeypatch,
         assert status == 200
         assert headers.get_content_type() == "application/manifest+json"
         assert headers.get("Set-Cookie") is None
+        assert headers.get("CDN-Cache-Control") == "no-store"
         manifest = json.loads(body)
         assert manifest["name"] == manifest["short_name"] == SHIKIGAMI
         assert manifest["lang"] == "pt-BR"
@@ -112,6 +113,7 @@ def test_pwa_resources_are_served_before_login(pwa_panel, tmp_path, monkeypatch,
         assert status == 200
         assert headers.get_content_type() in {"application/javascript", "text/javascript"}
         assert headers.get("Cache-Control") in {"no-cache", "no-store"}
+        assert headers.get("CDN-Cache-Control") == "no-store"
         assert headers.get("Set-Cookie") is None
         assert open_panel(browser, url, WORKER, {})[0] == 405
         status, headers, offline = open_panel(browser, url, "/offline.html")
@@ -137,7 +139,7 @@ def test_pwa_resources_are_served_before_login(pwa_panel, tmp_path, monkeypatch,
             assert 'rel="manifest" href="/manifest.webmanifest"' in document
             assert 'rel="icon" type="image/png" sizes="192x192" href="/assets/pwa-icon-192.png?v=3"' in document
             assert 'rel="apple-touch-icon"' in document and 'href="/assets/pwa-icon-180.png"' in document
-            assert 'src="/assets/pwa.js"' in document
+            assert 'src="/assets/pwa.js?v=' in document and 'data-pwa-worker="/service-worker.js?v=' in document
             assert 'data-pwa-install' in document
 
 
@@ -195,7 +197,7 @@ PWA_CHECK = r"""
     await command('Page.enable');
     await command('Network.enable');
     await command('Page.navigate', {url: base + '/'});
-    await waitFor(`navigator.serviceWorker?.controller?.scriptURL === '${base}/service-worker.js'`,
+    await waitFor(`navigator.serviceWorker?.controller?.scriptURL.startsWith('${base}/service-worker.js?v=')`,
                   'O service worker do painel não assumiu a página.');
     const expectedScope = await evaluate('navigator.serviceWorker.ready.then(registration => registration.scope)');
     if (expectedScope !== base + '/') throw Error('O service worker não cobre a raiz do painel.');
@@ -244,12 +246,19 @@ PWA_CHECK = r"""
     await waitFor(`location.search === '?section=conversas' && Boolean(document.querySelector('.admin-logout'))
         && document.title === ${JSON.stringify(shikigami)}`, 'A navegação perdeu a sessão ou alterou o título.');
     await evaluate('fetch("/api/conversations").then(response => response.arrayBuffer())');
+    await command('Page.reload', {ignoreCache: false});
+    await waitFor(`(async () => {
+        const stylesheet = document.querySelector('link[href^="assets/app.css?v="]');
+        return stylesheet && Boolean(await caches.match(stylesheet.href));
+    })()`, 'O CSS versionado ficou fora do cache da PWA.');
     const cached = await evaluate(`(async () => {
         const keys = await caches.keys();
         return (await Promise.all(keys.map(async key => (await caches.open(key)).keys())))
-            .flat().map(request => new URL(request.url).pathname);
+            .flat().map(request => new URL(request.url)).map(url => url.pathname + url.search);
     })()`);
-    if (JSON.stringify(cached) !== '["/offline.html"]') throw Error('Cache inesperado: ' + JSON.stringify(cached));
+    if (!cached.includes('/offline.html') || cached.some(url => url !== '/offline.html' && !url.startsWith('/assets/'))) {
+        throw Error('Cache inesperado: ' + JSON.stringify(cached));
+    }
 
     let expectedOfflineName = shikigami;
     if (__SKIN_FILE__) {
@@ -260,8 +269,14 @@ PWA_CHECK = r"""
         await waitFor(`(async () => {
             const keys = await caches.keys();
             const page = await caches.match('/offline.html');
-            return keys.length === 1 && (await page?.text())?.includes('background: #101920;');
+            return keys.filter(key => key.startsWith('onmyoji-pwa-offline-')).length === 1
+                && (await page?.text())?.includes('background: #101920;');
         })()`, 'O worker manteve a revisão antiga da página offline.');
+        await waitFor(`(async () => {
+            const css = document.querySelector('link[href^="/assets/brand/"][href$=".css"]');
+            const logo = document.querySelector('.brand img[src^="/assets/brand/"]');
+            return css && logo && Boolean(await caches.match(css.href)) && Boolean(await caches.match(logo.src));
+        })()`, 'O tema ou o logo publicados ficaram fora do cache local.');
         await evaluate(`(async () => {
             const readImage = async (path) => {
                 const bitmap = await createImageBitmap(await fetch(path).then(response => response.blob()));
@@ -292,8 +307,10 @@ PWA_CHECK = r"""
     });
     // A emulação de rede da aba não encerra conexões abertas pelo service worker.
     process.kill(__PHP_SERVER_PID__);
-    await waitFor(`fetch('/.onmyoji-panel-ready', {cache: 'no-store'}).then(() => false, () => true)`,
+    await waitFor(`fetch('/service-worker.js', {cache: 'no-store'}).then(response => response.status === 502)`,
                   'O servidor PHP de teste continuou acessível.');
+    const apiError = await evaluate(`fetch('/api/conversations').then(response => response.json())`);
+    if (apiError.error?.code !== 'panel_unavailable') throw Error('A página offline substituiu a resposta da API.');
     await command('Page.navigate', {url: offlineUrl});
     await waitFor(`document.querySelector('h1')?.textContent.trim() === 'Painel indisponível'
         && document.title === ${JSON.stringify(expectedOfflineName)}`,
@@ -304,16 +321,14 @@ PWA_CHECK = r"""
     if (await evaluate(`document.querySelector('main a')?.href`) !== offlineUrl) {
         throw Error('A ação para tentar novamente não preservou a rota.');
     }
-    const apiRejected = await evaluate(`fetch('/api/conversations').then(() => false, () => true)`);
-    if (!apiRejected) throw Error('Uma requisição da API recebeu resposta sem conexão.');
 """
 
 
 @pytest.mark.parametrize("customize", [False, True], ids=["default", "skin-updated"])
-def test_pwa_is_installable_and_only_caches_the_offline_page(pwa_panel, tmp_path, monkeypatch, customize):
+def test_pwa_is_installable_and_caches_only_offline_and_versioned_assets(pwa_panel, tmp_path, monkeypatch, customize):
     appearance = str(skin_assets(tmp_path, pwa_panel)) if customize else None
     browser, cookies = new_browser()
-    with panel(pwa_panel, tmp_path, monkeypatch) as (url, server):
+    with panel(pwa_panel, tmp_path, monkeypatch, proxied=True) as (url, server):
         sign_in(browser, url, server=server)
         substitutions = {
             "__PHP_SERVER_PID__": str(server.pid), "__SHIKIGAMI_NAME__": json.dumps(SHIKIGAMI),

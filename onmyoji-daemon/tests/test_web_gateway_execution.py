@@ -1709,6 +1709,9 @@ def test_web_catalogue_signals_loading_until_a_shared_refresh_finishes(web_gatew
         pending = service.refresh
         assert first["loading"] is True and first["available"] is False and first["models"] == []
         assert service.public() == first and service.refresh is pending
+        with pytest.raises(WebConversationError) as sending:
+            service.resolve_for(lambda resolve: resolve("probe", "medium"))
+        assert sending.value.code == "execution_options_loading"
     finally:
         release.set()
 
@@ -1786,10 +1789,12 @@ def test_web_catalogue_discards_an_inflight_snapshot_on_account_change(web_gatew
 
 
 @pytest.mark.parametrize("failure", ["invalid_page", "changed_process"])
-def test_web_catalogue_does_not_publish_partial_pages_after_refresh_failure(web_gateway, failure):
+def test_web_catalogue_does_not_publish_partial_pages_after_refresh_failure(web_gateway, failure, monkeypatch):
     gateway, app = web_gateway
+    monkeypatch.setattr(gateway, "app_server", app)
     service = _ExecutionOptions(gateway)
-    assert service.public()["available"] is True
+    original = service.public()["models"]
+    assert original
     request = app.request
 
     def failing_second_page(method, params, **kwargs):
@@ -1797,16 +1802,50 @@ def test_web_catalogue_does_not_publish_partial_pages_after_refresh_failure(web_
             if failure == "invalid_page":
                 return {"data": None}
             app.process_epoch = "restarted"
+        elif failure == "invalid_page":
+            return {"data": [{"model": "partial"}], "nextCursor": "next-page"}
         return request(method, params, **kwargs)
 
     app.request = failing_second_page
     result = service.public(refresh=True)
-    assert result["available"] is False
-    assert result["models"] == []
-    assert result == service.public()
-    with pytest.raises(WebConversationError) as unavailable:
-        service.resolve_for(lambda resolve: resolve("probe", "medium"))
-    assert unavailable.value.code == "execution_options_unavailable"
+    if failure == "invalid_page":
+        assert result["available"] is True and result["stale"] is True
+        assert result["models"] == original == service.public()["models"]
+        assert service.resolve_for(lambda resolve: resolve("probe", "medium")) == ("probe", "medium")
+        service.stale_until = 0
+        with pytest.raises(WebConversationError) as unavailable:
+            service.resolve_for(lambda resolve: resolve("probe", "medium"))
+        assert unavailable.value.code == "execution_options_unavailable"
+    else:
+        assert result["available"] is False and result["models"] == []
+        assert service.public()["available"] is True  # Uma nova consulta já usa o novo processo.
+
+
+def test_web_catalogue_refresh_serves_existing_choices_and_detects_removed_models(web_gateway, monkeypatch):
+    gateway, _ = web_gateway
+    service = _ExecutionOptions(gateway)
+    release, started = threading.Event(), threading.Event()
+
+    def models(**_kwargs):
+        started.set()
+        if not release.wait(5):
+            raise CodexProtocolError("A consulta do teste não foi liberada.")
+        return {"replacement": ((), "", [])}
+
+    assert service.public()["available"] is True
+    service.expires = 0
+    monkeypatch.setattr(gateway, "_execution_model_catalog", models)
+    try:
+        assert service.resolve_for(lambda resolve: resolve("alternate", "high")) == ("alternate", "high")
+        assert started.wait(2)
+        pending = service.refresh
+        assert service.public()["refreshing"] is True
+    finally:
+        release.set()
+    assert pending.wait(2)
+    with pytest.raises(WebConversationError) as removed:
+        service.resolve_for(lambda resolve: resolve("alternate", "high"))
+    assert removed.value.code == "invalid_execution_preferences"
 
 
 def test_web_uses_admitted_preferences_on_start_and_resume(web_gateway):

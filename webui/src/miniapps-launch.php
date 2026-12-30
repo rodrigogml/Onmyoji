@@ -5,7 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/skin.php';
 
 $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-$skin = skinLoad($root);
+$skin = skinPanelAssets($root, skinLoad($root));
 ?>
 <!doctype html>
 <html lang="pt-BR">
@@ -13,8 +13,8 @@ $skin = skinLoad($root);
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= $escape($title) ?></title>
-    <link rel="stylesheet" href="/assets/app.css">
-    <link rel="stylesheet" href="/assets/miniapps-catalog.css">
+    <link rel="stylesheet" href="<?= $escape(panelAssetUrl('assets/app.css')) ?>">
+    <link rel="stylesheet" href="<?= $escape(panelAssetUrl('assets/miniapps-catalog.css')) ?>">
     <?php if ($skin['custom']) : ?>
         <link rel="stylesheet" href="<?= $escape(skinAssetUrl($skin, 'skin-css')) ?>">
     <?php endif; ?>

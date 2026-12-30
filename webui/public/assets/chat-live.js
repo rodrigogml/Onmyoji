@@ -151,7 +151,7 @@ export function initializeChat(chat) {
         }
     }
 
-    async function request(path, body, method = body === undefined ? 'GET' : 'POST', { binaryResponse = false, signal, timeoutMs = 6000, priority } = {}) {
+    async function requestOnce(path, body, method, { binaryResponse = false, signal, timeoutMs = 6000, priority } = {}) {
         const binaryRequest = body instanceof Blob;
         const controller = signal ? null : new AbortController();
         const timeout = controller && setTimeout(() => controller.abort(), binaryResponse ? 300000 : timeoutMs);
@@ -177,6 +177,29 @@ export function initializeChat(chat) {
         }
     }
 
+    async function request(path, body, method = body === undefined ? 'GET' : 'POST', options) {
+        const resource = path.split('?', 1)[0];
+        const read = method === 'GET' && !options?.signal && !options?.binaryResponse
+            && (resource === '/api/conversations' || (/^\/api\/conversations\/[a-zA-Z0-9_-]{16,64}\/messages$/.test(resource)
+                && !/[?&](?:export|goal)=/.test(path)));
+        if (!read) {
+            const admission = method === 'POST' && (resource === '/api/conversations'
+                || (/^\/api\/conversations\/[a-zA-Z0-9_-]{16,64}\/messages$/.test(resource) && !/[?&]goal=/.test(path)));
+            const admissionTimeout = resource === '/api/conversations' ? 9500 : 16500;
+            return requestOnce(path, body, method, admission ? { timeoutMs: admissionTimeout, ...options } : options);
+        }
+        const readOptions = { timeoutMs: 9500, ...options };
+        const started = performance.now();
+        try {
+            return await requestOnce(path, body, method, readOptions);
+        } catch (error) {
+            // As atualizações periódicas já retomam leituras que ficaram presas até o limite.
+            if (![0, 502, 503, 504, 520, 521, 522, 523, 524].includes(error.status) || performance.now() - started >= 2500) throw error;
+            await new Promise(resolve => setTimeout(resolve, 240 + Math.random() * 160));
+            return requestOnce(path, body, method, readOptions);
+        }
+    }
+
     function gatewayUnavailable(error) {
         return error.status === 503 && (!error.code || error.code === 'service_unavailable');
     }
@@ -185,6 +208,9 @@ export function initializeChat(chat) {
         if (error.detail && /^(?:invalid_project|project_)/.test(error.code)) return error.detail;
         if (error.status === 401) return 'Sessão expirada. Entre novamente no painel.';
         if (error.status === 403) return 'Acesso recusado. Reabra a página para renovar a sessão.';
+        if (error.code === 'gateway_timeout') return 'O Gateway demorou para responder. Tente novamente.';
+        if (error.code === 'database_busy') return 'As conversas estão sendo atualizadas. Tente novamente em instantes.';
+        if (error.code === 'panel_timeout' || error.code === 'panel_busy') return 'O painel está demorando para responder. Tente novamente.';
         if (gatewayUnavailable(error)) return 'Gateway de Conversas indisponível. Confira o estado em Daemon → Serviços internos.';
         return 'Não foi possível concluir a operação. Tente novamente.';
     }
@@ -2205,12 +2231,12 @@ export function initializeChat(chat) {
             return;
         }
         let failure = 'Envio sem confirmação. Para tentar o mesmo envio, mantenha o rascunho.';
-        if (error.code === 'invalid_execution_preferences') failure = 'Revise o modelo e o esforço em Opções da conversa.';
+        const executionFailure = executionPreferenceMessage(error);
+        if (executionFailure) failure = executionFailure;
         else if (error.code === 'planning_unavailable') {
             planningAvailable = false;
             failure = 'Modo de planejamento indisponível no Codex. O rascunho foi preservado.';
         }
-        else if (error.code === 'execution_options_unavailable') failure = 'Catálogo de modelos indisponível. Tente novamente ou herde o padrão.';
         else if (error.code === 'attachment_too_large' || (error.status === 413 && error.attachmentName)) {
             failure = error.attachmentName ? `“${error.attachmentName}” excede o limite de tamanho.` : 'Os anexos excedem o limite de tamanho.';
         } else if (error.code === 'attachment_quota_exceeded') failure = 'O limite de arquivos preparados foi atingido. Remova anexos ou aguarde antes de tentar novamente.';
@@ -2228,8 +2254,18 @@ export function initializeChat(chat) {
         else if (error.status === 400 || error.status === 413) failure = 'A mensagem foi recusada. Revise o conteúdo e tente novamente.';
         else if (error.status === 429) failure = 'A fila está cheia. Aguarde antes de tentar novamente.';
         else if (gatewayUnavailable(error)) failure = 'Gateway de Conversas indisponível. Tente enviar novamente sem editar o rascunho.';
+        else if (error.status === 504) failure = 'Envio sem confirmação. Para tentar novamente, mantenha o rascunho.';
         else if (error.status === 401 || error.status === 403) failure = connectionMessage(error);
         report(failure);
+    }
+
+    function executionPreferenceMessage(error) {
+        switch (error.code) {
+            case 'execution_options_loading': return 'Carregando modelos. O rascunho foi preservado. Tente enviar novamente em instantes.';
+            case 'execution_options_unavailable': return 'Catálogo de modelos indisponível. Tente novamente ou herde o padrão.';
+            case 'invalid_execution_preferences': return 'Revise o modelo e o esforço em Opções da conversa.';
+            default: return '';
+        }
     }
 
     function sendBlockReason(thread, text) {
@@ -2281,8 +2317,8 @@ export function initializeChat(chat) {
                 thread = await createConversation(thread);
             } catch (error) {
                 thread.sending = false;
-                const message = error.status === 401 || error.status === 403 ? connectionMessage(error)
-                    : 'Não foi possível confirmar a criação da conversa. Tente enviar novamente.';
+                const message = executionPreferenceMessage(error) || ([401, 403].includes(error.status) ? connectionMessage(error)
+                    : 'Não foi possível confirmar a criação da conversa. Tente enviar novamente.');
                 setSendFeedback(thread, message, 'send', 'error', sendRetry(thread));
                 syncControls();
                 return;

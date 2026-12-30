@@ -24,6 +24,7 @@ from ..tasks import TasksError
 from ..tasks.service import TasksService
 from ..tasks.web import TASK_PATH, dispatch as dispatch_tasks
 from ..state_layout import codex_home
+from ..web_request import conversation_operation, log_web_request
 from ..config_publication import write_instance_text
 from .account_login import WebCodexLogin
 from .attachments import IO_CHUNK, RASTER_FORMATS, WebAttachmentFiles, attachment_media_type, image_thumbnail
@@ -64,6 +65,7 @@ CODEX_SETTINGS_PATH = "/api/codex/settings"
 EXECUTION_SETTINGS_PATH = "/api/conversations/execution-settings"
 _OPTIONS_WAIT = 0.9
 _OPTIONS_TTL = 30
+_OPTIONS_STALE_TTL = 300
 _OPTIONS_FAILURE_TTL = 4
 IDENTIFIER = r"[A-Za-z0-9_-]{16,64}"
 MEMORY_SESSIONS_PATH = "/api/conversations/memory-sessions"
@@ -85,7 +87,8 @@ ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict"
                 "unsupported_image": 415, "unsupported_audio": 415, "transcription_empty": 400,
                 "fork_unavailable": 409, "steer_unavailable": 409, "voice_unavailable": 409, "queue_limit": 400,
                 "resume_unavailable": 409, "resume_in_progress": 409, "resume_superseded": 409, "resume_history_unavailable": 503,
-                "capacity_exceeded": 429, "invalid_execution_preferences": 400, "execution_options_unavailable": 503}
+                "capacity_exceeded": 429, "invalid_execution_preferences": 400,
+                "execution_options_loading": 503, "execution_options_unavailable": 503}
 RESET_ERROR_STATUS = {
     "reset_selection_stale": 409, "reset_not_eligible": 409, "reset_credit_unavailable": 409, "reset_busy": 409,
     "reset_unsupported": 503, "reset_unavailable": 503, "reset_failed": 503, "reset_uncertain": 503,
@@ -149,6 +152,9 @@ class _ExecutionOptions:
         self.lock = threading.Lock()
         self.refresh = None
         self.expires = 0.0
+        self.stale_until = 0.0
+        self.retry_at = 0.0
+        self.attempt_epoch = None
         self.catalogue = None
         self.epoch = None
         self.revision = 0
@@ -158,14 +164,17 @@ class _ExecutionOptions:
         with self.lock:
             self.revision += 1
             self.expires = 0.0
+            self.stale_until = 0.0
+            self.retry_at = 0.0
             self.catalogue = None
 
     def _process_epoch(self):
         client = self.gateway.app_server
         return client.process_epoch if client is not None and client.running() else None
 
-    def _current(self):
-        return self.refresh is None and time.monotonic() < self.expires and self._process_epoch() == self.epoch
+    def _usable(self):
+        return (self.catalogue is not None and time.monotonic() < self.stale_until
+                and self._process_epoch() == self.epoch)
 
     def _load(self, done, revision, initial_epoch):
         catalogue = None
@@ -178,35 +187,46 @@ class _ExecutionOptions:
             with self.lock:
                 epoch = self._process_epoch()
                 if revision == self.revision and initial_epoch in (None, epoch):
-                    self.catalogue = catalogue if epoch is not None or self.gateway.app_server is None else None
-                    self.epoch = epoch
-                    self.expires = time.monotonic() + (_OPTIONS_TTL if self.catalogue is not None else _OPTIONS_FAILURE_TTL)
+                    now = time.monotonic()
+                    self.attempt_epoch = epoch
+                    if catalogue is not None and (epoch is not None or self.gateway.app_server is None):
+                        self.catalogue = catalogue
+                        self.epoch = epoch
+                        self.expires = now + _OPTIONS_TTL
+                        self.stale_until = now + _OPTIONS_STALE_TTL
+                        self.retry_at = 0.0
+                    else:
+                        self.retry_at = now + _OPTIONS_FAILURE_TTL
                 self.refresh = None
                 done.set()
 
     def _get(self, *, fetch, force=False):
         with self.lock:
-            if not force and self._current():
+            usable = self._usable()
+            now = time.monotonic()
+            if not force and usable and now < self.expires and self.retry_at == 0:
                 return self.catalogue
             if not fetch or self.gateway.stop_event.is_set():
                 return None
-            if self.refresh is None:
-                self.catalogue = None
-                self.expires = 0.0
+            epoch = self._process_epoch()
+            if self.refresh is None and (force or now >= self.retry_at or epoch != self.attempt_epoch):
                 self.refresh = threading.Event()
-                args = (self.refresh, self.revision, self._process_epoch())
+                args = (self.refresh, self.revision, epoch)
                 threading.Thread(target=self._load, args=args, daemon=True, name="web-execution-options").start()
+            if usable and not force:
+                return self.catalogue
             done = self.refresh
-        done.wait(_OPTIONS_WAIT)  # Uma inicialização a frio pode continuar após responder ao PHP.
+        if done is not None:
+            done.wait(_OPTIONS_WAIT)  # A consulta pode continuar sem manter o PHP ocupado.
         with self.lock:
-            return self.catalogue if self._current() else None
+            return self.catalogue if self._usable() else None
 
     def public(self, *, refresh=False):
         self._get(fetch=True, force=refresh)
         with self.lock:
-            current = self._current()
-            catalogue = self.catalogue if current else None
-            loading = not current and not self.gateway.stop_event.is_set()
+            catalogue = self.catalogue if self._usable() else None
+            refreshing = self.refresh is not None and not self.gateway.stop_event.is_set()
+            stale = catalogue is not None and (time.monotonic() >= self.expires or self.retry_at > 0)
         settings = self.gateway.settings
         result = {
             "editable": True, "available": catalogue is not None,
@@ -216,8 +236,10 @@ class _ExecutionOptions:
                         "service_tiers": tiers}
                        for model, (efforts, default, tiers) in (catalogue or {}).items()],
         }
-        if loading:
+        if refreshing and catalogue is None:
             result["loading"] = True
+        if catalogue is not None and (refreshing or stale):
+            result["refreshing" if refreshing else "stale"] = True
         return result
 
     def _resolver(self, catalogue, *, may_fetch, defaults=None, validate_defaults=False):
@@ -231,10 +253,13 @@ class _ExecutionOptions:
             if model is None and reasoning_effort is None and speed in ("", "default") and not validate_defaults:
                 return default_model, default_effort, speed
             with self.lock:
-                current = catalogue is not None and catalogue is self.catalogue and self._current()
+                current = catalogue is not None and catalogue is self.catalogue and self._usable()
+                loading = self.refresh is not None and not self.gateway.stop_event.is_set()
             if not current:
                 if may_fetch:
                     raise _CatalogueRequired
+                if loading:
+                    raise WebConversationError("execution_options_loading", "O catálogo de modelos está carregando.")
                 raise WebConversationError("execution_options_unavailable", "O catálogo de execução está indisponível.")
             selected = model if model is not None else default_model
             if model is None and validate_defaults and selected not in catalogue:
@@ -334,6 +359,7 @@ class _LocalServer(ThreadingHTTPServer):
 
 class _Handler(BaseHTTPRequestHandler):
     timeout = 4
+    trace = None
 
     def log_message(self, _format, *_args):
         pass
@@ -345,6 +371,12 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=UTF-8")
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
+        if self.trace is not None:
+            request_id, operation, started = self.trace
+            elapsed = round((time.monotonic() - started) * 1000)
+            self.send_header("Server-Timing", f"gateway;dur={elapsed}")
+            log_web_request("gateway", request_id, operation, status, elapsed,
+                            reason=body.get("error", {}).get("code", "") if status >= 500 else "")
         if allow is not None:
             self.send_header("Allow", allow)
         for name, value in (headers or {}).items():
@@ -1090,6 +1122,11 @@ class _Handler(BaseHTTPRequestHandler):
                 or len(principals) != 1 or not re.fullmatch(r"[a-f0-9]{64}", principals[0])):
             self._error(401, "unauthorized")
             return
+        request_ids = self.headers.get_all("X-Onmyoji-Request-Id", [])
+        if len(request_ids) == 1 and re.fullmatch(r"[a-f0-9]{24}", request_ids[0]):
+            operation = conversation_operation(self.command, self.path)
+            if operation:
+                self.trace = (request_ids[0], operation, time.monotonic())
         if self.server.gateway.stop_event.is_set():
             self._error(503, "service_unavailable")
             return
@@ -1183,6 +1220,10 @@ class _Handler(BaseHTTPRequestHandler):
             status, result = 413, {"error": {"code": "request_too_large"}}
         except (ValueError, RecursionError):
             status, result = 400, {"error": {"code": "invalid_request"}}
+        except sqlite3.Error as error:
+            database_code = getattr(error, "sqlite_errorcode", 0) & 0xff
+            code = "database_busy" if database_code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED} else "database_error"
+            status, result = 503, {"error": {"code": code if self.trace is not None else "service_unavailable"}}
         except Exception:
             status, result = 503, {"error": {"code": "service_unavailable"}}
         self._reply(status, result)

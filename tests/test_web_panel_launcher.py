@@ -13,6 +13,7 @@ import threading
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -183,6 +184,48 @@ def test_loopback_server_rejects_non_local_hosts_and_unlisted_public_files(panel
         assert _request(port, "/setup.php")[0] == 404
         assert _request(port, "/index.php/extra")[0] == 404
         assert _request(port, "/assets/app.css")[0:2] == (200, b"body {}")
+
+
+def test_versioned_static_assets_are_served_with_php_unavailable(panel_root):
+    directory = panel_root / "state/web-ui/public-skin"
+    directory.mkdir(parents=True)
+    styles = b":root { color: red; }"
+    digest = sha256(styles).hexdigest()
+    brand_path = f"/assets/brand/{digest}.css"
+    (directory / f"{digest}.css").write_bytes(styles)
+    app_revision = sha256(b"body {}").hexdigest()[:16]
+    app_path = f"/assets/app.css?v={app_revision}"
+
+    with start._TlsProxy(("127.0.0.1", 0), None, 0, "fixture") as proxy:
+        worker = threading.Thread(target=proxy.serve_forever, daemon=True)
+        worker.start()
+        port = proxy.server_address[1]
+        try:
+            for path, body, revision in ((brand_path, styles, digest), (app_path, b"body {}", app_revision)):
+                status, data, headers = _request(port, path)
+                headers = dict(headers)
+                assert (status, data) == (200, body) and "immutable" in headers["Cache-Control"]
+                assert headers["X-Onmyoji-Asset-Revision"] == revision
+                assert _request(port, path, method="HEAD")[:2] == (200, b"")
+                assert _request(port, path, headers={"If-None-Match": headers["ETag"]})[:2] == (304, b"")
+            _, _, stale = _request(port, "/assets/app.css?v=" + "0" * 16)
+            assert dict(stale)["CDN-Cache-Control"] == "no-store"
+            assert "X-Onmyoji-Asset-Revision" not in dict(stale)
+            (directory / f"{digest}.css").write_bytes(b"changed")
+            assert _request(port, brand_path)[0] == 404
+            assert _request(port, app_path, method="POST")[0] == 405
+            for _ in range(start.PANEL_PHP_CONNECTIONS):
+                assert proxy.php_slots.acquire(blocking=False)
+            try:
+                status, body, _ = _request(port, "/api/conversations")
+                assert status == 503 and json.loads(body) == {"error": {"code": "panel_busy"}}
+                assert _request(port, app_path)[:2] == (200, b"body {}")
+            finally:
+                for _ in range(start.PANEL_PHP_CONNECTIONS):
+                    proxy.php_slots.release()
+        finally:
+            proxy.shutdown()
+            worker.join(timeout=5)
 
 
 def test_tls_proxy_isolates_identity_blocks_direct_backend_and_preserves_forms(panel_root):
