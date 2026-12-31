@@ -1507,7 +1507,8 @@ class Gateway(TelegramLogin, NotificationIngress, TelegramExecution, TelegramCha
                         delegated and not runtime.known_thread(previous)):
                     self._unload_web_thread(client, previous)
                 self._prepare_web_goal_mode(client, conversation, generation, previous, goal_options is not None)
-                resumed = client.request("thread/resume", {"threadId": previous, **params})
+                # O Gateway usa os metadados da retomada. O histórico inteiro pode exceder o limite do transporte.
+                resumed = client.request("thread/resume", {"threadId": previous, **params, "excludeTurns": True})
                 if verify_context:
                     self._check_web_thread_workspace(resumed, workspace)
             except CodexProtocolError as error:

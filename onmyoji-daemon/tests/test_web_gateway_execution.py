@@ -2238,6 +2238,46 @@ def stage_upload(gateway, owner, conversation, name, contents):
     return metadata["id"], prepared.path
 
 
+def test_web_resumes_long_conversation_before_sending_image_and_voice(web_gateway, monkeypatch):
+    gateway, app = web_gateway
+    owner = "9" * 64
+    conversation = gateway.store.web_create(owner, "Conversa longa")["id"]
+    destination = "web:" + conversation
+    gateway.store.web_submit(owner, conversation, "a" * 16, "Mensagem anterior")
+    gateway._wake_worker(destination)
+    wait_idle(gateway)
+
+    request = app.request
+
+    def resume_large_history(method, params, **kwargs):
+        if method == "thread/resume" and not params.get("excludeTurns"):
+            raise CodexProtocolError("O histórico excedeu o limite do transporte.", kind="transport_lost", method=method)
+        return request(method, params, **kwargs)
+
+    monkeypatch.setattr(app, "request", resume_large_history)
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
+    image, _ = stage_upload(gateway, owner, conversation, "imagem.png", png)
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as writer:
+        writer.setparams((1, 2, 8000, 0, "NONE", ""))
+        writer.writeframes(bytes(320))
+    voice, _ = stage_upload(gateway, owner, conversation, "mensagem.wav", audio.getvalue())
+    receipt = gateway.store.web_submit(owner, conversation, "b" * 16, "Confira os anexos",
+                                       attachment_ids=[image, voice], voice_note_ids=[voice])
+    gateway._wake_worker(destination)
+    wait_idle(gateway)
+
+    assert gateway.store.web_message(owner, conversation, receipt["id"])["state"] == "completed"
+    assert [method for method, _ in app.calls] == ["thread/start", "turn/start", "thread/resume", "turn/start"]
+    first, resumed, sent = (params for _, params in app.calls[1:])
+    assert first["threadId"] == resumed["threadId"] == sent["threadId"]
+    text_input, image_input, image_metadata, voice_metadata = sent["input"]
+    assert text_input["text"] == "Confira os anexos"
+    assert image_input["type"] == "localImage"
+    assert json.loads(image_metadata["text"])["web_attachment"]["id"] == image
+    assert json.loads(voice_metadata["text"])["web_voice_note"]["id"] == voice
+
+
 def test_web_submits_and_returns_fifty_attachments_in_one_turn(web_gateway):
     gateway, app = web_gateway
     gateway.settings = replace(gateway.settings, web_files=replace(
