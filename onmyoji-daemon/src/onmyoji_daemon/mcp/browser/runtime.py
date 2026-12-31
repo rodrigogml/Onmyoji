@@ -20,6 +20,7 @@ from ..credentials.keepass import CredentialError
 from ..credentials.profile_lock import vault_catalog_revision
 from .configuration import BrowserError, origin, public_url
 from .dependencies import BrowserDependencies
+from .navigation import BrowserNavigation
 from .network import BrowserProxy
 
 
@@ -111,10 +112,13 @@ class BrowserSession:
     sequence: int = 0
     redact: list[str] = field(default_factory=list, repr=False)
     targets: dict = field(default_factory=dict)
+    navigation: BrowserNavigation | None = None
 
     def clear_control(self) -> None:
         self.control = None
         self.suspended = False
+        if self.navigation:
+            self.navigation.discard_find()
 
     def expire_viewers(self, now: float) -> None:
         self.viewers = {key: expiry for key, expiry in self.viewers.items() if expiry > now}
@@ -691,9 +695,9 @@ class BrowserRuntime:
             check()
             if session.private and action != "close":
                 return {"status": "authentication_in_progress", "activity": "active"}
-            return await self._view_operation(session, action, payload)
+            return await self._view_operation(session, action, payload, check)
 
-    async def _view_operation(self, session, action: str, payload: dict) -> dict:
+    async def _view_operation(self, session, action: str, payload: dict, check) -> dict:
         identifier = payload["viewer"]
         if action == "close":
             session.viewers.pop(identifier, None)
@@ -706,6 +710,8 @@ class BrowserRuntime:
         session.expire_viewers(now)
         session.viewers[identifier] = now + VIEWER_LEASE_SECONDS
         session.last_used = now
+        controlling = session.control == identifier
+        details = {}
         if action in ("take", "release"):
             if session.control not in (None, identifier):
                 raise BrowserError("viewer_busy", 409)
@@ -714,13 +720,26 @@ class BrowserRuntime:
                 session.suspended = True
             else:
                 session.clear_control()
-        elif action in ("input", "pick"):
-            if session.control != identifier:
+        elif action in ("input", "pick", "navigate", "find"):
+            if not controlling:
                 raise BrowserError("viewer_not_controlling", 409)
             session.targets.clear()
             if action == "pick":
                 return await self._pick(session, payload)
-            await self._input(session, payload)
+            if action == "input":
+                await self._input(session, payload)
+            else:
+                try:
+                    navigation = await self._navigation(session)
+                    if action == "navigate":
+                        await navigation.navigate(payload, session.proxy.origins, check)
+                    else:
+                        details["find"] = await navigation.find(payload)
+                except BrowserError:
+                    raise
+                except Exception:
+                    code = "find_unavailable" if action == "find" else "navigation_failed"
+                    raise BrowserError(code, 503) from None
         elif session.redact:
             # A transmissão contínua do Chrome não oferece máscaras de DOM.
             image = await self._masked_image(session, quality=55)
@@ -744,10 +763,24 @@ class BrowserRuntime:
             except Exception:
                 await session.stop_cast()
                 raise BrowserError("browser_capture_failed", 503) from None
-        return {"status": "paused" if session.suspended else "ready", "controlling": session.control == identifier,
+        controlling = session.control == identifier
+        if payload.get("navigation") or action == "navigate":
+            try:
+                navigation = await self._navigation(session)
+                details["navigation"] = await navigation.snapshot(session.proxy.origins, session.redact, history=controlling)
+            except Exception:
+                details["navigation"] = {"error": "navigation_unavailable"}
+        return {"status": "paused" if session.suspended else "ready", "controlling": controlling,
                 "control_taken": session.control is not None, "activity": session.activity(now),
                 "sequence": session.sequence, "origin": public_url(session.page.url),
-                "frame": session.latest if action == "frame" and payload.get("after") != session.sequence else None}
+                "frame": session.latest if action == "frame" and payload.get("after") != session.sequence else None,
+                **details}
+
+    @staticmethod
+    async def _navigation(session):
+        if session.navigation is None:
+            session.navigation = await BrowserNavigation.open(session.page)
+        return session.navigation
 
     @staticmethod
     async def _input(session, payload):

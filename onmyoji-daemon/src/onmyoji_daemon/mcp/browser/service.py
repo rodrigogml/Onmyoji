@@ -560,8 +560,25 @@ def validate_view(value: dict, *, preview: bool = False):
     fields = value.keys() - {"action", "viewer"}
     if action in ("close", "take", "release") and not fields:
         return
-    if action == "frame" and (not fields or fields == {"after"} and type(value["after"]) is int and value["after"] >= 0):
-        return
+    if action == "frame":
+        extra = fields - {"after"}
+        after = value.get("after", 0)
+        if (not extra or not preview and extra == {"navigation"} and value["navigation"] is True) and type(after) is int and after >= 0:
+            return
+    if action == "navigate" and not preview:
+        command = value.get("command")
+        if command in ("back", "forward", "reload", "stop") and fields == {"command"}:
+            return
+        if command == "go" and fields == {"command", "url"}:
+            origin(value["url"])
+            return
+        if command == "history" and fields == {"command", "entry"} and type(value["entry"]) is int and value["entry"] >= 0:
+            return
+    if action == "find" and not preview:
+        if fields == {"command"} and value["command"] in ("next", "previous", "clear"):
+            return
+        if fields == {"query"} and isinstance(value["query"], str) and 0 < len(value["query"]) <= 256:
+            return
     if action == "pick" and preview and fields == {"x", "y"}:
         if all(type(value[key]) in (int, float) and 0 <= value[key] <= 1 for key in ("x", "y")):
             return

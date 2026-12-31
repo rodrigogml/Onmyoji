@@ -31,6 +31,8 @@ Campos de senha e de código de uso único identificados pelo navegador são mas
 - Fechar a última visualização interrompe a captura de imagem. Enquanto a sessão do navegador estiver ativa, **Ver navegador** retoma a captura da mesma aba.
 - O globo da conversa usa a cor de atenção do tema quando a navegação está pausada, verde quando o agente está usando o navegador e a cor padrão quando ocioso.
 - **PiP** mantém a captura ao vivo em um painel compacto dentro da conversa. No computador, arraste o painel pela barra superior. No celular, ajuste a altura pela alça inferior. Ao voltar à conversa, o painel compacto reaparece em modo de observação.
+- A barra da aba acompanha o endereço atual. Em controle manual, digite ou cole um endereço e escolha **Ir**, ou use **Voltar**, **Avançar** e **Recarregar**. Durante o carregamento, **Parar** interrompe a navegação. As origens autorizadas do portal continuam valendo.
+- **Histórico recente** abre as páginas anteriores e seguintes da aba. Também é possível abrir a lista mantendo uma das setas pressionada. **Copiar endereço** copia a versão exibida, com parâmetros, fragmentos e trechos identificados como sensíveis ocultados. **Buscar na página** destaca ocorrências no documento principal. No **PiP**, abra esses controles em **Navegação**.
 - Uma conversa por vez usa cada perfil persistente. Se outra conversa precisar do mesmo perfil, ela recebe o estado de sessão ocupada. Encerrar a sessão da WebUI ou deixá-la ociosa libera o navegador após o prazo de inatividade.
 - Ao salvar alterações ou desativar o navegador, o Gateway invalida os vínculos de transporte e encerra as sessões abertas. O catálogo do Codex é atualizado quando a conversa retoma a execução.
 

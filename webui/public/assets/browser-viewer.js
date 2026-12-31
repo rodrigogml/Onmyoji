@@ -1,5 +1,6 @@
 import { bindBrowserViewGestures } from './browser-view-gestures.js';
 import { bindBrowserCompact } from './browser-view-compact.js';
+import { bindBrowserNavigation } from './browser-navigation.js';
 
 const messages = {
     approval_denied: 'Login recusado.',
@@ -32,10 +33,15 @@ const messages = {
     invalid_step: 'Configure os campos, destinos e botões de todas as etapas.',
     invalid_target: 'Selecione um elemento visível na página.',
     invalid_url: 'Informe um endereço válido.',
+    find_unavailable: 'A busca nesta página está indisponível.',
     login_destination_denied: 'A origem ou o destino do formulário diverge do cadastro do portal.',
     login_field_missing: 'Um campo cadastrado de autenticação não foi encontrado.',
     login_unconfirmed: 'O portal não confirmou o login. Confira o fluxo cadastrado.',
     navigation_failed: 'O portal não respondeu à navegação.',
+    navigation_busy: 'Aguarde ou pare o carregamento da página.',
+    navigation_entry_missing: 'Essa página saiu do histórico da aba.',
+    navigation_origin_denied: 'Este endereço está fora das origens autorizadas para o portal.',
+    navigation_unavailable: 'Os controles de navegação estão indisponíveis.',
     paused: 'A navegação do agente está pausada.',
     preview_changed: 'Feche a prévia anterior e abra uma nova com a configuração atual.',
     ready: 'Aba disponível.',
@@ -86,6 +92,7 @@ export function bindBrowserViewer(dialog) {
     let sendingWheel = false;
     const canScroll = () => controlling && !changingControl && !image.hidden && image.naturalWidth > 0 && !state?.picking?.();
     const gestures = bindBrowserViewGestures(surface, image, { tap: clickPage, canScroll, scroll: touchScroll });
+    const navigation = bindBrowserNavigation(dialog, enqueue, browserMessage);
 
     function canType() {
         return controlling && !image.hidden && !state?.picking?.();
@@ -121,6 +128,7 @@ export function bindBrowserViewer(dialog) {
             else dialog.showModal();
         }
         state?.modeChanged?.(mode);
+        navigation?.mode(floating);
         fitViewport();
     }
 
@@ -162,6 +170,7 @@ export function bindBrowserViewer(dialog) {
             clearImage();
             sequence = undefined;
             controlling = false;
+            navigation?.reset();
         }
         if (result.frame) {
             clearImage();
@@ -181,6 +190,7 @@ export function bindBrowserViewer(dialog) {
             toggle.textContent = canRelease ? 'Devolver ao agente' : 'Assumir controle';
             toggle.disabled = changingControl || ownedElsewhere || !['ready', 'paused'].includes(result.status);
         }
+        navigation?.sync(result.navigation, controlling);
         syncControls();
     }
 
@@ -192,7 +202,10 @@ export function bindBrowserViewer(dialog) {
         }
         const controlAtRequest = controlChange;
         try {
-            frameRequest = current.send({ action: 'frame', ...(sequence === undefined ? {} : { after: sequence }) });
+            frameRequest = current.send({
+                action: 'frame', ...(navigation ? { navigation: true } : {}),
+                ...(sequence === undefined ? {} : { after: sequence }),
+            });
             const reply = await frameRequest;
             if (current === state && dialog.open && controlAtRequest === controlChange && !changingControl) display(reply, true);
         } catch (error) {
@@ -202,6 +215,7 @@ export function bindBrowserViewer(dialog) {
                 controlling = false;
                 status.textContent = browserMessage(error.code);
                 if (toggle) toggle.disabled = true;
+                navigation?.reset();
                 syncControls();
             }
         } finally {
@@ -231,14 +245,17 @@ export function bindBrowserViewer(dialog) {
                     ['authentication_in_progress', 'browser_not_open'].includes(reply.status)) {
                     display(reply);
                 }
+                return reply;
             } catch (error) {
                 if (current !== state) return;
                 finishControlChange();
                 if (error.code === 'viewer_not_controlling') {
                     controlling = false;
+                    navigation?.sync(undefined, false);
                     syncControls();
                 }
                 status.textContent = browserMessage(error.code);
+                if (value.action === 'navigate' || value.action === 'find') navigation?.error(error.code);
             }
         });
         return pendingInput;
@@ -409,6 +426,8 @@ export function bindBrowserViewer(dialog) {
         if (!typing.hidden) {
             setKeyboard(false);
             keyboard.focus({ preventScroll: true });
+        } else if (navigation?.dismiss()) {
+            return;
         } else if (dialog.classList.contains('browser-dialog-expanded')) {
             setMode('normal');
         } else stop(true);
@@ -431,6 +450,7 @@ export function bindBrowserViewer(dialog) {
         clearTimeout(timer);
         viewportListeners?.abort();
         clearImage();
+        navigation?.reset();
         controlling = false;
         canRelease = false;
         changingControl = false;

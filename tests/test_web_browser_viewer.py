@@ -1,5 +1,6 @@
 """Exercita o controle por toque, a digitação e a área visível do navegador remoto."""
 
+import asyncio
 from base64 import b64decode, b64encode
 from contextlib import closing
 from io import BytesIO
@@ -16,6 +17,161 @@ from onmyoji_daemon.web_conversations.service import start_web_conversations
 from tests.test_web_conversations_http import gateway_for, panel, request
 from tests.web_admin_http import create_admin, csrf_from, new_browser, sign_in
 from tests.web_chromium import run_browser_check
+
+
+NAVIGATION_SCENARIO = r"""
+    await command('Emulation.setDeviceMetricsOverride', {width, height:844, deviceScaleFactor:1, mobile:width < 820});
+    if (width < 820) await command('Emulation.setTouchEmulationEnabled', {enabled:true});
+    await command('Page.enable');
+    await command('Page.addScriptToEvaluateOnNewDocument', {source:`
+        Object.defineProperty(navigator, 'clipboard', {value:{writeText:async text => { window.copiedAddress = text; }}});
+    `});
+    await command('Page.navigate', {url:base + '/?section=conversas'});
+    const select = `document.querySelector('[data-chat-thread="${target}"]')`;
+    await waitFor(select, 'A conversa não apareceu.');
+    await evaluate(select + '.click()');
+    const open = 'document.querySelector("[data-chat-browser-open]")';
+    await waitFor(`!${open}?.hidden && ${open}`, 'O botão do navegador não apareceu.');
+    await evaluate(open + '.click()');
+    const dialog = 'document.querySelector("[data-chat-browser-dialog]")';
+    const take = `${dialog}.querySelector('[data-browser-view-take]')`;
+    const nav = name => `${dialog}.querySelector('[data-browser-nav="${name}"]')`;
+    const bar = 'document.getElementById("chat-browser-navigation")';
+    const field = `${bar}.querySelector('[name="address"]')`;
+    const find = 'document.getElementById("chat-browser-find")';
+    const finder = `${find}.querySelector('[name="query"]')`;
+    const count = `${find}.querySelector('output')`;
+    const feedback = `${bar}.querySelector('[data-browser-nav-feedback]')`;
+    const navigationState = (url, extra = '') => waitFor(
+        `${field}.value === ${JSON.stringify(url)} && ${nav('reload')}.title === 'Recarregar' ${extra}`,
+        'A barra não refletiu o endereço ou o fim do carregamento.');
+    const click = name => evaluate(nav(name) + '.click()');
+    const enter = (element, value) => evaluate(`(() => {
+        const input = ${element};
+        input.value = ${JSON.stringify(value)};
+        input.dispatchEvent(new Event('input', {bubbles:true}));
+        input.form.requestSubmit();
+    })()`);
+    await waitFor(`${field}.value === ${JSON.stringify(site + '/inicio')} && ${field}.readOnly`,
+        'O endereço da aba em observação não apareceu.');
+    await evaluate(take + '.click()');
+    await navigationState(site + '/inicio', `&& !${field}.readOnly && ${nav('back')}.disabled`);
+    await enter(field, site + '/redireciona');
+    await navigationState(site + '/agenda', `&& !${nav('back')}.disabled`);
+    await click('copy');
+    await waitFor(`window.copiedAddress === ${JSON.stringify(site + '/agenda')}`, 'A cópia não usou o endereço sanitizado.');
+    await click('back');
+    await navigationState(site + '/inicio', `&& !${nav('forward')}.disabled`);
+    await click('forward');
+    await navigationState(site + '/agenda');
+    await click('reload');
+    await waitFor(`${nav('reload')}.title === 'Parar carregamento'`, 'Recarregar não iniciou um novo carregamento.');
+    await navigationState(site + '/agenda', `&& !${nav('search')}.disabled`);
+    await click('search');
+    await enter(finder, 'Roteiro.+');
+    await waitFor(`${count}.textContent === '1/2'`, 'A busca literal não encontrou os dois textos visíveis.');
+    await waitFor(`(() => {
+        const image = ${dialog}.querySelector('[data-browser-view-image]');
+        if (!image.complete || !image.naturalWidth) return false;
+        const canvas = document.createElement('canvas');
+        canvas.width = 160;
+        canvas.height = 100;
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0);
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        for (let i = 0; i < pixels.length; i += 4) {
+            if (pixels[i] > 230 && pixels[i+1] > 130 && pixels[i+1] < 180 && pixels[i+2] < 100) return true;
+        }
+        return false;
+    })()`, 'O destaque da busca não apareceu na captura remota.');
+    await click('next');
+    await waitFor(`${count}.textContent === '2/2'`, 'A busca não avançou.');
+    await click('previous');
+    await waitFor(`${count}.textContent === '1/2'`, 'A busca não voltou.');
+    await click('end-search');
+    await enter(field, site + '/lenta');
+    await waitFor(`${nav('reload')}.title === 'Parar carregamento'`, 'O botão não passou a interromper o carregamento.');
+    await click('reload');
+    await navigationState(site + '/agenda');
+    await enter(field, 'https://fora.example.test/pagina');
+    await waitFor(`${feedback}.textContent.includes('origens autorizadas')`, 'O painel não rejeitou a origem fora do portal.');
+    const back = await evaluate(nav('back') + '.getBoundingClientRect().toJSON()');
+    const point = {x:Math.round(back.x+back.width/2), y:Math.round(back.y+back.height/2)};
+    if (width < 820) {
+        await command('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]});
+    } else {
+        await command('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', clickCount:1, ...point});
+    }
+    await waitFor("!document.getElementById('chat-browser-history').hidden", 'O histórico não abriu ao segurar Voltar.');
+    if (width < 820) {
+        await command('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+    } else {
+        await command('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', clickCount:1, ...point});
+    }
+    await evaluate("document.getElementById('chat-browser-history').querySelector('button').click()");
+    await navigationState(site + '/inicio');
+    await evaluate(`${dialog}.querySelector('[data-browser-view-compact]').click()`);
+    await waitFor(`${bar}.hidden && !${dialog}.querySelector('[data-browser-nav-toggle]').hidden`, 'O PiP não recolheu a barra.');
+    await evaluate(`${dialog}.querySelector('[data-browser-nav-toggle]').click()`);
+    await waitFor(`!${bar}.hidden && !${field}.readOnly`, 'O PiP não reabriu a barra em controle manual.');
+    await evaluate(take + '.click()');
+    await waitFor(`${field}.readOnly && ${nav('forward')}.disabled`, 'Devolver o controle manteve comandos ativos.');
+"""
+
+
+@pytest.mark.parametrize("width", [390, 1200])
+def test_manual_navigation_uses_real_history_and_keeps_portal_boundaries(tmp_path, monkeypatch, width):
+    pytest.importorskip("playwright.async_api")
+    php = shutil.which("php")
+    if not php or chrome_executable() is None:
+        pytest.skip("PHP CLI e Chrome são necessários para o navegador remoto.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "web_planning_available", lambda: False)
+    configuration = gateway.browser.configuration
+    current = configuration.load()
+    configuration.save(current | {"enabled": True}, current)
+    site = "https://portal.example.test"
+    visited = []
+
+    intercept_policy = BrowserRuntime._route
+
+    async def intercept(route, origins):
+        url = route.request.url
+        if url == f"{site}/lenta":
+            await asyncio.sleep(8)
+        if not url.startswith(site + "/"):
+            await intercept_policy(route, origins)
+            return
+        if "/agenda?" in url:
+            await asyncio.sleep(0.45)
+        visited.append(url)
+        if url == f"{site}/redireciona":
+            await route.fulfill(status=302, headers={"Location": f"{site}/agenda?token=ficticio#privado"})
+        else:
+            await route.fulfill(status=200, content_type="text/html; charset=utf-8",
+                                headers={"Content-Security-Policy": "script-src 'none'; style-src 'none'"},
+                                body="<p>Roteiro.+</p><p>roteiro.+</p><p hidden>Roteiro.+</p>")
+
+    monkeypatch.setattr(BrowserRuntime, "_route", staticmethod(intercept))
+    runtime = gateway.browser.runtime
+    with closing(gateway.database), closing(start_web_conversations(gateway)):
+        target = gateway.store.web_create(owner, "Controles de navegação")["id"]
+        grant, _ = gateway.browser._effective("web:" + target, owner)
+        runtime.submit(runtime.navigate, grant.lane, ("portal", "fixture"), {"origins": [site]},
+                       site + "/inicio", lambda: None)
+        browser, cookies = new_browser()
+        with panel(php, tmp_path, monkeypatch) as (url, process):
+            csrf = csrf_from(sign_in(browser, url, server=process))
+            endpoint = f"/?browser-api=conversation&conversation={target}"
+            assert request(browser, url, endpoint, {"action": "navigate", "command": "reload",
+                           "viewer": "fixture-only-observing"}, csrf=csrf)[0] == 409
+            script = f"const target = {json.dumps(target)}, site = {json.dumps(site)}, width = {width};\n" + NAVIGATION_SCENARIO
+            run_browser_check(tmp_path, url, cookies, script)
+    assert visited.count(f"{site}/agenda?token=ficticio") >= 2
 
 
 VIEWER_SCENARIO = r"""

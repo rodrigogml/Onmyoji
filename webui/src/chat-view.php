@@ -12,6 +12,8 @@ $chatIcon = static function (string $name) use ($icon): string {
         'archive' => '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11h14V8m-10 4h6"/>',
         'unread' => '<path d="M20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h8m-9 2 8 5 4-2.5"/><circle cx="19" cy="6" r="2.5"/>',
         'restore' => '<path d="M4 11a8 8 0 1 1 2 6m-2-6V5m0 6h6"/>',
+        'reload' => '<path d="M20 11a8 8 0 1 0-2 6m2-6V5m0 6h-6"/>',
+        'history' => '<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>',
         'delete' => '<path d="M4 7h16m-13 0 1 13h8l1-13m-7-3h4m-4 6v7m4-7v7"/>',
         'paperclip' => '<path d="m9 13 6.5-6.5a2.8 2.8 0 0 1 4 4L11 19a4.5 4.5 0 0 1-6.4-6.4l8-8M8.5 14.5a1.5 1.5 0 1 0 2.1 2.1l6-6"/>',
         'microphone' => '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11.5v.5a6.5 6.5 0 0 0 13 0v-.5M12 18.5V22m-3 0h6"/>',
