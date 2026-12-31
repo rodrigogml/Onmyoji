@@ -378,6 +378,7 @@ export function bindChatAttachments(chat, {
     function saveRecording(thread, file, transcribe) {
         const [entry] = addFiles(thread, [file], [file]);
         if (transcribe && entry) void transcribeRecording(thread, entry.uploadId);
+        return Boolean(entry);
     }
 
     async function transcribeRecording(thread, id) {

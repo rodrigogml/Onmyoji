@@ -146,8 +146,22 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
         releaseCapture(capture);
         if (!capture.recorder || action === 'discard') {
             if (session === capture) setSession(null);
+            capture.resolveSend?.(false);
         }
         render();
+    }
+
+    function finishForSend(thread) {
+        const capture = session;
+        if (capture?.thread !== thread || capture.action !== 'attach') return false;
+        if (!capture.recorder) {
+            report(thread, 'Aguarde o acesso ao microfone para enviar a gravação.', 'warning');
+            return false;
+        }
+        return new Promise((resolve) => {
+            capture.resolveSend = resolve;
+            if (!capture.finishing) end(capture, 'attach');
+        });
     }
 
     function leave() {
@@ -217,17 +231,19 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
                 if (capture !== session) return;
                 const returnFocus = thread === getThread() && bar.contains(document.activeElement);
                 setSession(null);
+                let saved = false;
                 if (capture.action !== 'discard' && canAttach(thread)) {
                     if (capture.bytes) {
                         const now = new Date();
                         const day = now.toLocaleDateString('pt-BR').replaceAll('/', '-');
                         const time = now.toLocaleTimeString('pt-BR', { hour12: false }).replaceAll(':', '-');
                         const file = new File(capture.parts, `Voz ${day} ${time}.${format[1]}`, { type: recorder.mimeType });
-                        saveRecording(thread, file, capture.action === 'transcribe');
+                        saved = saveRecording(thread, file, capture.action === 'transcribe');
                     } else report(thread, 'A gravação ficou vazia. Tente gravar novamente.');
                 }
                 changed();
                 if (returnFocus) button.focus({ preventScroll: true });
+                capture.resolveSend?.(saved);
             }, { once: true });
             recorder.start(500);
             capture.started = performance.now();
@@ -271,5 +287,5 @@ export function bindChatRecorder(form, { getThread, canAttach, addFiles, saveRec
     });
     window.addEventListener('pagehide', () => { if (session) end(session, 'discard'); });
     document.addEventListener('visibilitychange', () => { if (document.hidden && session?.recorder?.state === 'recording') leave(); });
-    return { sync, leave, active: (thread) => Boolean(session && session.thread === thread) };
+    return { sync, leave, finishForSend, active: (thread) => Boolean(session && session.thread === thread) };
 }

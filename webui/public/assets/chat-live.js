@@ -659,7 +659,8 @@ export function initializeChat(chat) {
         radioIndicator.hidden = replyModes.hidden || active?.replyMode !== 'radio';
         syncHistoryControls();
         input.disabled = isArchived;
-        input.readOnly = Boolean(draft.sending || draft.recoveringDraft || draft.attachmentDraftRestore || draft.queueAction || draft.committingDraftFile);
+        input.readOnly = Boolean(draft.sending || draft.finishingRecording || draft.recoveringDraft || draft.attachmentDraftRestore
+            || draft.queueAction || draft.committingDraftFile);
         specialists.sync(draft);
         const planning = planningSelected(draft);
         planningToggle.setAttribute('aria-pressed', String(planning));
@@ -668,7 +669,8 @@ export function initializeChat(chat) {
             : planningAvailable ? 'Ativar planejamento' : 'Modo de planejamento indisponível no Codex';
         planningToggle.setAttribute('aria-description', planningToggle.title);
         const openingHistory = draft.id && !draft.loaded && !draft.historyFailure;
-        const preparingDraft = draft.attachmentDraftRestore || draft.committingDraftFile || attachments.transcribing(draft);
+        const preparingDraft = draft.attachmentDraftRestore || draft.committingDraftFile || draft.finishingRecording
+            || attachments.transcribing(draft);
         send.setAttribute('aria-busy', String(Boolean(draft.sending || openingHistory || preparingDraft)));
         cancelUpload.hidden = !active?.uploadController;
         cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
@@ -2293,13 +2295,12 @@ export function initializeChat(chat) {
         }
     }
 
-    function sendBlockReason(thread, text) {
+    function sendBlockReason(thread, text, recording) {
         if (thread.deleted) return 'Esta conversa não está mais disponível.';
         if (thread.record.archived) return 'Conversa arquivada. Restaure para enviar mensagens.';
         if (thread.record.sync_pending) return 'A conversa ainda está sincronizando com o Codex. Tente novamente em instantes.';
-        if (attachments.recorder.active(thread)) return 'Pare, transcreva ou descarte a gravação antes de enviar.';
         if (thread.id && !thread.loaded) return null;
-        if (!text && !thread.attachmentDraft.length) return 'Digite uma mensagem ou anexe um arquivo.';
+        if (!text && !thread.attachmentDraft.length && !recording) return 'Digite uma mensagem ou anexe um arquivo.';
         if (text.length > messageTextLimit * 2 || (text.length > messageTextLimit && [...text].length > messageTextLimit)) {
             return 'A mensagem excede o limite de 16.000 caracteres. Reduza o texto ou envie como anexo.';
         }
@@ -2310,17 +2311,18 @@ export function initializeChat(chat) {
     async function submitMessage(event, retryPayload = null) {
         event?.preventDefault();
         let thread = composerThread();
-        if (thread.sending || thread.recoveringDraft || thread.attachmentDraftRestore || thread.queueAction) return;
+        if (thread.sending || thread.finishingRecording || thread.recoveringDraft || thread.attachmentDraftRestore || thread.queueAction) return;
         if (thread.committingDraftFile || attachments.transcribing(thread)) return;
         const composerText = input.value;
-        if (event && learning.command(composerText, () => {
+        const recording = attachments.recorder.active(thread);
+        if (!recording && event && learning.command(composerText, () => {
             if (composerThread() !== thread || input.value !== composerText) return;
             input.value = '';
             input.dispatchEvent(new Event('input', {bubbles:true}));
         })) return;
-        if (event && goals.command(thread, input.value)) return;
-        const text = input.value.trim();
-        const blocked = sendBlockReason(thread, text);
+        if (!recording && event && goals.command(thread, composerText)) return;
+        const text = composerText.trim();
+        const blocked = sendBlockReason(thread, text, recording);
         if (blocked === null) {
             if (thread.historyFailure) void refreshHistory(thread, { retrying: true });
             return;
@@ -2330,10 +2332,21 @@ export function initializeChat(chat) {
             return;
         }
         notifyChat(send, null, { key: 'chat-send-blocked' });
+        if (recording) {
+            thread.finishingRecording = true;
+            syncControls();
+            try {
+                if (!await attachments.recorder.finishForSend(thread)) return;
+            } finally {
+                thread.finishingRecording = false;
+                syncControls();
+            }
+            retryPayload = null;
+        }
         const skillIds = skills.selection(thread);
         const planning = planningSelected(thread);
         if (!thread.id) {
-            setDraft(thread, input.value);
+            setDraft(thread, composerText);
             thread.sending = true;
             saveSelection(closedSelection);
             setSendFeedback(thread, 'Criando conversa…', 'send', 'pending');

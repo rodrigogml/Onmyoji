@@ -217,9 +217,6 @@ AUDIO_CHECK = r"""
         && captureEvents.length === ${sessionEvents} && captureEvents.at(-1)`)) {
         throw Error('A pausa deve congelar a duração e permitir sair da aba sem finalizar a nota.');
     }
-    if (await evaluate(q(send) + '.disabled')) throw Error('O botão deve permitir consultar o que falta para enviar com o microfone aberto.');
-    await click(send);
-    await waitFor("/gravação/i.test(document.querySelector('#portal-notifications [data-portal-notification=warning]')?.textContent) && sentPayloads.length === 0 && !document.querySelector('[data-chat-recording-time]').hidden", 'Tentar enviar durante a gravação deve explicar o bloqueio, sem interrompê-la.');
     await click(pause);
     await waitFor(`${recordingLabel}.textContent === 'Gravando' && ${q(pause)}.getAttribute('aria-label') === 'Pausar gravação'
         && testStreams.at(-1).getAudioTracks()[0].enabled && micCalls === ${microphoneCalls}
@@ -374,6 +371,35 @@ AUDIO_CHECK = r"""
     await waitFor(`${emptyComposer} && ${input}.value === ${JSON.stringify(combined)} && ${chips}.length === 0 && ${draftReady}`,
         'Recarregar deve preservar o texto convertido com o áudio removido.');
     await assertLocalDraft();
+
+    await evaluate("window.micMode = 'record'");
+    await startRecording();
+    await evaluate(`${q(send)}.click(); ${q(send)}.form.requestSubmit(${q(send)}); true`);
+    await waitFor(`${q(preview)} && ${chips}.length === 1 && ${draftReady} && !${input}.readOnly && !${q(send)}.disabled
+        && testStreams.at(-1).getTracks()[0].readyState === 'ended' && !captureEvents.at(-1)
+        && ${q('#portal-notifications')}.textContent.includes('indisponível')`,
+        'Enviar durante a gravação deve liberar o microfone e preservar a nota se o envio falhar.');
+    const direct = await evaluate('sentPayloads[0]');
+    if (!await evaluate('sentPayloads.length === 1 && createdConversations === 1 && uploads.length === 1 && transcriptRequests === 0')
+        || direct.text !== combined || direct.voice_note_ids.length !== 1 || direct.voice_note_ids[0] !== direct.attachment_ids[0]) {
+        throw Error('Enviar durante a gravação deve criar uma conversa e preparar uma nota de voz com o texto do rascunho.');
+    }
+    await click(send);
+    await waitFor(`${q(operator)}?.src.endsWith('?view=audio') && ${chips}.length === 0 && ${draftReady}`,
+        'A nova tentativa deve enviar a nota já gravada.');
+    if (!await evaluate('sentPayloads.length === 2 && uploads.length === 1 && JSON.stringify(sentPayloads[0]) === JSON.stringify(sentPayloads[1])')) {
+        throw Error('A nova tentativa deve reutilizar o áudio preparado e a identidade do envio.');
+    }
+
+    await select('Outra conversa');
+    await startRecording();
+    await click(pause);
+    await waitFor(`${recordingLabel}.textContent === 'Pausada'`, 'A segunda gravação não pausou.');
+    await click(send);
+    await waitFor(`${q(operator)}?.src.endsWith('?view=audio') && ${chips}.length === 0 && sentPayloads.length === 3
+        && uploads.length === 2 && sentPayloads.at(-1).text === '' && sentPayloads.at(-1).voice_note_ids.length === 1
+        && testStreams.at(-1).getTracks()[0].readyState === 'ended' && !captureEvents.at(-1)`,
+        'Enviar com a gravação pausada deve finalizar e enviar uma única nota de voz sem texto.');
 """
 
 
