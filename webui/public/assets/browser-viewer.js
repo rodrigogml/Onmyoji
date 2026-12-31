@@ -1,4 +1,5 @@
 import { bindBrowserViewGestures } from './browser-view-gestures.js';
+import { bindBrowserCompact } from './browser-view-compact.js';
 
 const messages = {
     approval_denied: 'Login recusado.',
@@ -62,6 +63,7 @@ export function bindBrowserViewer(dialog) {
     const keyboard = dialog.querySelector('[data-browser-view-keyboard]');
     const typing = dialog.querySelector('[data-browser-view-typing]');
     const expand = dialog.querySelector('[data-browser-view-expand]');
+    const compact = dialog.querySelector('[data-browser-view-compact]');
     const surface = dialog.querySelector('[data-browser-view-surface]');
     const viewport = window.visualViewport;
     // Mantém Backspace disponível para teclados que só emitem a ação em campos com conteúdo.
@@ -72,10 +74,18 @@ export function bindBrowserViewer(dialog) {
     let shownUrl;
     let sequence;
     let controlling = false;
+    let canRelease = false;
+    let controlChange = 0;
+    let changingControl = false;
     let composing = false;
     let compositionTimer;
-    let pendingInput = Promise.resolve();
-    const gestures = bindBrowserViewGestures(surface, image, clickPage);
+    let closing = Promise.resolve();
+    let pendingInput = closing;
+    let frameRequest;
+    let wheel;
+    let sendingWheel = false;
+    const canScroll = () => controlling && !changingControl && !image.hidden && image.naturalWidth > 0 && !state?.picking?.();
+    const gestures = bindBrowserViewGestures(surface, image, { tap: clickPage, canScroll, scroll: touchScroll });
 
     function canType() {
         return controlling && !image.hidden && !state?.picking?.();
@@ -89,10 +99,28 @@ export function bindBrowserViewer(dialog) {
         dialog.style.setProperty('--browser-view-left', `${viewport?.offsetLeft ?? 0}px`);
     }
 
-    function setExpanded(expanded) {
+    function setMode(mode) {
+        const floating = mode === 'compact';
+        const expanded = mode === 'expanded';
+        const wasFloating = dialog.classList.contains('browser-dialog-compact');
+        if (floating !== wasFloating) {
+            setKeyboard(false);
+            gestures.reset();
+            if (dialog.open) dialog.close();
+        }
+        dialog.classList.toggle('browser-dialog-compact', floating);
         dialog.classList.toggle('browser-dialog-expanded', expanded);
         expand.setAttribute('aria-pressed', String(expanded));
         expand.textContent = expanded ? 'Restaurar' : 'Ampliar';
+        if (compact) {
+            compact.setAttribute('aria-pressed', String(floating));
+            compact.textContent = floating ? 'Restaurar painel' : 'PiP';
+        }
+        if (state && !dialog.open) {
+            if (floating) dialog.show();
+            else dialog.showModal();
+        }
+        state?.modeChanged?.(mode);
         fitViewport();
     }
 
@@ -103,7 +131,7 @@ export function bindBrowserViewer(dialog) {
         composing = false;
         typing.value = open ? marker : '';
         typing.hidden = !open;
-        dialog.classList.toggle('browser-dialog-keyboard', open);
+        dialog.classList.toggle('browser-dialog-keyboard', open && !dialog.classList.contains('browser-dialog-compact'));
         keyboard.setAttribute('aria-pressed', String(open));
         if (open) {
             fitViewport();
@@ -114,7 +142,7 @@ export function bindBrowserViewer(dialog) {
     }
 
     function syncControls() {
-        toolbar.hidden = image.hidden;
+        toolbar.hidden = image.hidden && !compact;
         keyboard.hidden = !canType();
         if (keyboard.hidden) setKeyboard(false);
     }
@@ -127,6 +155,8 @@ export function bindBrowserViewer(dialog) {
     }
 
     function display(result, isFrame = false) {
+        if (result.activity) state?.activity?.(result.activity);
+        if (result.status === 'busy') return;
         if (typeof result.controlling === 'boolean') controlling = result.controlling;
         if (result.status === 'authentication_in_progress' || result.status === 'browser_not_open') {
             clearImage();
@@ -143,25 +173,30 @@ export function bindBrowserViewer(dialog) {
             clearImage();
         }
         if (isFrame && Number.isInteger(result.sequence)) sequence = result.sequence;
-        const message = (result.origin ? `${result.origin} · ` : '') + browserMessage(result.status);
+        const ownedElsewhere = result.status === 'paused' && !controlling && result.control_taken === true;
+        canRelease = controlling || (result.status === 'paused' && !ownedElsewhere);
+        const message = (result.origin ? `${result.origin} · ` : '') + browserMessage(ownedElsewhere ? 'viewer_busy' : result.status);
         if (status.textContent !== message) status.textContent = message;
         if (toggle) {
-            toggle.textContent = controlling ? 'Devolver ao agente' : 'Assumir controle';
-            toggle.disabled = !['ready', 'paused'].includes(result.status);
+            toggle.textContent = canRelease ? 'Devolver ao agente' : 'Assumir controle';
+            toggle.disabled = changingControl || ownedElsewhere || !['ready', 'paused'].includes(result.status);
         }
         syncControls();
     }
 
     async function tick(current) {
-        if (current !== state || !dialog.open || !dialog.isConnected) {
-            if (current === state && dialog.open) dialog.close();
+        if (current !== state) return;
+        if (!dialog.open || !dialog.isConnected) {
+            stop();
             return;
         }
+        const controlAtRequest = controlChange;
         try {
-            const reply = await current.send({ action: 'frame', ...(sequence === undefined ? {} : { after: sequence }) });
-            if (current === state && dialog.open) display(reply, true);
+            frameRequest = current.send({ action: 'frame', ...(sequence === undefined ? {} : { after: sequence }) });
+            const reply = await frameRequest;
+            if (current === state && dialog.open && controlAtRequest === controlChange && !changingControl) display(reply, true);
         } catch (error) {
-            if (current === state && dialog.open) {
+            if (current === state && dialog.open && controlAtRequest === controlChange && !changingControl) {
                 clearImage();
                 sequence = undefined;
                 controlling = false;
@@ -177,11 +212,18 @@ export function bindBrowserViewer(dialog) {
     function enqueue(value) {
         const current = state;
         if (!current || !dialog.open) return;
+        const changesControl = value.action === 'take' || value.action === 'release';
+        function finishControlChange() {
+            if (!changesControl) return;
+            changingControl = false;
+            ++controlChange;
+        }
         pendingInput = pendingInput.then(async () => {
             if (current !== state || !dialog.open) return;
             try {
                 const reply = await current.send(value);
                 if (current !== state || !dialog.open) return;
+                finishControlChange();
                 if (reply.status === 'selected') {
                     current.selected?.(reply);
                     syncControls();
@@ -191,6 +233,7 @@ export function bindBrowserViewer(dialog) {
                 }
             } catch (error) {
                 if (current !== state) return;
+                finishControlChange();
                 if (error.code === 'viewer_not_controlling') {
                     controlling = false;
                     syncControls();
@@ -198,17 +241,63 @@ export function bindBrowserViewer(dialog) {
                 status.textContent = browserMessage(error.code);
             }
         });
+        return pendingInput;
+    }
+
+    function pagePoint(clientX, clientY) {
+        const rect = image.getBoundingClientRect();
+        if (rect.width && rect.height) {
+            return { x: (clientX - rect.left) / rect.width, y: (clientY - rect.top) / rect.height };
+        }
+    }
+
+    function pointInImage(point) {
+        return point && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
     }
 
     function clickPage(event) {
-        if (!controlling || image.hidden) return;
-        const rect = image.getBoundingClientRect();
-        const x = (event.clientX - rect.left) / rect.width;
-        const y = (event.clientY - rect.top) / rect.height;
-        if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
-        if (state?.picking?.()) enqueue({ action: 'pick', x, y });
-        else enqueue({ action: 'input', kind: 'click', x, y });
+        if (!controlling || changingControl || image.hidden) return;
+        const point = pagePoint(event.clientX, event.clientY);
+        if (!pointInImage(point)) return;
+        if (state?.picking?.()) enqueue({ action: 'pick', ...point });
+        else enqueue({ action: 'input', kind: 'click', ...point });
         if (typing.hidden) image.focus({ preventScroll: true });
+    }
+
+    function queueWheel(dx, dy, point) {
+        if (!pointInImage(point)) return;
+        wheel ??= { dx: 0, dy: 0 };
+        wheel.dx += dx;
+        wheel.dy += dy;
+        wheel.point = point;
+        if (!sendingWheel) void sendWheel();
+    }
+
+    async function sendWheel() {
+        if (!wheel || !canScroll()) {
+            wheel = undefined;
+            return;
+        }
+        const limit = value => Math.round(Math.max(-1200, Math.min(1200, value)));
+        const dx = limit(wheel.dx);
+        const dy = limit(wheel.dy);
+        if (!dx && !dy) return;
+        wheel.dx -= dx;
+        wheel.dy -= dy;
+        const current = state;
+        sendingWheel = true;
+        await enqueue({ action: 'input', kind: 'wheel', dx, dy, ...wheel.point });
+        if (current === state) {
+            sendingWheel = false;
+            void sendWheel();
+        }
+    }
+
+    function touchScroll(dx, dy, x, y) {
+        if (!canScroll()) return;
+        const rect = image.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        queueWheel(dx * image.naturalWidth / rect.width, dy * image.naturalHeight / rect.height, pagePoint(x, y));
     }
 
     image.addEventListener('load', () => {
@@ -218,10 +307,12 @@ export function bindBrowserViewer(dialog) {
         if (event.pointerType !== 'touch' && !event.sourceCapabilities?.firesTouchEvents) clickPage(event);
     });
     image.addEventListener('wheel', (event) => {
-        if (!controlling || state?.picking?.()) return;
+        if (!canScroll()) return;
         event.preventDefault();
-        const delta = (value) => Math.round(Math.max(-1200, Math.min(1200, value)));
-        enqueue({ action: 'input', kind: 'wheel', dx: delta(event.deltaX), dy: delta(event.deltaY) });
+        const line = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+        const pages = event.deltaMode === WheelEvent.DOM_DELTA_PAGE;
+        queueWheel(event.deltaX * (pages ? image.naturalWidth : line),
+            event.deltaY * (pages ? image.naturalHeight : line), pagePoint(event.clientX, event.clientY));
     }, { passive: false });
     function sendText(text) {
         const characters = Array.from(text);
@@ -304,75 +395,164 @@ export function bindBrowserViewer(dialog) {
         setKeyboard(opening);
         if (!opening) keyboard.focus({ preventScroll: true });
     });
-    expand.addEventListener('click', () => setExpanded(!dialog.classList.contains('browser-dialog-expanded')));
+    expand.addEventListener('click', () => {
+        const wasCompact = dialog.classList.contains('browser-dialog-compact');
+        setMode(dialog.classList.contains('browser-dialog-expanded') ? 'normal' : 'expanded');
+        if (wasCompact) expand.focus({ preventScroll: true });
+    });
+    compact?.addEventListener('click', () => {
+        setMode(dialog.classList.contains('browser-dialog-compact') ? 'normal' : 'compact');
+        compact.focus({ preventScroll: true });
+    });
     dialog.addEventListener('cancel', (event) => {
+        event.preventDefault();
         if (!typing.hidden) {
-            event.preventDefault();
             setKeyboard(false);
             keyboard.focus({ preventScroll: true });
         } else if (dialog.classList.contains('browser-dialog-expanded')) {
-            event.preventDefault();
-            setExpanded(false);
-        }
+            setMode('normal');
+        } else stop(true);
     });
-    toggle?.addEventListener('click', () => enqueue({ action: controlling ? 'release' : 'take' }));
-    dialog.querySelector('[data-browser-view-close]').addEventListener('click', () => dialog.close());
-    dialog.addEventListener('close', () => {
+    toggle?.addEventListener('click', () => {
+        if (toggle.disabled) return;
+        ++controlChange;
+        changingControl = true;
+        toggle.disabled = true;
+        enqueue({ action: canRelease ? 'release' : 'take' });
+    });
+    dialog.querySelector('[data-browser-view-close]').addEventListener('click', () => stop(true));
+    dialog.addEventListener('close', () => { if (!dialog.open) stop(true); });
+
+    function stop(explicit = false) {
         const current = state;
+        if (!current) return;
         state = undefined;
+        if (dialog.open) dialog.close();
         clearTimeout(timer);
         viewportListeners?.abort();
         clearImage();
         controlling = false;
+        canRelease = false;
+        changingControl = false;
         sequence = undefined;
+        wheel = undefined;
+        sendingWheel = false;
         syncControls();
-        setExpanded(false);
+        setMode('normal');
         gestures.reset();
-        pendingInput = Promise.resolve();
-        if (current) void current.send({ action: 'close' }).catch(() => {});
-    });
+        closing = Promise.allSettled([pendingInput, frameRequest])
+            .then(() => current.send({ action: 'close' })).catch(() => {})
+            .then(() => current.closed?.());
+        pendingInput = closing;
+        frameRequest = undefined;
+        if (explicit) current.dismissed?.();
+    }
 
     return {
-        open(options) {
-            if (dialog.open) return;
+        open(options, mode = 'normal') {
+            if (state) return;
             state = options;
             status.textContent = 'Aguardando navegador…';
-            if (toggle) toggle.disabled = true;
-            dialog.showModal();
+            if (toggle) {
+                toggle.textContent = 'Assumir controle';
+                toggle.disabled = true;
+            }
+            syncControls();
+            setMode(mode);
             viewportListeners = new AbortController();
             const listeners = { signal: viewportListeners.signal };
             viewport?.addEventListener('resize', fitViewport, listeners);
             viewport?.addEventListener('scroll', fitViewport, listeners);
             window.addEventListener('resize', fitViewport, listeners);
             fitViewport();
-            void tick(options);
+            void closing.then(() => tick(options));
         },
         syncControls,
-        close() { if (dialog.open) dialog.close(); },
+        close: () => stop(),
+        isOpen: () => Boolean(state),
+        restore: () => setMode('normal'),
     };
 }
 
 export function bindChatBrowser(chat, request) {
     const open = chat.querySelector('[data-chat-browser-open]');
     const dialog = chat.querySelector('[data-chat-browser-dialog]');
-    if (!open || !dialog) return { sync() {} };
+    if (!open || !dialog) return { sync() {}, setVisible() {} };
     const view = bindBrowserViewer(dialog);
+    const compact = bindBrowserCompact(dialog);
     const approval = chat.querySelector('[data-chat-browser-approval]');
     const prompt = chat.querySelector('[data-chat-browser-prompt]');
     const allow = chat.querySelector('[data-chat-browser-allow]');
     const deny = chat.querySelector('[data-chat-browser-deny]');
     const dialogApproval = dialog.querySelector('[data-browser-view-approve]');
+    const layouts = new Map();
     let thread;
     let decided;
+    let visible = true;
 
     function path(current) {
         return `/?browser-api=conversation&conversation=${encodeURIComponent(current.id)}`;
     }
 
+    function renderActivity(activity) {
+        if (activity && thread?.browser) thread.browser.activity = activity;
+        const suffix = activity === 'paused' ? ' · Pausado'
+            : activity === 'active' ? ' · Em uso pelo agente' : '';
+        open.dataset.browserActivity = activity || 'idle';
+        open.title = `Ver navegador${suffix}`;
+        open.setAttribute('aria-label', open.title);
+    }
+
+    function show(mode) {
+        const { id } = thread;
+        const endpoint = path(thread);
+        const viewer = newBrowserViewerId();
+        const focused = document.activeElement;
+        if (!layouts.has(id)) layouts.set(id, {});
+        const layout = layouts.get(id);
+        view.open({
+            send: (operation) => request(endpoint, { ...operation, viewer }, 'POST', {
+                timeoutMs: 8500, keepalive: operation.action === 'close',
+            }),
+            activity: renderActivity,
+            modeChanged(mode) {
+                layout.compact = mode === 'compact';
+                compact.use(layout.compact ? layout : undefined);
+            },
+            dismissed() {
+                layout.compact = false;
+                compact.use();
+                if (!open.hidden) open.focus({ preventScroll: true });
+            },
+            closed() {
+                if (thread?.id !== id || view.isOpen()) return;
+                compact.use();
+                void request(endpoint).then((result) => {
+                    if (thread?.id === id && !view.isOpen()) renderActivity(result.activity);
+                }).catch(() => {});
+            },
+        }, mode);
+        if (mode === 'compact') focused?.focus({ preventScroll: true });
+    }
+
+    function syncVisibility() {
+        if (!visible || open.hidden) {
+            view.close();
+            compact.use();
+        } else if (!view.isOpen() && layouts.get(thread.id)?.compact) {
+            show('compact');
+        }
+    }
+
     function sync(current) {
-        if (thread?.id !== current?.id || !current?.browser?.enabled || current.record?.archived) view.close();
+        if (thread?.id !== current?.id) {
+            view.close();
+            compact.use();
+        }
         thread = current;
         open.hidden = !current?.browser?.enabled || Boolean(current?.record?.archived);
+        if (!view.isOpen()) renderActivity(current?.browser?.activity);
+        syncVisibility();
         const pending = current?.browser?.approval;
         approval.hidden = open.hidden || !pending || pending.id === decided;
         dialogApproval.hidden = approval.hidden;
@@ -400,10 +580,16 @@ export function bindChatBrowser(chat, request) {
     deny.addEventListener('click', () => void answer(false));
     dialogApproval.addEventListener('click', () => void answer(true));
     open.addEventListener('click', () => {
-        if (!thread?.browser?.enabled) return;
-        const endpoint = path(thread);
-        const viewer = newBrowserViewerId();
-        view.open({ send: (operation) => request(endpoint, { ...operation, viewer }, 'POST', { timeoutMs: 8500 }) });
+        if (!visible || open.hidden) return;
+        if (view.isOpen()) view.restore();
+        else show('normal');
     });
-    return { sync };
+    window.addEventListener('pagehide', view.close);
+    return {
+        sync,
+        setVisible(shown) {
+            visible = shown;
+            syncVisibility();
+        },
+    };
 }

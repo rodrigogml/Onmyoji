@@ -155,13 +155,14 @@ export function initializeChat(chat) {
         }
     }
 
-    async function requestOnce(path, body, method, { binaryResponse = false, signal, timeoutMs = 6000, priority } = {}) {
+    async function requestOnce(path, body, method, { binaryResponse = false, signal, timeoutMs = 6000, priority, keepalive } = {}) {
         const binaryRequest = body instanceof Blob;
         const controller = signal ? null : new AbortController();
         const timeout = controller && setTimeout(() => controller.abort(), binaryResponse ? 300000 : timeoutMs);
         const headers = { Accept: binaryResponse ? 'application/octet-stream' : 'application/json' };
         const options = { method, credentials: 'same-origin', cache: 'no-store', signal: signal ?? controller.signal, headers };
         if (priority) options.priority = priority;
+        if (keepalive) options.keepalive = true;
         if (method !== 'GET') headers['X-CSRF-Token'] = chat.dataset.chatCsrf;
         if (body !== undefined) {
             options.body = binaryRequest ? body : JSON.stringify(body);
@@ -742,6 +743,7 @@ export function initializeChat(chat) {
         for (const [name, region] of regions) {
             region.inert = media.matches ? name !== mobilePanel : (name === 'files' && !visible) || (name === 'messages' && overlay);
         }
+        browser.setVisible(!regions.get('messages').inert);
         radio.sync();
         goals.sync(composerThread(), !regions.get('messages').inert);
         skills.sync(composerThread());
@@ -2923,6 +2925,7 @@ export function initializeChat(chat) {
     if (typeof ResizeObserver === 'function') new ResizeObserver(syncRegions).observe(chat);
     const refreshVisibleHistory = (event) => {
         if (!chat.isConnected || !chat.getClientRects().length) {
+            browser.setVisible(false);
             attachments.recorder.leave();
             telemetry.dismissDiff(false);
             goals.close();
@@ -2933,6 +2936,7 @@ export function initializeChat(chat) {
             return;
         }
         if (document.hidden) return;
+        browser.setVisible(!regions.get('messages').inert);
         void specialists.load(Boolean(event));
         markVisibleReplyRead();
         if (connected && !catalogueLoading && (event || Date.now() >= cataloguePollAfter)) {

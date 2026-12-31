@@ -236,14 +236,15 @@ def test_global_browser_settings_apply_to_chats_with_and_without_projects(tmp_pa
             threading.Event().wait(0.05)
         assert state["preparation"]["status"] == "done"
         assert request(browser, url, settings, body, csrf=csrf) == (200, {"revision": 1})
-        assert request(browser, url, route) == (200, {"enabled": True, "approval": None})
-        assert request(browser, url, independent_route) == (200, {"enabled": True, "approval": None})
+        browser_state = {"enabled": True, "approval": None, "activity": "idle"}
+        assert request(browser, url, route) == (200, browser_state)
+        assert request(browser, url, independent_route) == (200, browser_state)
         status, history = request(browser, url, f"/api/conversations/{independent}/messages")
-        assert status == 200 and history["browser"] == {"enabled": True, "approval": None}
+        assert status == 200 and history["browser"] == browser_state
         status, projects = request(browser, url, "/api/projects")
         assert status == 200 and "browser_access" not in projects["projects"][0]
         assert request(browser, url, independent_route, {"action": "frame", "viewer": "fixture-viewer-id"}, csrf=csrf) == (
-            200, {"status": "browser_not_open"},
+            200, {"status": "browser_not_open", "activity": "idle"},
         )
         assert request(browser, url, settings, body, csrf=csrf) == (409, {"error": {"code": "revision_conflict"}})
         assert open_panel(browser, url, "/_onmyoji/browser-tool")[0] == 404

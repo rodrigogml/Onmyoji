@@ -285,6 +285,20 @@ if ($chatLive ?? false) :
                 <?php $renderConversationMenu(true); ?>
             </div>
         </header>
+        <dialog class="browser-dialog" data-chat-browser-dialog aria-labelledby="chat-browser-title">
+            <header class="panel-header" data-browser-view-drag><h2 id="chat-browser-title">Navegador do agente</h2></header>
+            <div class="portal-dialog-body">
+                <?php $browserViewerCompact = true; require __DIR__ . '/browser-viewport.php'; unset($browserViewerCompact); ?>
+                <footer class="form-footer">
+                    <button class="primary-button secondary-button" type="button" data-browser-view-approve hidden>Autorizar login</button>
+                    <button class="primary-button secondary-button" type="button" data-browser-view-take>Assumir controle</button>
+                    <button class="primary-button" type="button" data-browser-view-close>Fechar</button>
+                </footer>
+            </div>
+            <div class="browser-view-resize" data-browser-view-resize role="separator" aria-orientation="horizontal"
+                 aria-label="Altura do painel do navegador" aria-controls="chat-browser-image"
+                 aria-valuemin="15" aria-valuemax="50" aria-valuenow="30" tabindex="0"></div>
+        </dialog>
         <div class="chat-timeline" data-chat-timeline tabindex="0" aria-label="Histórico de mensagens">
             <div class="chat-live-history-actions" data-chat-live-history-actions hidden>
                 <button class="chat-icon-button chat-live-more" type="button" data-chat-live-older aria-controls="chat-live-history">Ver mensagens anteriores</button>
@@ -300,17 +314,6 @@ if ($chatLive ?? false) :
                 <button class="primary-button secondary-button" type="button" data-chat-browser-deny>Recusar</button>
                 <button class="primary-button" type="button" data-chat-browser-allow>Autorizar login</button>
             </div>
-            <dialog class="browser-dialog" data-chat-browser-dialog aria-labelledby="chat-browser-title">
-                <header class="panel-header"><h2 id="chat-browser-title">Navegador do agente</h2></header>
-                <div class="portal-dialog-body">
-                    <?php require __DIR__ . '/browser-viewport.php'; ?>
-                    <footer class="form-footer">
-                        <button class="primary-button secondary-button" type="button" data-browser-view-approve hidden>Autorizar login</button>
-                        <button class="primary-button secondary-button" type="button" data-browser-view-take>Assumir controle</button>
-                        <button class="primary-button" type="button" data-browser-view-close>Fechar</button>
-                    </footer>
-                </div>
-            </dialog>
             <div class="chat-composer-notices">
             <p class="chat-feedback chat-history-feedback" id="chat-history-feedback" data-chat-history-feedback role="status"></p>
             <button class="chat-icon-button chat-live-more chat-live-latest" type="button" data-chat-live-latest hidden>Ir para mensagens recentes</button>

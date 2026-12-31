@@ -27,8 +27,10 @@ Campos de senha e de código de uso único identificados pelo navegador são mas
 ## Operar a sessão
 
 - **Com aprovação**, opção inicial de cada portal, apresenta **Autorizar login** na WebUI ou na conversa privada do proprietário no Telegram. O pedido vale para uma tentativa e expira em dois minutos. **Automática** permite que o Gateway faça o login quando o agente solicitar. Uma sessão que ainda está autenticada é reutilizada.
-- **Ver navegador** mostra a aba atual. **Assumir controle** pausa as ações do agente nessa sessão e encaminha mouse e teclado para a aba. **Devolver ao agente** retoma a automação. Fechar o painel durante o controle manual mantém a sessão pausada.
+- **Ver navegador** mostra a aba atual. **Assumir controle** pausa as ações do agente nessa sessão e encaminha mouse e teclado para a aba. **Devolver ao agente**, fechar o painel ou sair da conversa libera o controle do agente. Se o painel perder a conexão, a sessão devolve o controle após o prazo da visualização.
 - Fechar a última visualização interrompe a captura de imagem. Enquanto a sessão do navegador estiver ativa, **Ver navegador** retoma a captura da mesma aba.
+- O globo da conversa usa a cor de atenção do tema quando a navegação está pausada, verde quando o agente está usando o navegador e a cor padrão quando ocioso.
+- **PiP** mantém a captura ao vivo em um painel compacto dentro da conversa. No computador, arraste o painel pela barra superior. No celular, ajuste a altura pela alça inferior. Ao voltar à conversa, o painel compacto reaparece em modo de observação.
 - Uma conversa por vez usa cada perfil persistente. Se outra conversa precisar do mesmo perfil, ela recebe o estado de sessão ocupada. Encerrar a sessão da WebUI ou deixá-la ociosa libera o navegador após o prazo de inatividade.
 - Ao salvar alterações ou desativar o navegador, o Gateway invalida os vínculos de transporte e encerra as sessões abertas. O catálogo do Codex é atualizado quando a conversa retoma a execução.
 
@@ -36,7 +38,7 @@ Campos de senha e de código de uso único identificados pelo navegador são mas
 
 Depois de **Assumir controle**, toque no campo da página remota e toque em **Teclado**. O botão abre o teclado do dispositivo em um campo da WebUI que encaminha a digitação para a aba do agente. A imagem e a barra de comandos se ajustam à área visível acima do teclado.
 
-Use **Ampliar** para ocupar a largura disponível da janela e **Restaurar** para voltar ao tamanho do painel. Faça uma pinça sobre a imagem para ajustar o zoom. Arraste a imagem ampliada com um dedo para ver outras partes da página.
+Use **Ampliar** para ocupar a largura disponível da janela e **Restaurar** para voltar ao tamanho do painel. Faça uma pinça sobre a imagem para ajustar o zoom e arraste a imagem ampliada com um dedo para ver outras partes da captura. Em controle manual, arraste dois dedos juntos sobre a imagem para rolar a página remota na horizontal ou na vertical.
 
 ## Integração e limites
 

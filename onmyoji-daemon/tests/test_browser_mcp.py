@@ -20,7 +20,7 @@ from pykeepass import create_database
 
 from onmyoji_daemon.mcp.browser.configuration import BrowserConfiguration, BrowserError, origin, portal_definition
 from onmyoji_daemon.mcp.browser.network import BrowserProxy, allowed_address
-from onmyoji_daemon.mcp.browser.runtime import BrowserRuntime
+from onmyoji_daemon.mcp.browser.runtime import BrowserRuntime, BrowserSession
 from onmyoji_daemon.mcp.browser.dependencies import chrome_executable
 from onmyoji_daemon.mcp.browser.service import BrowserService
 from onmyoji_daemon.mcp.configuration import McpConfiguration
@@ -31,6 +31,59 @@ from onmyoji_daemon.web_conversations.service import WebConversationsServer, sta
 
 PORTAL = "https://portal.example.test"
 OWNER = "a" * 64
+
+
+def test_browser_viewer_returns_control_on_close_or_lease_expiration(tmp_path):
+    async def scenario():
+        async def record_move(x, y):
+            events.append(("move", x, y))
+
+        async def record_wheel(dx, dy):
+            events.append(("wheel", dx, dy))
+
+        events = []
+        runtime = BrowserRuntime(tmp_path, tmp_path)
+        page = SimpleNamespace(url=PORTAL, is_closed=lambda: False,
+                               mouse=SimpleNamespace(move=record_move, wheel=record_wheel))
+        session = BrowserSession(("test",), "lane", page, None, None)
+        session.casting = True
+        runtime.selected["lane"] = session
+        check = lambda: None
+
+        async def viewer(action, identifier, **fields):
+            return await runtime.viewer("lane", action, {"viewer": identifier, **fields}, check)
+
+        assert await runtime.user_activity("lane") == "idle"
+        await viewer("frame", "observer")
+        assert await runtime.user_activity("lane") == "idle"
+        assert (await viewer("take", "hand"))["controlling"]
+        assert (await viewer("frame", "observer"))["control_taken"]
+        with pytest.raises(BrowserError, match="viewer_busy"):
+            await viewer("release", "observer")
+        with pytest.raises(BrowserError, match="browser_paused"):
+            runtime._check_selection("lane", ("other",))
+        await viewer("close", "observer")
+        assert await runtime.user_activity("lane") == "paused"
+        await viewer("input", "hand", kind="wheel", x=0.25, y=0.75, dx=18, dy=-42)
+        assert events == [("move", 320, 600), ("wheel", 18, -42)]
+        await viewer("frame", "observer")
+        await viewer("close", "hand")
+        assert (await viewer("frame", "observer"))["status"] == "ready"
+        assert await runtime.user_activity("lane") == "idle"
+
+        await viewer("take", "hand")
+        session.viewers["hand"] = time.monotonic() - 1
+        async with runtime._agent_operation(session, check):
+            assert await runtime.user_activity("lane") == "active"
+        assert await runtime.user_activity("lane") == "active"
+        assert session.control is None
+        assert (await viewer("frame", "observer"))["status"] == "ready"
+        session.suspended = True
+        orphaned = await viewer("frame", "observer")
+        assert orphaned["status"] == "paused" and not orphaned["control_taken"]
+        assert (await viewer("release", "observer"))["status"] == "ready"
+
+    asyncio.run(scenario())
 
 
 def target(selector):
@@ -479,7 +532,9 @@ def test_native_chrome_uses_vault_and_totp_and_preserves_live_session(tmp_path, 
             login = executor.submit(runtime.submit, runtime.login, "conversation", key, deployment, check)
             try:
                 assert finished.wait(10)
-                assert runtime.submit(runtime.viewer, "conversation", "frame", view, check) == {"status": "authentication_in_progress"}
+                assert runtime.submit(runtime.viewer, "conversation", "frame", view, check) == {
+                    "status": "authentication_in_progress", "activity": "active",
+                }
             finally:
                 continue_login.set()
             assert login.result(18) == {"status": "authenticated"}

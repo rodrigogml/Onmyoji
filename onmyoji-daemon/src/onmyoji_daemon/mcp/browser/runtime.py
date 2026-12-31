@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from base64 import b64encode
 from concurrent.futures import TimeoutError as FutureTimeout
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -24,6 +24,8 @@ from .network import BrowserProxy
 
 
 VIEWPORT = {"width": 1280, "height": 800}
+VIEWER_LEASE_SECONDS = 12
+AGENT_ACTIVITY_SECONDS = 8
 SENSITIVE_FIELDS = ('input[type="password"],input[autocomplete~="one-time-code" i],'
                     'input[autocomplete~="current-password" i],input[autocomplete~="new-password" i]')
 _EDITABLE = 'input:not([type="hidden"]),textarea,[contenteditable]:not([contenteditable="false"])'
@@ -97,6 +99,8 @@ class BrowserSession:
     temporary: Any = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     last_used: float = field(default_factory=time.monotonic)
+    agent_working: bool = False
+    agent_last_used: float | None = None
     viewers: dict[str, float] = field(default_factory=dict)
     control: str | None = None
     private: bool = False
@@ -107,6 +111,22 @@ class BrowserSession:
     sequence: int = 0
     redact: list[str] = field(default_factory=list, repr=False)
     targets: dict = field(default_factory=dict)
+
+    def clear_control(self) -> None:
+        self.control = None
+        self.suspended = False
+
+    def expire_viewers(self, now: float) -> None:
+        self.viewers = {key: expiry for key, expiry in self.viewers.items() if expiry > now}
+        if self.control is not None and self.control not in self.viewers:
+            self.clear_control()
+
+    def activity(self, now: float) -> str:
+        if self.control or self.suspended:
+            return "paused"
+        if self.agent_working or (self.agent_last_used is not None and now - self.agent_last_used < AGENT_ACTIVITY_SECONDS):
+            return "active"
+        return "idle"
 
     def clear_frame(self) -> None:
         self.latest = None
@@ -191,7 +211,7 @@ class BrowserRuntime:
                 if session.lock.locked():
                     continue
                 async with session.lock:
-                    session.viewers = {key: expires for key, expires in session.viewers.items() if expires > now}
+                    session.expire_viewers(now)
                     if not session.viewers and session.casting:
                         await session.stop_cast()
                     if not session.viewers and now - session.last_used > 300:
@@ -276,6 +296,7 @@ class BrowserRuntime:
             await self._browser()
         async with self.starting:
             check()
+            self._check_selection(owner, key)
             current = self.sessions.get(key)
             if current:
                 if current.owner != owner:
@@ -290,6 +311,7 @@ class BrowserRuntime:
         # A trava de abertura cobre o perfil em disco e a associação da sessão.
         async with self.starting:
             check()
+            self._check_selection(owner, key)
             if key in self.sessions:
                 current = self.sessions[key]
                 if current.owner != owner:
@@ -297,6 +319,15 @@ class BrowserRuntime:
                 self.selected[owner] = current
                 return current
             return await self._launch(browser, owner, key, portal, check)
+
+    def _check_selection(self, owner: str, key: tuple) -> None:
+        current = self.selected.get(owner)
+        if current is None or current.key == key or current.page.is_closed():
+            return
+        if not current.lock.locked():
+            current.expire_viewers(time.monotonic())
+        if current.control or current.suspended:
+            raise BrowserError("browser_paused", 409)
 
     async def _launch(self, browser, owner: str, key: tuple, portal: dict | None, check) -> BrowserSession:
         persistent = key[0] == "portal"
@@ -336,6 +367,7 @@ class BrowserRuntime:
             page = context.pages[0] if context.pages else await context.new_page()
             context.on("page", lambda popup: asyncio.create_task(popup.close()))
             check()
+            self._check_selection(owner, key)
             current = BrowserSession(key, owner, page, context, proxy, temporary)
             page.on("framenavigated", lambda frame: self._frame_changed(current, frame))
             self.sessions[key] = self.selected[owner] = current
@@ -392,26 +424,33 @@ class BrowserRuntime:
 
     async def navigate(self, owner: str, key: tuple, portal: dict | None, url: str, check):
         session = await self.session(owner, key, portal, check)
-        async with session.lock:
-            check()
-            self._agent_ready(session)
+        async with self._agent_operation(session, check):
             await self._goto(session, url)
             return {"status": "ready", "origin": public_url(session.page.url)}
 
-    def _agent_ready(self, session: BrowserSession):
-        if session.private:
-            raise BrowserError("authentication_in_progress", 409)
-        if session.control or session.suspended:
-            raise BrowserError("browser_paused", 409)
-        session.last_used = time.monotonic()
+    @asynccontextmanager
+    async def _agent_operation(self, session: BrowserSession, check):
+        async with session.lock:
+            check()
+            if session.private:
+                raise BrowserError("authentication_in_progress", 409)
+            now = time.monotonic()
+            session.expire_viewers(now)
+            if session.control or session.suspended:
+                raise BrowserError("browser_paused", 409)
+            session.last_used = now
+            session.agent_working = True
+            try:
+                yield
+            finally:
+                session.agent_working = False
+                session.agent_last_used = session.last_used = time.monotonic()
 
     async def tool(self, owner: str, action: str, arguments: dict, check):
         session = self.selected.get(owner)
         if session is None or session.page.is_closed():
             raise BrowserError("browser_not_open", 404)
-        async with session.lock:
-            check()
-            self._agent_ready(session)
+        async with self._agent_operation(session, check):
             page = session.page
             if action == "inspect":
                 return await self._inspect(session)
@@ -555,9 +594,7 @@ class BrowserRuntime:
 
     async def prepare_login(self, owner: str, key: tuple, portal: dict, check) -> bool:
         session = await self.session(owner, key, portal, check)
-        async with session.lock:
-            check()
-            self._agent_ready(session)
+        async with self._agent_operation(session, check):
             if await self._success(session.page, portal, 0):
                 return True
             await self._goto(session, portal["url"])
@@ -565,9 +602,7 @@ class BrowserRuntime:
 
     async def login(self, owner: str, key: tuple, portal: dict, check):
         session = await self.session(owner, key, portal, check)
-        async with session.lock:
-            check()
-            self._agent_ready(session)
+        async with self._agent_operation(session, check):
             session.private = True
             await session.stop_cast()
             result = {"status": "intervention_required", "reason": "login_unconfirmed"}
@@ -637,19 +672,25 @@ class BrowserRuntime:
             session.last_used = time.monotonic()
             session.clear_frame()
 
+    async def user_activity(self, owner: str) -> str:
+        session = self.selected.get(owner)
+        if session is None or session.page.is_closed():
+            return "idle"
+        return session.activity(time.monotonic())
+
     async def viewer(self, owner: str, action: str, payload: dict, check):
         session = self.selected.get(owner)
         if session is None or session.page.is_closed():
-            return {"status": "browser_not_open"}
+            return {"status": "browser_not_open", "activity": "idle"}
         check()
-        if session.private:
-            return {"status": "authentication_in_progress"}
+        if session.private and action != "close":
+            return {"status": "authentication_in_progress", "activity": "active"}
         if action == "frame" and session.lock.locked():
-            return {"status": "busy"}
+            return {"status": "busy", "activity": session.activity(time.monotonic())}
         async with session.lock:
             check()
-            if session.private:
-                return {"status": "authentication_in_progress"}
+            if session.private and action != "close":
+                return {"status": "authentication_in_progress", "activity": "active"}
             return await self._view_operation(session, action, payload)
 
     async def _view_operation(self, session, action: str, payload: dict) -> dict:
@@ -657,21 +698,22 @@ class BrowserRuntime:
         if action == "close":
             session.viewers.pop(identifier, None)
             if session.control == identifier:
-                session.suspended, session.control = True, None
+                session.clear_control()
             if not session.viewers:
                 await session.stop_cast()
             return {"status": "closed"}
         now = time.monotonic()
-        session.viewers = {key: expiry for key, expiry in session.viewers.items() if expiry > now}
-        if session.control and session.viewers.get(session.control, 0) <= now:
-            session.suspended, session.control = True, None
-        session.viewers[identifier] = now + 12
+        session.expire_viewers(now)
+        session.viewers[identifier] = now + VIEWER_LEASE_SECONDS
         session.last_used = now
         if action in ("take", "release"):
             if session.control not in (None, identifier):
                 raise BrowserError("viewer_busy", 409)
-            session.control = identifier if action == "take" else None
-            session.suspended = action == "take"
+            if action == "take":
+                session.control = identifier
+                session.suspended = True
+            else:
+                session.clear_control()
         elif action in ("input", "pick"):
             if session.control != identifier:
                 raise BrowserError("viewer_not_controlling", 409)
@@ -703,6 +745,7 @@ class BrowserRuntime:
                 await session.stop_cast()
                 raise BrowserError("browser_capture_failed", 503) from None
         return {"status": "paused" if session.suspended else "ready", "controlling": session.control == identifier,
+                "control_taken": session.control is not None, "activity": session.activity(now),
                 "sequence": session.sequence, "origin": public_url(session.page.url),
                 "frame": session.latest if action == "frame" and payload.get("after") != session.sequence else None}
 
@@ -713,6 +756,8 @@ class BrowserRuntime:
         if kind == "click":
             await page.mouse.click(payload["x"] * VIEWPORT["width"], payload["y"] * VIEWPORT["height"])
         elif kind == "wheel":
+            if "x" in payload:
+                await page.mouse.move(payload["x"] * VIEWPORT["width"], payload["y"] * VIEWPORT["height"])
             await page.mouse.wheel(payload["dx"], payload["dy"])
         elif kind == "key":
             await page.keyboard.press(payload["key"])

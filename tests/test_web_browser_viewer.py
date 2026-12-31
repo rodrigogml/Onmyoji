@@ -39,6 +39,7 @@ VIEWER_SCENARIO = r"""
     const image = item('image');
     const keyboard = item('keyboard');
     const expand = item('expand');
+    const compact = item('compact');
     const typing = item('typing');
     const surface = item('surface');
     const click = name => evaluate(item(name) + '.click()');
@@ -72,6 +73,12 @@ VIEWER_SCENARIO = r"""
     const initial = await box(image);
     const pinchX = initial.x + initial.width/2, pinchY = initial.y + initial.height/2;
     const fingers = span => [{id:1, x:pinchX-span, y:pinchY}, {id:2, x:pinchX+span, y:pinchY}];
+    await touch('touchStart', fingers(30));
+    for (const step of [1, 2, 3]) {
+        await touch('touchMove', fingers(30).map(point => ({...point, x:point.x-10*step, y:point.y-6*step})));
+    }
+    await touch('touchEnd', []);
+    if (Math.abs((await box(image)).width - initial.width) > 1) throw Error('A rolagem ampliou a imagem.');
     await touch('touchStart', fingers(30));
     for (const span of [40, 50, 60]) await touch('touchMove', fingers(span));
     await touch('touchEnd', []);
@@ -128,11 +135,79 @@ VIEWER_SCENARIO = r"""
     await waitFor(`document.activeElement === ${typing}`, 'O teclado não abriu no diálogo normal.');
     await evaluate("Object.assign(visualViewport, {height:330, offsetTop:60}); visualViewport.dispatchEvent(new Event('resize'))");
     await waitFor(visible, 'O diálogo normal ficou encoberto pelo teclado.');
+    await evaluate("Object.assign(visualViewport, {height:844, offsetTop:0}); visualViewport.dispatchEvent(new Event('resize'))");
     await click('take');
     await waitFor(`${keyboard}.hidden || ${keyboard}.disabled`, 'O teclado continuou disponível após devolver o controle.');
     if (await evaluate(`document.activeElement === ${typing}`)) throw Error('Devolver o controle manteve o editor em foco.');
+    await click('take');
+    await waitFor(`${item('take')}.textContent === 'Devolver ao agente' && !${item('take')}.disabled`,
+        'A tomada de controle ficou indisponível.');
+    await click('compact');
+    const inPip = `${dialog}.open && ${dialog}.classList.contains('browser-dialog-compact')`;
+    await waitFor(inPip, 'PiP não abriu o painel compacto.');
+    await waitFor(`${open}.dataset.browserActivity === 'paused'`, 'O globo não sinalizou a pausa.');
+    if (await evaluate(`${dialog}.matches(':modal')`)) throw Error('PiP bloqueou o chat com um modal.');
+    if (await evaluate(`${item('take')}.textContent !== 'Devolver ao agente'`)) throw Error('PiP devolveu o controle.');
+
+    const chatInput = "document.querySelector('[data-chat-input]')";
+    await tapControl(chatInput);
+    if (!await evaluate(`document.activeElement === ${chatInput}`)) throw Error('PiP impediu digitar no chat.');
+    const beforeCompact = await box(dialog);
+    const beforeImage = await box(image);
+    if (width <= 820) {
+        const grip = await box(item('resize'));
+        const x = grip.x + grip.width/2, y = grip.y + grip.height/2;
+        await touch('touchStart', [{x,y}]);
+        await touch('touchMove', [{x,y:y-55}]);
+        await touch('touchEnd', []);
+        await waitFor(`${dialog}.offsetHeight < ${beforeCompact.height - 35}`, 'A alça não reduziu o painel.');
+        await waitFor(`${image}.getBoundingClientRect().width < ${beforeImage.width - 8}`, 'A captura não acompanhou a altura.');
+        const resizedImage = await box(image);
+        if (Math.abs(resizedImage.width / resizedImage.height - 1.6) > 0.02) throw Error('A captura ficou deformada.');
+        await evaluate("Object.assign(visualViewport, {height:340, offsetTop:75}); visualViewport.dispatchEvent(new Event('resize'))");
+        await waitFor(tappable(chatInput), 'O painel acoplado encobriu a caixa de mensagem com o teclado aberto.');
+        await evaluate("Object.assign(visualViewport, {height:844, offsetTop:0}); visualViewport.dispatchEvent(new Event('resize'))");
+    } else {
+        const header = await box(item('drag'));
+        const x = header.x + header.width/2, y = header.y + header.height/2;
+        await touch('touchStart', [{x,y}]);
+        await touch('touchMove', [{x:x-85,y:y+70}]);
+        await touch('touchEnd', []);
+        await waitFor(`${dialog}.getBoundingClientRect().y > ${beforeCompact.y + 45}`, 'A miniatura não se moveu.');
+    }
+    await waitFor(`${image}.naturalWidth === 1280`, 'O PiP perdeu a captura.');
+    const pipImage = await box(image);
+    await command('Input.dispatchMouseEvent', {
+        type:'mouseWheel', x:pipImage.x+pipImage.width/2, y:pipImage.y+pipImage.height/2, deltaX:-16, deltaY:34,
+    });
+    const retained = await box(dialog);
+    const select = async id => {
+        if (width <= 820) {
+            await evaluate("document.querySelector('.chat-mobile-back').click()");
+            await waitFor("document.querySelector('[data-chat-live]').dataset.chatPanel === 'threads'", 'A lista de conversas não abriu.');
+            await waitFor("history.state?.onmyojiChatPanel === 'threads'", 'O histórico móvel não voltou à lista.');
+        }
+        await evaluate(`document.querySelector('[data-chat-thread="${id}"]').click()`);
+        const title = id === target ? 'Controle do navegador remoto' : 'Outra conversa';
+        await waitFor(`document.querySelector('[data-chat-title]').textContent === ${JSON.stringify(title)}`,
+            'Não foi possível trocar de conversa.');
+    };
+    await select(other);
+    await waitFor(`!${dialog}.open && ${open}.dataset.browserActivity === 'active'`, 'O painel ou o estado vazou para outra conversa.');
+    await select(target);
+    await waitFor(`${inPip} && ${item('take')}.textContent === 'Assumir controle' && !${item('take')}.disabled`,
+        'O painel não voltou ao chat original em modo de observação.');
+    const restored = await box(dialog);
+    if (width <= 820 ? Math.abs(restored.height-retained.height) > 2 : Math.abs(restored.y-retained.y) > 2) {
+        throw Error('A posição ou o tamanho do painel não foi preservado.');
+    }
+    await click('take');
+    await waitFor(`${item('take')}.textContent === 'Devolver ao agente'`, 'Não foi possível retomar o controle no PiP.');
     await click('close');
-    await waitFor(`!${dialog}.open`, 'O visualizador continuou aberto.');
+    await waitFor(`!${dialog}.open && ${open}.dataset.browserActivity === 'idle'`, 'Fechar o PiP manteve o navegador pausado.');
+    await evaluate(open + '.click()');
+    await waitFor(`${dialog}.matches(':modal') && ${item('take')}.textContent === 'Assumir controle' && !${item('take')}.disabled`,
+        'Reabrir após fechar não apresentou a ação correta.');
 """
 
 
@@ -155,23 +230,34 @@ def test_browser_takeover_supports_mobile_keyboard_and_pinch(tmp_path, monkeypat
     with BytesIO() as buffer, Image.new("RGB", (1280, 800), "teal") as screenshot:
         screenshot.save(buffer, format="JPEG")
         frame = b64encode(buffer.getvalue()).decode("ascii")
-    controlling = False
+    controller = None
     sequence = 1
     forwarded = []
 
-    def viewer(_operation, _lane, action, payload, check, *, timeout):
-        nonlocal controlling, sequence
+    def viewer(operation, lane, *arguments, timeout):
+        nonlocal controller, sequence
+        if operation.__name__ == "user_activity":
+            if lane.startswith(f"web:{other}:"):
+                return "active"
+            return "paused" if controller else "idle"
+        action, payload, check = arguments
         check()
-        if action in {"take", "release"}:
-            controlling = action == "take"
+        identifier = payload["viewer"]
+        if action == "close" and controller == identifier:
+            controller = None
+        if action == "release":
+            controller = None
         if action == "take":
+            controller = identifier
             sequence += 1
         if action == "input":
-            assert controlling
+            assert controller == identifier
             forwarded.append({key: value for key, value in payload.items() if key not in {"viewer", "action"}})
         return {
-            "status": "paused" if controlling else "ready",
-            "controlling": controlling,
+            "status": "paused" if controller else "ready",
+            "activity": "paused" if controller else "idle",
+            "controlling": controller == identifier,
+            "control_taken": controller is not None,
             "sequence": sequence,
             "frame": frame if action == "frame" and payload.get("after") != sequence else None,
         }
@@ -180,13 +266,19 @@ def test_browser_takeover_supports_mobile_keyboard_and_pinch(tmp_path, monkeypat
     monkeypatch.setattr(gateway.browser.runtime, "submit", viewer)
     with closing(gateway.database):
         target = gateway.store.web_create(owner, "Controle do navegador remoto")["id"]
+        other = gateway.store.web_create(owner, "Outra conversa")["id"]
         browser, cookies = new_browser()
-        script = f"const width = {width}; const target = {json.dumps(target)};\n" + VIEWER_SCENARIO
+        script = f"const width = {width}; const target = {json.dumps(target)}; const other = {json.dumps(other)};\n" + VIEWER_SCENARIO
         with closing(start_web_conversations(gateway)), panel(php, tmp_path, monkeypatch) as (url, process):
             sign_in(browser, url, server=process)
             run_browser_check(tmp_path, url, cookies, script)
 
-    assert forwarded == [
+    wheel = [event for event in forwarded if event["kind"] == "wheel"]
+    assert {key: wheel[-1][key] for key in ("dx", "dy")} == {"dx": -16, "dy": 34}
+    assert all(item["x"] == pytest.approx(0.5, abs=0.01) and item["y"] == pytest.approx(0.5, abs=0.01) for item in wheel)
+    assert sum(item["dx"] for item in wheel[:-1]) * width / 1280 == pytest.approx(30, abs=2)
+    assert sum(item["dy"] for item in wheel[:-1]) * width / 1280 == pytest.approx(18, abs=2)
+    assert [event for event in forwarded if event["kind"] != "wheel"] == [
         {"kind": "click", "x": pytest.approx(0.36, abs=0.01), "y": pytest.approx(0.52, abs=0.01)},
         {"kind": "click", "x": pytest.approx(0.50, abs=0.01), "y": pytest.approx(0.50, abs=0.01)},
         {"kind": "text", "text": "ação 🙂"},

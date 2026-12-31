@@ -298,8 +298,15 @@ class BrowserService:
             if error.code == "browser_disabled":
                 return {"enabled": False}
             raise
+        enabled = diagnostics(self.root)["ready"]
         with self.changed:
-            return {"enabled": diagnostics(self.root)["ready"], "approval": self._pending(grant)}
+            state = {"enabled": enabled, "approval": self._pending(grant)}
+        if enabled and self.runtime.started():
+            try:
+                state["activity"] = self.runtime.submit(self.runtime.user_activity, grant.lane, timeout=0.5)
+            except BrowserError:
+                pass
+        return state
 
     def _pending(self, grant: BrowserContext):
         pending = self.pending.get(grant.lane)
@@ -563,9 +570,10 @@ def validate_view(value: dict, *, preview: bool = False):
         if kind == "click" and fields == {"kind", "x", "y"}:
             if all(type(value[key]) in (int, float) and 0 <= value[key] <= 1 for key in ("x", "y")):
                 return
-        if kind == "wheel" and fields == {"kind", "dx", "dy"}:
+        if kind == "wheel" and fields in ({"kind", "dx", "dy"}, {"kind", "dx", "dy", "x", "y"}):
             if all(type(value[key]) is int and -1200 <= value[key] <= 1200 for key in ("dx", "dy")):
-                return
+                if "x" not in fields or all(type(value[key]) in (int, float) and 0 <= value[key] <= 1 for key in ("x", "y")):
+                    return
         if kind == "text" and fields == {"kind", "text"} and isinstance(value["text"], str) and len(value["text"]) <= 1000:
             return
         if kind == "key" and fields == {"kind", "key"} and isinstance(value["key"], str):
