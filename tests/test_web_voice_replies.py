@@ -354,6 +354,8 @@ def test_radio_worker_publishes_one_player_and_preserves_text_when_split(tmp_pat
         assert not worker.process_next()
         assert answer["voice_state"] == "ready"
         attachment, = answer["attachments"]
+        assert answer["narration_attachment_id"] == attachment["id"]
+        assert answer["narration_excerpt"] is (case != "complete")
         assert attachment["name"] == ("Resposta.wav" if case == "complete" else "Trecho da resposta.wav")
         assert requests == (["Início do relato."] if case == "manual" else ["Início do relato.", "Conclusão final."])
         path, = gateway.settings.project.rglob("*.blob")

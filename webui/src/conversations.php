@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|specialists(?:/[a-z0-9][a-z0-9_-]*(?:/profile)?)?|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/execution-settings|/notifications|/options|/learning|/memory-sessions|/transcribe|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser|/stop|/resume-queue)?)?)\z~D';
+const WEB_CONVERSATIONS_PATH = '~\A/api/(?:browser/settings|codex/(?:usage|settings|login)|specialists(?:/[a-z0-9][a-z0-9_-]*(?:/profile)?)?|projects(?:/workspace/(?:validate|browse)|/[A-Za-z0-9_-]{16,64})?|conversations(?:/execution-settings|/notifications|/options|/learning|/memory-sessions|/voice-session|/transcribe|/[A-Za-z0-9_-]{16,64}(?:/(?:messages|attachments)(?:/[A-Za-z0-9_-]{16,64})?|/messages/[A-Za-z0-9_-]{16,64}/(?:queue|resume|read)|/planning-questions/[A-Za-z0-9_-]{16,64}/answer|/fork/[A-Za-z0-9_-]{16,64}|/browser|/stop|/resume-queue)?)?)\z~D';
 const WEB_CONVERSATIONS_MAX_REQUEST = 262144;
 const WEB_CONVERSATIONS_MAX_REPLY = 2097152;
 const WEB_TASKS_PATH = '~\A/api/tasks(?:/(?:settings|preview|dictation|tags|folders(?:/[a-f0-9]{32}|/inbox)?|[a-f0-9]{32}(?:/(?:run|postpone|complete|reopen|resolve))?))?\z~D';
@@ -205,6 +205,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $usage = $path === '/api/codex/usage';
     $executionSettings = $path === '/api/conversations/execution-settings';
     $notifications = $path === '/api/conversations/notifications';
+    $voiceSession = $path === '/api/conversations/voice-session';
     $turnControl = str_ends_with($path, '/stop') || str_ends_with($path, '/resume-queue');
     $codexSettings = $path === '/api/codex/settings';
     $codexLogin = $path === '/api/codex/login';
@@ -229,7 +230,7 @@ function handleWebConversations(string $root, string $path, string $method, bool
         $path === '/api/specialists/settings' => ['GET', 'POST'],
         in_array($path, ['/api/specialists/browse', '/api/specialists/validate', '/api/specialists/refresh'], true) => ['POST'],
         $specialists => ['GET'],
-        $executionSettings, $notifications, $browser, $path === '/api/conversations/learning', $path === '/api/conversations/memory-sessions' => ['GET', 'POST'],
+        $executionSettings, $notifications, $voiceSession, $browser, $path === '/api/conversations/learning', $path === '/api/conversations/memory-sessions' => ['GET', 'POST'],
         $turnControl => ['POST'],
         $transcription => ['POST'],
         $path === '/api/tasks' => ['GET', 'POST'],
@@ -465,6 +466,10 @@ function handleWebConversations(string $root, string $path, string $method, bool
         webConversationsError(503, 'service_unavailable');
     }
     $trace('', $responseHeaders);
+    if ($voiceSession && $method === 'GET' && $status === 200) {
+        // O CSRF é da sessão autenticada do painel e não é encaminhado ao Gateway.
+        $reply = json_encode(['csrf' => $csrf] + json_decode($reply, true), JSON_THROW_ON_ERROR);
+    }
     http_response_code($status);
     echo $reply;
     exit;

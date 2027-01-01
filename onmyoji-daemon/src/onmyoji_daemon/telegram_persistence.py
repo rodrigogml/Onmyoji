@@ -15,7 +15,7 @@ import threading
 import time
 import re
 import tomllib
-from typing import Any
+from typing import Any, Callable
 
 from .execution_gateway.execution_policy import publish_configuration
 from .telegram_thread_lifecycle import migrate_telegram_thread_lifecycle
@@ -698,6 +698,7 @@ class GatewayStore:
                    global_limit: int = 1024, resolve_options: ExecutionOptions | None = None,
                    attachment_ids: list[str] | None = None, attachment_batch_limit: int = DEFAULT_ATTACHMENT_BATCH,
                    reply_mode: str = "text", voice_note_ids: list[str] | None = None,
+                   require_voice_session: Callable[[], None] | None = None,
                    skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
                    suggest_title: bool = False, block_reply: dict | None = None,
                    attachment_count_limit: int | None = None, planning: bool = False,
@@ -707,6 +708,7 @@ class GatewayStore:
         return self.web.submit(owner, conversation, client_message_id, text, limit=limit, global_limit=global_limit,
                                resolve_options=resolve_options, attachment_ids=attachment_ids,
                                attachment_batch_limit=attachment_batch_limit, reply_mode=reply_mode, voice_note_ids=voice_note_ids,
+                                require_voice_session=require_voice_session,
                                skill_ids=skill_ids, resolve_skills=resolve_skills, suggest_title=suggest_title,
                                block_reply=block_reply, attachment_count_limit=attachment_count_limit,
                                planning=planning, planning_available=planning_available, specialist_id=specialist_id,

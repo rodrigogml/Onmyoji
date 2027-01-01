@@ -43,6 +43,7 @@ from .titles import WebConversationTitles
 from .turn_control import resume_queue, stop
 from .usage import WebCodexUsage
 from .voice import WebVoiceReplies
+from .voice_sessions import PATH as VOICE_SESSION_PATH, VoiceSessions
 
 
 CONFIGURATION = Path("configs/web-ui/conversations.toml")
@@ -80,7 +81,7 @@ RESUME_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/messages/({IDENTIF
 FORK_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/fork/({IDENTIFIER})")
 ATTACHMENT_PATH = re.compile(rf"/api/conversations/({IDENTIFIER})/attachments(?:/({IDENTIFIER}))?")
 ERROR_STATUS = {"invalid_request": 400, "not_found": 404, "idempotency_conflict": 409, "revision_conflict": 409,
-                "turn_changed": 409, "queue_changed": 409, "turn_busy": 409,
+                "turn_changed": 409, "queue_changed": 409, "turn_busy": 409, "voice_session_expired": 409,
                 "conversation_archived": 409, "conversation_busy": 409, "conversation_sync_pending": 409,
                 "invalid_attachments": 400, "attachment_already_sent": 409, "attachment_too_large": 413,
                 "attachment_quota_exceeded": 429,
@@ -309,6 +310,7 @@ class _LocalServer(ThreadingHTTPServer):
         self.gateway = gateway
         self.conversations_enabled = conversations_enabled
         self.options = _ExecutionOptions(gateway)
+        self.voice_sessions = VoiceSessions(gateway)
         self.skills = web_skill_catalog(gateway)
         self.specialists = SpecialistCatalog(gateway.settings.root)
         from ..specialists.runtime import SpecialistRuntime
@@ -711,6 +713,12 @@ class _Handler(BaseHTTPRequestHandler):
         return 200, catalog.settings() if key == "settings" else catalog.detail(key, project)
 
     def _dispatch(self, owner, path, query):
+        if path == VOICE_SESSION_PATH:
+            if query:
+                raise ValueError
+            if self.command == "GET":
+                return 200, {**self._attachment_options(), **self.server.voice_sessions.capabilities()}
+            return 200, self.server.voice_sessions.control(owner, self._json())
         if path == NOTIFICATIONS_PATH:
             if query:
                 raise ValueError
@@ -1055,7 +1063,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise ValueError
         fields = self._json()
         if "client_message_id" not in fields or fields.keys() - {"client_message_id", "text", "attachment_ids", "voice_note_ids", "reply_mode", "skill_ids", "block_reply", "planning",
-                "specialist_id", "specialist_project_id", "work_id", "continue_from_message_id", "specialist_prompt"}:
+                "specialist_id", "specialist_project_id", "work_id", "continue_from_message_id", "specialist_prompt", "voice_session"}:
             raise ValueError
         if type(fields.get("specialist_prompt", False)) is not bool or any(
                 key in fields and not isinstance(fields[key], str)
@@ -1075,6 +1083,12 @@ class _Handler(BaseHTTPRequestHandler):
             raise WebConversationError("invalid_attachments", "Lista de anexos inválida.")
         policy = channel_files(gateway.settings, "web")
         text = fields.get("text", "")
+        require_voice_session = None
+        if "voice_session" in fields:
+            if (reply_mode != "radio" or text != "" or len(voice_notes) != 1 or voice_notes != identifiers
+                    or "block_reply" in fields):
+                raise ValueError
+            require_voice_session = self.server.voice_sessions.admission(owner, fields["voice_session"])
         skill_ids = fields.get("skill_ids")
         planning_available = not planning or gateway.web_planning_available()
         resolve_skills = self.server.skills.prepare(text, skill_ids)
@@ -1087,6 +1101,7 @@ class _Handler(BaseHTTPRequestHandler):
             lambda resolve: store.web_submit(owner, conversation, fields["client_message_id"], text,
                                              limit=gateway.settings.max_pending_items, resolve_options=resolve,
                                              attachment_ids=identifiers, voice_note_ids=voice_notes,
+                                             require_voice_session=require_voice_session,
                                              reply_mode=reply_mode, skill_ids=skill_ids, resolve_skills=resolve_skills,
                                              attachment_batch_limit=policy.max_batch_attachment_bytes,
                                              attachment_count_limit=policy.max_inbound_count,
@@ -1155,7 +1170,9 @@ class _Handler(BaseHTTPRequestHandler):
                   or TURN_CONTROL_PATH.fullmatch(target.path)
                   or READ_PATH.fullmatch(target.path) or PLANNING_ANSWER_PATH.fullmatch(target.path)):
                 allowed = "POST"
-            elif target.path in ("/api/conversations", "/api/conversations/learning", MEMORY_SESSIONS_PATH, NOTIFICATIONS_PATH, PROJECTS_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, USAGE_PATH, CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
+            elif target.path in ("/api/conversations", "/api/conversations/learning", MEMORY_SESSIONS_PATH, VOICE_SESSION_PATH,
+                                  NOTIFICATIONS_PATH, PROJECTS_PATH, CODEX_SETTINGS_PATH, EXECUTION_SETTINGS_PATH, USAGE_PATH,
+                                  CODEX_LOGIN_PATH) or (HISTORY_PATH.fullmatch(target.path) and target.path.endswith("/messages")):
                 allowed = "GET, POST"
             elif target.path == OPTIONS_PATH:
                 allowed = "GET"

@@ -1442,6 +1442,12 @@ class WebConversationRepository:
                     notes = context.get("voice_note_ids")
                     if notes:
                         message["voice_note_ids"] = notes
+                elif voice_state == "ready":
+                    # A síntese é acrescentada depois de toda mídia original, inclusive de outros áudios.
+                    narration = attachments[-1]
+                    if narration["media_type"].startswith("audio/"):
+                        message["narration_attachment_id"] = narration["id"]
+                        message["narration_excerpt"] = narration["name"].startswith("Trecho da resposta.")
         return message
 
     def position_input(self, inbox: str, *, steering_execution: str | None = None) -> None:
@@ -1897,6 +1903,7 @@ class WebConversationRepository:
     def submit(self, owner: str, conversation: str, client_message_id: str, text: str, *, limit: int,
                global_limit: int, resolve_options: ExecutionOptions | None, attachment_ids: list[str] | None,
                attachment_batch_limit: int, reply_mode: str = "text", voice_note_ids: list[str] | None = None,
+               require_voice_session: Callable[[], None] | None = None,
                skill_ids: list[str] | None = None, resolve_skills: SkillSelection | None = None,
                suggest_title: bool = False, block_reply: dict | None = None,
                attachment_count_limit: int | None = None, planning: bool = False,
@@ -1931,6 +1938,9 @@ class WebConversationRepository:
             payload = b"\0voice\0" + payload
         elif reply_mode == "radio":
             payload = b"\0radio\0" + payload
+        if require_voice_session is not None:
+            # A sessão pode mudar na reconexão. A mesma nota continua com o mesmo recibo.
+            payload = b"\0voice-session\0" + payload
         if notes:
             payload = b"\0voice-notes\0" + json.dumps(notes, separators=(",", ":")).encode("ascii") + b"\0" + payload
         if requested_skills:
@@ -2060,7 +2070,9 @@ class WebConversationRepository:
                     context["web_execution"]["reasoning_summary"] = preferences["reasoning_summary"]
             elif model is not None or effort is not None or speed is not None:
                 raise WebConversationError("service_unavailable", "Opções de execução indisponíveis.")
-            if (specialist or specialist_prompt or self.queue_revision(gateway_id, generation)
+            if require_voice_session is not None:
+                require_voice_session()
+            if (require_voice_session is not None or specialist or specialist_prompt or self.queue_revision(gateway_id, generation)
                     or self.db.execute("""SELECT 1 FROM web_delegation_roots WHERE gateway_id=?
                         AND generation=? AND state IN ('waiting','answered')""", (gateway_id, generation)).fetchone()):
                 context["web_separate"] = True
