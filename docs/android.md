@@ -8,6 +8,8 @@ No navegador do celular, entre no painel, abra **Ferramentas → Aplicativos** e
 
 O primeiro APK de desenvolvimento, versão 1.0.0, usava uma chave de teste. Se ele estiver instalado, preserve os rascunhos locais e remova essa versão antes de instalar o primeiro APK assinado pelo publicador. Será preciso entrar de novo. O histórico das conversas fica na instância. Nas próximas versões, o Android reconhece a mesma assinatura e oferece a atualização pelo novo APK.
 
+A partir de `Onmyoji-1.0.1.apk`, o nome do instalador indica a versão do aplicativo. A página mostra separadamente a versão do Onmyōji que o distribui. O APK assinado anterior, identificado como `2027.01.01.2`, aceita a atualização para 1.0.1 porque o código numérico do Android continua crescendo.
+
 Depois de atualizar a instância, reabra ou recarregue o painel para receber alterações web, como layout, estilos e funcionalidades implementadas no servidor ou na PWA. Uma página já aberta pode continuar com os recursos anteriores. Mudanças em Kotlin, permissões, Android Auto, ícone do instalador, modelo de voz local ou novos recursos da ponte exigem instalar o APK atualizado. A distribuição acompanha toda versão do Onmyōji, inclusive quando a mudança é exclusiva da Web. O app já instalado continua na versão anterior até a confirmação da atualização pelo usuário.
 
 ## Primeiro uso no celular
@@ -57,14 +59,20 @@ O script baixa e verifica o SHA-256 do [modelo português vosk-model-small-pt-0.
 | pilot | `apk/pilot/` e `bundle/pilot/` | APK para assinatura e distribuição pelo painel e AAB opcional para teste interno ou fechado no Google Play |
 | release | `apk/release/` | APK sem assinatura para telefone, sem templates automotivos |
 
+### Identidade visual
+
+O mesmo APK atende a diferentes instâncias. No primeiro acesso, a tela de conexão usa a identidade do Onmyōji. O aplicativo guarda a origem HTTPS informada nas preferências privadas do aparelho e abre o painel em uma WebView. A sessão é a do painel. A tela de login e as páginas Web usam a Skin oferecida pela instância. O ícone do aplicativo, a abertura do sistema e os controles nativos de voz continuam usando os recursos comuns do APK.
+
 ### Publicação pelo repositório da base
 
 A máquina que publica a base usa JDK 21, Gradle 8.14.3 e Android SDK Build Tools 36.0.0. Instâncias que recebem as versões pelo Git dispensam essas ferramentas. O diretório `android-app/distribution/` contém o produto final, com um único APK assinado e seu manifesto JSON. O histórico de versões fica no Git. A compilação intermediária usa `tmp/android/`.
 
 1. Preserve uma cópia de segurança privada de `configs/android-publisher/` no publicador. A chave e a senha ficam fora do Git, do APK e da área de downloads. Em uma troca de máquina, restaure ambas antes de publicar. O comando `python -B android-app/distribute.py --init-key` é exclusivo da criação inicial de uma identidade. Ele recusa substituir uma identidade ou um instalador existente.
 2. Em uma nova cópia do repositório de publicação, habilite o hook local com `python -B android-app/distribute.py --install-hook`. Se já houver um hook próprio, integre a chamada `python -B android-app/distribute.py --staged` ao pre-commit do publicador. Os repositórios das instâncias conservam seus próprios hooks.
-3. Incremente `SETUP_VERSION` e prepare para commit os arquivos validados. O hook compila a variante pilot, assina, verifica e inclui o APK e o manifesto no mesmo commit. A versão visível é a do Onmyōji. O código numérico reserva 10 mil revisões por dia a partir de 2020. Uma troca de certificado, regressão de versão ou falha na compilação interrompe a publicação.
-4. Para pré-validar a distribuição antes do commit, use `python -B android-app/distribute.py --publish` e `python -B android-app/distribute.py --check`. O comando de verificação também funciona sem acesso à chave. Execute `python -B -m pytest tests/test_android_distribution.py tests/test_web_applications_http.py` para validar o download e a integridade.
+3. Incremente `SETUP_VERSION` e prepare para commit os arquivos validados. O `versionCode` continua derivado da data e revisão da base, com 10 mil revisões por dia a partir de 2020. Android usa esse número para ordenar atualizações.
+4. Escolha o próximo `versionName` em `android-app/version.txt`. Para correções e recompilações de distribuição, o hook incrementa automaticamente a revisão se mantiver o valor anterior. Para uma funcionalidade compatível, aumente o segundo número e zere o último. Para uma mudança incompatível, aumente o primeiro e zere os demais. Por exemplo, a partir de 1.3.7, as escolhas são 1.3.8, 1.4.0 e 2.0.0. Prepare qualquer alteração explícita do arquivo antes do commit.
+5. O hook compila a variante pilot, assina, verifica e inclui o arquivo de versão, o APK `Onmyoji-X.Y.Z.apk` e o manifesto no mesmo commit. Substitui apenas o pacote da publicação anterior. Uma troca de certificado, regressão de versão ou falha na compilação interrompe a publicação.
+6. Para pré-validar a distribuição antes do commit, use `python -B android-app/distribute.py --publish` e `python -B android-app/distribute.py --check`. Inclua a atualização de `version.txt` e a troca do APK e do manifesto no índice do Git. A pré-validação e o commit da mesma publicação usam a mesma versão. A verificação funciona sem acesso à chave. Execute `python -B -m pytest tests/test_android_distribution.py tests/test_web_applications_http.py` para validar o download e a integridade.
 
 O painel autenticado confere versão, estrutura do pacote, tamanho e SHA-256. Se a atualização for interrompida e os arquivos divergirem, a página informa a indisponibilidade. Em uma instância antiga com conexão lenta, o primeiro download da base pode superar o limite do atualizador web anterior. Nesse caso use a atualização pelo setup.
 

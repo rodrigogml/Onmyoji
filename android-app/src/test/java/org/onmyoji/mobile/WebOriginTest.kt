@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebOriginTest {
+    @Test fun installerUsesServerVersionAndRejectsPaths() {
+        assertEquals("Onmyoji-2.10.3.apk", WebTransfers.installerName(
+            "attachment; filename=\"Onmyoji-2.10.3.apk\""))
+        for (name in listOf("../Onmyoji-1.0.1.apk", "Onmyoji-1.0.apk", "Onmyoji-01.0.1.apk", "Onmyoji-2.0.0.apk.exe")) {
+            assertThrows(java.io.IOException::class.java) {
+                WebTransfers.installerName("attachment; filename=\"$name\"")
+            }
+        }
+    }
+
     @Test fun onlyThePanelInstallerOrConversationFilesCanBeSaved() {
         val origin = "https://painel.local:8443"
         val route = "/api/applications/android"

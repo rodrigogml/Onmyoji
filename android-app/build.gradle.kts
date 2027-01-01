@@ -6,7 +6,10 @@ plugins {
 }
 
 layout.buildDirectory.set(file("../tmp/android/build"))
-// A mesma fonte que o painel e o atualizador consultam, inclusive fora do Git.
+// O Android ordena atualizações por versionCode. A versão visível segue o ciclo do app.
+val appVersion = providers.gradleProperty("onmyojiAppVersion")
+    .orElse(providers.fileContents(layout.projectDirectory.file("version.txt")).asText.map { it.trim() }).get()
+require(Regex("""(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}""").matches(appVersion))
 val versionSource = providers.fileContents(layout.projectDirectory.file(
     "../onmyoji-daemon/src/onmyoji_daemon/state_layout.py")).asText.get()
 val productVersion = Regex("""(?m)^SETUP_VERSION\s*=\s*"([0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+)"\s*$""")
@@ -32,7 +35,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = productCode.toInt()
-        versionName = productVersion
+        versionName = appVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk.abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
     }

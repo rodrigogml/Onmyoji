@@ -149,7 +149,7 @@ internal class WebTransfers(
 
     fun attachment(url: String, disposition: String?, mime: String?) {
         runCatching {
-            if (url == origin + INSTALLER) download(url, "Onmyoji.apk", APK_MIME)
+            if (url == origin + INSTALLER) download(url, installerName(disposition), APK_MIME)
             else download(url, URLUtil.guessFileName(url, disposition, mime), mime)
         }
             .onFailure { activity.message("Não foi possível salvar o anexo.") }
@@ -244,6 +244,13 @@ internal class WebTransfers(
     companion object {
         private const val INSTALLER = "/api/applications/android"
         private const val APK_MIME = "application/vnd.android.package-archive"
+        // A versão oferecida pelo painel pode ser mais recente que a instalada.
+        private val installerHeader = Regex(
+            """(?i:attachment;[ \t]*filename=)"(Onmyoji-(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\.apk)"[ \t]*"""
+        )
+        internal fun installerName(disposition: String?): String =
+            installerHeader.matchEntire(disposition.orEmpty())?.groupValues?.get(1)
+                ?: throw IOException("Nome de instalador inválido.")
         internal fun allowedDownload(url: String, origin: String): Boolean =
             Panel.trusted(url, origin) && (url == origin + INSTALLER || ATTACHMENT.matches(url.toHttpUrl().encodedPath))
 

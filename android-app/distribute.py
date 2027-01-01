@@ -19,14 +19,41 @@ ROOT = APP.parent
 VERSION = "onmyoji-daemon/src/onmyoji_daemon/state_layout.py"
 TEMP = ROOT / "tmp/android"
 DIST = APP / "distribution"
-APK = DIST / "Onmyoji.apk"
+APP_VERSION = APP / "version.txt"
 MANIFEST = DIST / "manifest.json"
 KEYS = ROOT / "configs/android-publisher"
 PASSWORD = KEYS / "password"
 KEY = KEYS / "signing.p12"
 INPUTS = ("android-app", "webui/public/assets/pwa-icon-512.png", VERSION, ":(exclude)android-app/distribution")
-OUTPUTS = tuple(path.relative_to(ROOT).as_posix() for path in (APK, MANIFEST))
+CATALOG = MANIFEST.relative_to(ROOT).as_posix()
+PACKAGES = "android-app/distribution/*.apk"
 WINDOWS = os.name == "nt"
+
+
+def semver(value: str) -> tuple[int, int, int]:
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", value):
+        raise ValueError("Use MAJOR.MINOR.PATCH em android-app/version.txt.")
+    major, minor, patch = map(int, value.split("."))
+    return major, minor, patch
+
+
+def next_version(current: str, prior: dict | None) -> str:
+    selected = semver(current)
+    if not prior:
+        return current
+    # A primeira distribuição assinada usou a data da base, após o app de teste 1.0.0.
+    old = prior["version"] if "setupVersion" in prior else "1.0.0"
+    major, minor, patch = semver(old)
+    if current == old:
+        return f"{major}.{minor}.{patch + 1}"
+    if selected not in ((major, minor, patch + 1), (major, minor + 1, 0), (major + 1, 0, 0)):
+        raise ValueError(f"Escolha a próxima revisão, menor ou maior a partir de {old}.")
+    return current
+
+
+def apk_for(version: str) -> Path:
+    semver(version)
+    return DIST / f"Onmyoji-{version}.apk"
 
 
 def product(source: str) -> tuple[str, int]:
@@ -82,7 +109,7 @@ def signing_env() -> dict[str, str]:
 
 def initialize(jdk: Path) -> None:
     # Operação explícita, sem rotação automática se uma máquina perder a chave.
-    if APK.exists() or MANIFEST.exists() or git("ls-files", "--", *OUTPUTS) or KEYS.exists():
+    if any(DIST.glob("*.apk")) or MANIFEST.exists() or git("ls-files", "--", PACKAGES, CATALOG) or KEYS.exists():
         raise ValueError("Publicador já inicializado. Restaure o material de assinatura original.")
     if git("check-ignore", "--", "configs/android-publisher/signing.p12") != "configs/android-publisher/signing.p12":
         raise ValueError("Área de credenciais sem proteção contra inclusão no Git.")
@@ -96,7 +123,7 @@ def initialize(jdk: Path) -> None:
     print("Identidade de assinatura criada. Faça backup privado do diretório do publicador.")
 
 
-def inspect(apk: Path, version: str, code: int, jdk: Path, sdk: Path) -> dict:
+def inspect(apk: Path, version: str, setup: str, code: int, jdk: Path, sdk: Path) -> dict:
     signer = [str(jdk / "java"), "-jar", str(sdk / "lib/apksigner.jar")]
     proof = subprocess.check_output([*signer, "verify", "--print-certs", str(apk)], encoding="utf-8")
     fingerprint = re.findall(r"certificate SHA-256 digest: ([0-9a-f]{64})", proof)
@@ -113,38 +140,58 @@ def inspect(apk: Path, version: str, code: int, jdk: Path, sdk: Path) -> dict:
     with zipfile.ZipFile(apk) as archive:
         if "assets/model-pt/final.mdl" not in archive.namelist() or "networkSecurityConfig" in manifest:
             raise ValueError("Modelo de voz ausente ou configuração de testes no APK.")
-    return {"version": version, "versionCode": code, "bytes": apk.stat().st_size, "sha256": digest(apk),
+    return {"version": version, "setupVersion": setup, "file": apk.name,
+            "versionCode": code, "bytes": apk.stat().st_size, "sha256": digest(apk),
             "certificateSha256": fingerprint[0]}
 
 
 def previous() -> dict | None:
-    if git("ls-tree", "--name-only", "HEAD", "--", OUTPUTS[1]):
-        return json.loads(git("show", "HEAD:" + OUTPUTS[1]))
+    if git("ls-tree", "--name-only", "HEAD", "--", CATALOG):
+        return json.loads(git("show", "HEAD:" + CATALOG))
     return None
 
 
-def publish(version: str, code: int, jdk: Path, sdk: Path, prior: dict | None) -> None:
+def publish(version: str, setup: str, code: int, jdk: Path, sdk: Path, prior: dict | None) -> list[str]:
     if not KEY.is_file() or not PASSWORD.is_file():
         raise ValueError("Restaure a assinatura do publicador antes de gerar uma versão.")
     if prior and code <= prior["versionCode"]:
         raise ValueError("Incremente SETUP_VERSION antes de publicar outro APK.")
-    subprocess.run([sys.executable, "-B", str(APP / "build.py"), "assemblePilot"], check=True, cwd=ROOT)
+    apk = apk_for(version)
+    old = None
+    if prior:
+        old = apk_for(prior["version"]) if "setupVersion" in prior else DIST / "Onmyoji.apk"
+        if old.exists() and (old.is_symlink() or digest(old) != prior["sha256"]):
+            raise ValueError("O APK anterior foi modificado localmente.")
+    if any(path not in (apk, old) or path.is_symlink() for path in DIST.glob("*.apk")):
+        raise ValueError("Há outro APK no diretório de distribuição. Confira os arquivos locais.")
+    subprocess.run([sys.executable, "-B", str(APP / "build.py"),
+                    f"-PonmyojiAppVersion={version}", "assemblePilot"], check=True, cwd=ROOT)
     unsigned, = (TEMP / "build/outputs/apk/pilot").glob("*-unsigned.apk")
     with tempfile.TemporaryDirectory(dir=TEMP) as folder:
-        signed = Path(folder) / APK.name
+        signed = Path(folder) / apk.name
         subprocess.run([str(jdk / "java"), "-jar", str(sdk / "lib/apksigner.jar"), "sign",
                         "--ks", str(KEY), "--ks-key-alias", "onmyoji", "--ks-pass", "env:APK_STORE_PASS",
                         "--v4-signing-enabled", "false", "--out", str(signed), str(unsigned)],
                        env=signing_env(), check=True)
-        record = inspect(signed, version, code, jdk, sdk)
+        record = inspect(signed, version, setup, code, jdk, sdk)
         if prior and record["certificateSha256"] != prior["certificateSha256"]:
             raise ValueError("Assinatura diferente da versão publicada. Restaure a chave original.")
         description = Path(folder) / MANIFEST.name
         description.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
         DIST.mkdir(exist_ok=True)
-        signed.replace(APK)
+        signed.replace(apk)
         description.replace(MANIFEST)
+        if APP_VERSION.read_text(encoding="utf-8").strip() != version:
+            version_file = Path(folder) / APP_VERSION.name
+            version_file.write_text(version + "\n", encoding="utf-8", newline="\n")
+            version_file.replace(APP_VERSION)
+        if old and old.exists():
+            old.replace(Path(folder) / old.name)
     print(f"APK {version} assinado e verificado, com Android Auto.")
+    outputs = [CATALOG, apk.relative_to(ROOT).as_posix(), APP_VERSION.relative_to(ROOT).as_posix()]
+    if old and git("ls-files", "--", old.relative_to(ROOT).as_posix()):
+        outputs.append(old.relative_to(ROOT).as_posix())
+    return outputs
 
 
 def install_hook() -> None:
@@ -180,21 +227,25 @@ def main() -> None:
             return
         if git("diff", "--name-only", "--", *INPUTS) or git("ls-files", "--others", "--exclude-standard", "--", *INPUTS):
             raise ValueError("Há fontes Android fora do índice. Separe-as antes da publicação.")
-        if git("diff", "--name-only", "--", *OUTPUTS):
+        if git("diff", "--name-only", "--", PACKAGES, CATALOG):
             raise ValueError("Há alterações locais no instalador fora do índice. Confira antes de publicar.")
     jdk, sdk = toolchain()
     if args.init_key:
         return initialize(jdk)
     source = git("show", ":" + VERSION) if args.staged else (ROOT / VERSION).read_text(encoding="utf-8")
-    version, code = product(source)
+    setup, code = product(source)
+    version = APP_VERSION.read_text(encoding="utf-8").strip()
     if args.check:
-        if inspect(APK, version, code, jdk, sdk) != json.loads(MANIFEST.read_text(encoding="utf-8")):
+        apk = apk_for(version)
+        if (list(DIST.glob("*.apk")) != [apk] or apk.is_symlink()
+                or inspect(apk, version, setup, code, jdk, sdk) != json.loads(MANIFEST.read_text(encoding="utf-8"))):
             raise ValueError("O catálogo não corresponde ao APK.")
         print(f"APK {version} verificado.")
         return
-    publish(version, code, jdk, sdk, previous())
+    prior = previous()
+    outputs = publish(next_version(version, prior), setup, code, jdk, sdk, prior)
     if args.staged:
-        git("add", "--", *OUTPUTS)
+        git("add", "-A", "--", *outputs)
 
 
 if __name__ == "__main__":

@@ -16,8 +16,9 @@ require_once __DIR__ . '/skin-pwa.php';
     <p class="mobile-app-car"><strong>Android Auto</strong> <span>Experimental</span></p>
     <?php if ($androidPackage !== null) : ?>
         <footer>
-            <span>Versão <?= $escape($androidPackage['version']) ?> · <?= $escape($androidPackage['size']) ?></span>
-            <a class="primary-button" href="/api/applications/android" download="Onmyoji.apk">
+            <span>Versão <?= $escape($androidPackage['version']) ?> · <?= $escape($androidPackage['size']) ?><br>
+                <small>Base <?= $escape($androidPackage['setupVersion']) ?></small></span>
+            <a class="primary-button" href="/api/applications/android" download="<?= $escape($androidPackage['file']) ?>">
                 <?= $icon('download') ?> Baixar APK
             </a>
         </footer>
