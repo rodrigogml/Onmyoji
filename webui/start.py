@@ -331,6 +331,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         brand = BRAND_PATTERN.fullmatch(path)
         panel_path = path in {"/", "/index.php"}
+        android_package = path == "/api/applications/android"
         gateway_path = (path == "/api/browser/settings" or CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path)
                         or SPECIALIST_PATTERN.fullmatch(path) or PROJECT_PATTERN.fullmatch(path) or TASK_PATH.fullmatch(path))
         dictation = self.command == "POST" and path == "/api/tasks/dictation"
@@ -343,6 +344,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         try:
             headers, dedicated = self._request_headers()
             if dedicated:
+                if android_package:
+                    self.send_error(404)
+                    return
                 if not path.startswith("/"):
                     raise ValueError("Caminho inválido.")
                 length = self._request_body_length(False, app_content=True)
@@ -353,7 +357,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 self._request_body_length(False)
                 self._static_asset(path, query, brand[1] if brand else None)
                 return
-            if not (panel_path or panel_proof or gateway_path or app_launch or app_content or oauth_path or path in PWA_PATHS):
+            if not (panel_path or panel_proof or android_package or gateway_path or app_launch or app_content or oauth_path or path in PWA_PATHS):
                 self.send_error(404)
                 return
             params = parse_qs(query, max_num_fields=64) if panel_path and self.command == "POST" else {}

@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebOriginTest {
+    @Test fun onlyThePanelInstallerOrConversationFilesCanBeSaved() {
+        val origin = "https://painel.local:8443"
+        val route = "/api/applications/android"
+        assertTrue(WebTransfers.allowedDownload(origin + route, origin))
+        assertTrue(WebTransfers.allowedDownload(
+            "$origin/api/conversations/0123456789abcdef/attachments/0123456789abcdef?download=1", origin))
+        for (url in listOf("https://outro.local$route", "https://painel.local$route", "$origin$route?file=test",
+            "$origin$route/other", "$origin/api/applications", "$origin/api/applications/other",
+            "$origin/api/setup", "$origin/$route", "$origin$route#foo")) {
+            assertFalse(url, WebTransfers.allowedDownload(url, origin))
+        }
+    }
+
     @Test fun configuredAddressIsAnHttpsOrigin() {
         assertEquals("https://painel.local", Panel.canonical("https://PAINEL.local:443/"))
         assertEquals("https://[::1]:8765", Panel.canonical("https://[::1]:8765/"))

@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_web_conversations_http import panel
+from tests.test_web_update_destination import backend
 from tests.web_admin_http import create_admin, new_browser, sign_in, tls_certificate
 from webui import start
 
@@ -594,6 +595,47 @@ def test_web_update_refresh_detects_a_new_upstream_commit_with_a_recent_cache(lo
     assert git(root, "rev-parse", "refs/remotes/upstream/main") == latest
     assert git(root, "rev-parse", "HEAD") == installed
     assert not git(root, "status", "--porcelain")
+
+
+def test_web_update_reserves_time_for_explicit_fetch_only(local_preview):
+    root, *_ = local_preview
+    limits = backend(root, """
+        set_time_limit(30);
+        updateFetch($root, background: true);
+        $passive = (int) ini_get('max_execution_time');
+        checkUpdate($root, refreshUpstream: true);
+        $explicit = (int) ini_get('max_execution_time');
+        set_time_limit(600);
+        refreshUpdate($root);
+        echo json_encode([$passive, $explicit, (int) ini_get('max_execution_time')]);
+    """)
+    assert limits == [30, 210, 600]
+
+
+def test_web_update_installs_android_package_and_manifest_together(local_preview):
+    root, initial, _, web, fields, _, _, _ = local_preview
+    upstream = root.parent / "upstream"
+    distribution = Path("android-app/distribution")
+    (upstream / distribution).mkdir(parents=True)
+    package = b"PK\x03\x04" + bytes(range(256)) * 8192
+    manifest = {"version": "2026.11.29.10", "size": len(package)}
+    (upstream / distribution / "Onmyoji.apk").write_bytes(package)
+    (upstream / distribution / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    layout = upstream / "onmyoji-daemon/src/onmyoji_daemon/state_layout.py"
+    layout.write_text('LAYOUT_VERSION = 2\nSETUP_VERSION = "2026.11.29.10"\n', encoding="utf-8")
+    git(upstream, "add", "--", distribution.as_posix())
+    git(upstream, "commit", "-qam", "Distribui o APK com a nova versão")
+
+    status, reply = web(refresh_upstream=True, ajax=True)
+    assert status == 200 and reply["ok"], reply
+    assert git(root, "rev-parse", "refs/remotes/upstream/main") == git(upstream, "rev-parse", "HEAD")
+    assert git(root, "rev-parse", "HEAD") == initial
+    assert not (root / distribution).exists()
+
+    finish_job(web, fields(reply["markup"], "update:apply"))
+    assert (root / distribution / "Onmyoji.apk").read_bytes() == package
+    assert json.loads((root / distribution / "manifest.json").read_text(encoding="utf-8")) == manifest
+    assert (root / "identity.txt").read_text(encoding="utf-8") == "identidade local"
 
 
 def test_web_update_refresh_retries_after_a_recent_upstream_failure(local_preview):

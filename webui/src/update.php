@@ -14,6 +14,9 @@ const WEBUI_UPDATE_LAYOUT = 'onmyoji-daemon/src/onmyoji_daemon/state_layout.py';
 const WEBUI_UPDATE_GITIGNORE_TEMPLATE = 'shikigami-template/.gitignore';
 const WEBUI_UPDATE_GITIGNORE_REVIEW = 'As regras gerenciadas do .gitignore foram sincronizadas. Revise as alterações locais para continuar.';
 const WEBUI_UPDATE_CACHE_SECONDS = 1800;
+// O fetch inclui o APK. Só as consultas explícitas podem ocupar o servidor por mais tempo.
+const WEBUI_UPDATE_FETCH_SECONDS = 180;
+const WEBUI_UPDATE_BACKGROUND_FETCH_SECONDS = 18;
 const WEBUI_UPDATE_DIRECTORY = 'tmp/web-ui/update';
 const WEBUI_UPDATE_MERGE_MESSAGE = 'Merge de atualização do Onmyōji';
 
@@ -245,7 +248,7 @@ function checkUpdate(string $root, bool $refreshUpstream = false): array
         if ($refreshUpstream || !updateCacheIsRecent($cache)) {
             updateWithLock($root, static function () use ($root, $refreshUpstream) {
                 if ($refreshUpstream || !updateCacheIsRecent(updateReadCache($root))) {
-                    updateFetch($root);
+                    updateFetch($root, background: !$refreshUpstream);
                 }
             }, upstream: true);
             $state = updateReadReferences($root);
@@ -481,12 +484,17 @@ function updateUnknown(array $state, string $message): array
     return $state;
 }
 
-function updateFetch(string $root): void
+function updateFetch(string $root, bool $background = false): void
 {
+    $timeout = $background ? WEBUI_UPDATE_BACKGROUND_FETCH_SECONDS : WEBUI_UPDATE_FETCH_SECONDS;
+    $phpLimit = (int) ini_get('max_execution_time');
+    if (!$background && $phpLimit > 0 && $phpLimit < $timeout + 30) {
+        set_time_limit($timeout + 30);
+    }
     $fetched = false;
     try {
         $result = updateGit($root, ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', 'upstream',
-            '+refs/heads/main:' . WEBUI_UPDATE_UPSTREAM], 18);
+            '+refs/heads/main:' . WEBUI_UPDATE_UPSTREAM], $timeout);
         $fetched = $result['code'] === 0 && updateCommit($root, WEBUI_UPDATE_UPSTREAM) !== null;
     } catch (RuntimeException) {
         // O cache evita repetir falhas nas consultas em segundo plano.

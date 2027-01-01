@@ -1,1 +1,2 @@
 *.toml text eol=lf
+android-app/distribution/*.apk binary

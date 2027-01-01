@@ -20,7 +20,7 @@ from tests.web_admin_http import create_admin, new_browser, sign_in
 ROOT = Path(__file__).resolve().parents[1]
 MAIN_SECTIONS = (
     "conversas", "tarefas", "notas", "visao-geral", "projetos", "apps", "keepass-access",
-    "daemon", "agendamentos",
+    "aplicativos", "daemon", "agendamentos",
 )
 SETTINGS_SECTIONS = (
     "skin", "anexos", "audio", "keepass", "codex", "execucao", "notificacoes", "especialistas",

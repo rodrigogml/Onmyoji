@@ -16,6 +16,14 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 
 $path = explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0];
+if ($path === '/api/applications/android') {
+    require __DIR__ . '/../src/auth.php';
+    requireWebAdministrator($root, $secure, $_SERVER['REQUEST_METHOD'], true);
+    session_write_close();
+    require_once __DIR__ . '/../src/instance.php';
+    require __DIR__ . '/../src/applications.php';
+    downloadAndroidPackage($root);
+}
 require __DIR__ . '/../src/conversations.php';
 require __DIR__ . '/../src/miniapps-catalog.php';
 $miniAppLaunch = [];
@@ -133,6 +141,7 @@ $sections = [
     'projetos' => ['label' => 'Projetos', 'group' => 'Instância', 'icon' => 'projects'],
     'apps' => ['label' => 'Mini Apps', 'group' => 'Instância', 'icon' => 'code'],
     'keepass-access' => ['label' => 'Cofre & 2FA', 'group' => 'Ferramentas', 'icon' => 'safe'],
+    'aplicativos' => ['label' => 'Aplicativos', 'group' => 'Ferramentas', 'icon' => 'applications'],
     'daemon' => ['label' => 'Daemon', 'group' => 'Serviços', 'icon' => 'daemon'],
     'mini-apps' => ['label' => 'Publicação de Mini Apps', 'group' => 'Serviços', 'icon' => 'globe', 'hidden' => true],
     'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
@@ -815,6 +824,11 @@ $enabled = $isPublicationSettings || $isChannelMedia || $isMcpProfileSection || 
     || in_array($section, ['visao-geral', 'skin', 'codex', 'developer-instructions', 'skills', 'apps', 'mini-apps', 'keepass', 'daemon', 'git', 'mcp-email', 'mcp-ssh', 'mcp-browser', 'mcp-memory', 'mcp-vintem', 'mcp-nfse', 'hosts', 'agendamentos'], true);
 
 switch ($section) {
+    case 'aplicativos':
+        require __DIR__ . '/../src/applications.php';
+        $enabled = true;
+        $androidPackage = androidPackageDetails($root, $version);
+        break;
     case 'developer-instructions':
         $instructionSource = $_GET['file'] ?? '';
         if (!is_string($instructionSource) || !preg_match('/\A[a-z-]{1,32}\z/', $instructionSource)) {

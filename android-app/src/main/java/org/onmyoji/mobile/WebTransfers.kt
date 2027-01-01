@@ -139,10 +139,7 @@ internal class WebTransfers(
 
     fun download(url: String?, name: String?, mime: String?) {
         check(download == null)
-        if (url != null) {
-            require(Panel.trusted(url, origin))
-            require(ATTACHMENT.matches(url.toHttpUrl().encodedPath))
-        }
+        if (url != null) require(allowedDownload(url, origin))
         val target = Download(url, safeName(name))
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType(mime ?: "application/octet-stream").putExtra(Intent.EXTRA_TITLE, target.name)
@@ -151,7 +148,10 @@ internal class WebTransfers(
     }
 
     fun attachment(url: String, disposition: String?, mime: String?) {
-        runCatching { download(url, URLUtil.guessFileName(url, disposition, mime), mime) }
+        runCatching {
+            if (url == origin + INSTALLER) download(url, "Onmyoji.apk", APK_MIME)
+            else download(url, URLUtil.guessFileName(url, disposition, mime), mime)
+        }
             .onFailure { activity.message("Não foi possível salvar o anexo.") }
     }
 
@@ -190,6 +190,9 @@ internal class WebTransfers(
                         client.newCall(request).execute().use { response ->
                             if (response.code != 200 || response.header("Content-Disposition")
                                     ?.startsWith("attachment", ignoreCase = true) != true) throw IOException()
+                            if (link == origin + INSTALLER &&
+                                response.header("Content-Type")?.substringBefore(';')?.trim() != APK_MIME)
+                                throw IOException()
                             checkNotNull(resolver.openOutputStream(target, "wt")).use { out ->
                                 checkNotNull(response.body).byteStream().copyTo(out)
                             }
@@ -239,6 +242,11 @@ internal class WebTransfers(
     }
 
     companion object {
+        private const val INSTALLER = "/api/applications/android"
+        private const val APK_MIME = "application/vnd.android.package-archive"
+        internal fun allowedDownload(url: String, origin: String): Boolean =
+            Panel.trusted(url, origin) && (url == origin + INSTALLER || ATTACHMENT.matches(url.toHttpUrl().encodedPath))
+
         private const val PICK = 11
         private const val SAVE = 12
         private val ATTACHMENT = Regex("/api/conversations/[a-zA-Z0-9_-]{16,64}/attachments/[a-zA-Z0-9_-]{16,64}")

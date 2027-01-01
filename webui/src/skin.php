@@ -323,7 +323,7 @@ function skinPanelAssets(string $root, array $skin): array
         $directory = webAuthDirectory($root, ['state', 'web-ui', 'public-skin'], true);
         foreach ($images as $asset => [$key, $fallback]) {
             $source = $skin[$key . 'Path'] ?? $fallback;
-            $digest = ($skin['assetDigests'][$key] ?? null) ?: ($fallback === null ? false : $defaultDigest);
+            $digest = ($key === null ? null : ($skin['assetDigests'][$key] ?? null)) ?: ($fallback === null ? false : $defaultDigest);
             if ($source !== null && is_string($digest)) {
                 $name = $digest . '.png';
                 $target = $directory . DIRECTORY_SEPARATOR . $name;

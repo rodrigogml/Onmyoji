@@ -1,9 +1,21 @@
+import java.time.LocalDate
+
 plugins {
     id("com.android.application") version "8.13.1"
     id("org.jetbrains.kotlin.android") version "2.2.20"
 }
 
 layout.buildDirectory.set(file("../tmp/android/build"))
+// A mesma fonte que o painel e o atualizador consultam, inclusive fora do Git.
+val versionSource = providers.fileContents(layout.projectDirectory.file(
+    "../onmyoji-daemon/src/onmyoji_daemon/state_layout.py")).asText.get()
+val productVersion = Regex("""(?m)^SETUP_VERSION\s*=\s*"([0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+)"\s*$""")
+    .find(versionSource)?.groupValues?.get(1) ?: error("SETUP_VERSION inválida")
+val versionDate = LocalDate.parse(productVersion.substringBeforeLast('.').replace('.', '-'))
+val revision = productVersion.substringAfterLast('.').toInt()
+require(revision in 0..9999)
+val productCode = (versionDate.toEpochDay() - LocalDate.of(2020, 1, 1).toEpochDay()) * 10000 + revision + 1
+require(productCode in 1L..2100000000L)
 val panelIcon by tasks.registering(Sync::class) {
     from("../webui/public/assets/pwa-icon-512.png") {
         into("drawable-nodpi")
@@ -19,8 +31,8 @@ android {
         applicationId = "org.onmyoji.mobile"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = productCode.toInt()
+        versionName = productVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk.abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
     }

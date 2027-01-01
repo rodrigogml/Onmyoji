@@ -19,6 +19,8 @@ $versionedAsset = static function (string $name): string {
 
 $icon = static function (string $name): string {
     $path = match ($name) {
+        'applications' => '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2" transform="rotate(45 17.5 6.5)"/>',
+        'download' => '<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
         'overview' => '<rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/>',
         'projects' => '<circle cx="12" cy="7.5" r="2.5"/><path d="M12 2.5V5m-1.2 4.7L5 21m8.2-11.3L19 21M7.8 15.5h8.4"/>',
         'flag' => '<path d="M5 22V3.5"/><path d="M5 4c5-5 9 3 15 0v11c-6 3-10-5-15 0Z" fill="currentColor"/>',

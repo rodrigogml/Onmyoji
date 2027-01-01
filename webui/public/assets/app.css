@@ -924,6 +924,51 @@ a.kpi-system-status:hover {
     background: var(--surface);
 }
 
+.mobile-app-card {
+    display: grid;
+    gap: 1.25rem;
+    width: min(100%, 34rem);
+    padding: clamp(1rem, 3vw, 1.5rem);
+    align-self: start;
+    justify-self: start;
+}
+
+.mobile-app-card header, .mobile-app-card footer, .mobile-app-car, .mobile-app-card a {
+    display: flex;
+    align-items: center;
+    gap: .85rem;
+}
+
+.mobile-app-card h2, .mobile-app-card p { margin: 0; }
+.mobile-app-card h2 { font-size: 1.2rem; }
+.mobile-app-card header p, .mobile-app-card footer { font-size: .9rem; color: var(--muted); }
+.mobile-app-card footer, .mobile-app-car { flex-wrap: wrap; }
+.mobile-app-car span {
+    border-radius: 1rem;
+    padding: .2rem .7rem;
+    background: var(--surface-hover);
+    color: var(--gold);
+    font-size: .82rem;
+}
+
+.mobile-app-card footer {
+    border-top: 1px solid var(--border);
+    padding-block-start: 1.1rem;
+    justify-content: space-between;
+}
+
+.mobile-app-card a {
+    gap: .5rem;
+    justify-content: center;
+    text-decoration: none;
+}
+
+.mobile-app-card a svg { width: 1.2rem; height: 1.2rem; }
+
+@media (max-width: 32rem) {
+    .mobile-app-card a { width: 100%; }
+}
+
 .panel-planned {
     border-color: var(--border-strong);
     background: color-mix(in srgb, var(--surface) 80%, var(--background));
