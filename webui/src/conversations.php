@@ -264,6 +264,8 @@ function handleWebConversations(string $root, string $path, string $method, bool
     $query = $queryOverride ?? ($_SERVER['QUERY_STRING'] ?? '');
     $goal = str_ends_with($path, '/messages') && $query === 'goal=1';
     $conversationPage = $path === '/api/conversations' || (str_ends_with($path, '/messages') && !$goal);
+    $validatesModel = ($method === 'POST' && ($conversationPage || $goal || $path === '/api/projects'))
+        || ($method === 'PATCH' && ($project || preg_match('~\A/api/conversations/[A-Za-z0-9_-]{16,64}\z~D', $path) === 1));
     $modelOptions = $path === '/api/conversations/options' && in_array($query, ['', 'refresh=1'], true);
     $timedConversation = $conversationPage || $modelOptions;
     $proxyRequestId = $_SERVER['HTTP_X_ONMYOJI_REQUEST_ID'] ?? '';
@@ -373,12 +375,12 @@ function handleWebConversations(string $root, string $path, string $method, bool
         'method' => $method,
         'header' => "Accept: application/json\r\nAuthorization: Bearer $token\r\nX-Onmyoji-Principal: $owner\r\nConnection: close\r\n",
         'timeout' => match (true) {
+            $validatesModel => 65.0, // Inclui a espera de até 60 s pelo catálogo no Gateway.
             $browserSettings => 36.0,
             $specialists, $executionSettings, $notifications, $turnControl => 10.0,
             $browser => 8.0,
             $codexSettings, $usage && $method === 'POST' => 85.0,
             $file && $method === 'GET', $fork, $resume => 60.0,
-            $method === 'POST' && str_ends_with($path, '/messages') => 12.0,
             $goal, $path === '/api/conversations/options' && str_starts_with($query, 'extensions=1') => 12.0,
             $conversationPage => 5.0,
             default => 2.0,

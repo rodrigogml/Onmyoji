@@ -451,7 +451,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             # A requisição OAuth usa o host validado e dispensa qualquer sessão administrativa.
             headers = {"Host": headers["Host"], "Connection": "close"}
         else:
-            timeout = {"catalog": 7.5, "history": 7.5, "create": 7.5, "models": 4.5, "submit": 14}.get(operation, 510)
+            timeout = {"catalog": 7.5, "history": 7.5, "create": 70, "models": 4.5, "submit": 70}.get(operation, 510)
             upstream = http.client.HTTPConnection(BACKEND_HOST, self.server.backend_port, timeout=timeout)
         try:
             body = None

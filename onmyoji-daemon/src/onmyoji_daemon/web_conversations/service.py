@@ -65,6 +65,8 @@ CODEX_LOGIN_PATH = "/api/codex/login"
 CODEX_SETTINGS_PATH = "/api/codex/settings"
 EXECUTION_SETTINGS_PATH = "/api/conversations/execution-settings"
 _OPTIONS_WAIT = 0.9
+_OPTIONS_QUERY_TIMEOUT = 25
+_OPTIONS_VALIDATION_WAIT = 60
 _OPTIONS_TTL = 30
 _OPTIONS_STALE_TTL = 300
 _OPTIONS_FAILURE_TTL = 4
@@ -181,7 +183,7 @@ class _ExecutionOptions:
         catalogue = None
         try:
             if not self.gateway.stop_event.is_set():
-                catalogue = self.gateway._execution_model_catalog(timeout=10)
+                catalogue = self.gateway._execution_model_catalog(timeout=_OPTIONS_QUERY_TIMEOUT)
         except (OSError, RuntimeError, ValueError):
             pass  # A resposta pública informa indisponibilidade com código estável.
         finally:
@@ -201,29 +203,36 @@ class _ExecutionOptions:
                 self.refresh = None
                 done.set()
 
-    def _get(self, *, fetch, force=False):
-        with self.lock:
-            usable = self._usable()
-            now = time.monotonic()
-            if not force and usable and now < self.expires and self.retry_at == 0:
-                return self.catalogue
-            if not fetch or self.gateway.stop_event.is_set():
+    def _fresh(self):
+        return self.refresh is None and self._usable() and time.monotonic() < self.expires and self.retry_at == 0
+
+    def _start_refresh(self, *, force=False):
+        if self.gateway.stop_event.is_set():
+            return None
+        epoch = self._process_epoch()
+        if self.refresh is None and (force or time.monotonic() >= self.retry_at or epoch != self.attempt_epoch):
+            self.refresh = threading.Event()
+            args = (self.refresh, self.revision, epoch)
+            threading.Thread(target=self._load, args=args, daemon=True, name="web-execution-options").start()
+        return self.refresh
+
+    def _wait_for_fresh(self, deadline):
+        while (remaining := deadline - time.monotonic()) > 0:
+            with self.lock:
+                if self._fresh():
+                    return self.catalogue
+                done = self._start_refresh()
+            if done is None or not done.wait(remaining):
                 return None
-            epoch = self._process_epoch()
-            if self.refresh is None and (force or now >= self.retry_at or epoch != self.attempt_epoch):
-                self.refresh = threading.Event()
-                args = (self.refresh, self.revision, epoch)
-                threading.Thread(target=self._load, args=args, daemon=True, name="web-execution-options").start()
-            if usable and not force:
-                return self.catalogue
-            done = self.refresh
-        if done is not None:
-            done.wait(_OPTIONS_WAIT)  # A consulta pode continuar sem manter o PHP ocupado.
-        with self.lock:
-            return self.catalogue if self._usable() else None
+            # Uma troca de conta ou de processo pode ter descartado a consulta.
+        return None
 
     def public(self, *, refresh=False):
-        self._get(fetch=True, force=refresh)
+        with self.lock:
+            done = self._start_refresh(force=refresh) if refresh or not self._fresh() else None
+            wait = done is not None and (refresh or not self._usable())
+        if wait:
+            done.wait(_OPTIONS_WAIT)
         with self.lock:
             catalogue = self.catalogue if self._usable() else None
             refreshing = self.refresh is not None and not self.gateway.stop_event.is_set()
@@ -254,14 +263,11 @@ class _ExecutionOptions:
             if model is None and reasoning_effort is None and speed in ("", "default") and not validate_defaults:
                 return default_model, default_effort, speed
             with self.lock:
-                current = catalogue is not None and catalogue is self.catalogue and self._usable()
-                loading = self.refresh is not None and not self.gateway.stop_event.is_set()
+                current = catalogue is not None and catalogue is self.catalogue and self._fresh()
             if not current:
                 if may_fetch:
                     raise _CatalogueRequired
-                if loading:
-                    raise WebConversationError("execution_options_loading", "O catálogo de modelos está carregando.")
-                raise WebConversationError("execution_options_unavailable", "O catálogo de execução está indisponível.")
+                raise WebConversationError("execution_options_unavailable", "Não foi possível confirmar o catálogo de modelos do Codex.")
             selected = model if model is not None else default_model
             if model is None and validate_defaults and selected not in catalogue:
                 system_model = self.gateway.settings.model
@@ -293,13 +299,17 @@ class _ExecutionOptions:
         return resolve
 
     def resolve_for(self, operation):
-        """Valida a seleção no snapshot vigente, consultando o Codex só para overrides."""
-        catalogue = self._get(fetch=False)
-        try:
-            return operation(self._resolver(catalogue, may_fetch=True))
-        except _CatalogueRequired:
-            catalogue = self._get(fetch=True)
-            return operation(self._resolver(catalogue, may_fetch=False))
+        """Aguarda o catálogo vigente fora da transação que admite a operação."""
+        deadline = time.monotonic() + _OPTIONS_VALIDATION_WAIT
+        with self.lock:
+            catalogue = self.catalogue if self._fresh() else None
+        while True:
+            try:
+                return operation(self._resolver(catalogue, may_fetch=True))
+            except _CatalogueRequired:
+                catalogue = self._wait_for_fresh(deadline)
+                if catalogue is None:
+                    return operation(self._resolver(None, may_fetch=False))
 
 
 class _LocalServer(ThreadingHTTPServer):

@@ -527,6 +527,14 @@ SEND_CHECK = r"""
     await waitFor(`${select('[data-chat-live-history]')}.textContent.includes('Escreva uma mensagem para começar.')`,
         'O histórico da conversa retomada não voltou após a tentativa de envio.');
 
+    await evaluate(`(() => {
+        const setTimer = window.setTimeout;
+        window.setTimeout = (callback, milliseconds, ...args) => {
+            if (milliseconds < 70000) return setTimer.call(window, callback, milliseconds, ...args);
+            window.setTimeout = setTimer;
+            return setTimer.call(window, callback, 100, ...args);
+        };
+    })()`);
     await click(send);
     await waitFor(`${notice('error', 'Envio sem confirmação.')} && sendRequests.length === 2 && ${editable} && ${preserved} && ${enabled}`, 'O tempo limite não informou a falha ou perdeu o rascunho.');
     await click(send);

@@ -12,6 +12,7 @@ import ssl
 import sys
 import sysconfig
 import threading
+import time
 from types import SimpleNamespace
 import urllib.error
 from urllib.parse import urlencode
@@ -57,14 +58,14 @@ def panel(php, root, monkeypatch, *, tls_context=None, proxied=False):
         start.stop_server(server)
 
 
-def request(browser, url, path, data=None, *, method=None, csrf=None, headers=None):
+def request(browser, url, path, data=None, *, method=None, csrf=None, headers=None, timeout=5):
     outgoing = {"Accept": "application/json", "Content-Type": "application/json", **(headers or {})}
     if csrf is not None:
         outgoing["X-CSRF-Token"] = csrf
     req = urllib.request.Request(url + path, headers=outgoing, method=method,
                                  data=None if data is None else json.dumps(data).encode("utf-8"))
     try:
-        response = browser.open(req, timeout=5)
+        response = browser.open(req, timeout=timeout)
     except urllib.error.HTTPError as error:
         response = error
     with response:
@@ -168,6 +169,44 @@ def install_model_catalog(gateway, monkeypatch):
         ]}
 
     monkeypatch.setattr(gateway, "_app_client", lambda: SimpleNamespace(request=model_list))
+
+
+def test_chat_submission_survives_a_slow_catalogue_refresh_through_the_panel(tmp_path, monkeypatch):
+    php = shutil.which("php")
+    if not php:
+        pytest.skip("PHP CLI não disponível.")
+    shutil.copytree(Path(__file__).resolve().parents[1] / "webui", tmp_path / "webui")
+    create_admin(php, tmp_path)
+    (tmp_path / "configs/web-ui/conversations.toml").write_text("enabled = true\n", encoding="utf-8")
+    gateway = gateway_for(tmp_path)
+    monkeypatch.setattr(gateway, "_wake_worker", lambda _conversation: None)
+    install_model_catalog(gateway, monkeypatch)
+    browser, _ = new_browser()
+    with closing(gateway.database), closing(start_web_conversations(gateway)) as service, panel(
+        php, tmp_path, monkeypatch, proxied=True,
+    ) as (url, process):
+        csrf = csrf_from(sign_in(browser, url, server=process))
+        status, response = request(browser, url, "/api/conversations", {"model": "rapido"}, csrf=csrf)
+        assert status == 201, response
+        path = f"/api/conversations/{response['conversation']['id']}/messages"
+        service.invalidate_options()
+        client = gateway._app_client()
+        model_list = client.request
+
+        def slow_model_list(method, params, *, timeout):
+            if not params.get("cursor"):
+                assert timeout > 12.2
+                time.sleep(12.2)  # A consulta excede o antigo prazo de 12 s do PHP.
+            return model_list(method, params, timeout=timeout)
+
+        client.request = slow_model_list
+        monkeypatch.setattr(gateway, "_app_client", lambda: client)
+        prompt = {"client_message_id": str(uuid4()), "text": "Primeiro envio após invalidar o cache"}
+        status, response = request(browser, url, path, prompt, csrf=csrf, timeout=20)
+        assert status == 202, response
+        assert request(browser, url, path, prompt, csrf=csrf) == (202, response)
+        admitted, = gateway.database.execute("SELECT turn_context FROM inbox_items WHERE origin='web'").fetchall()
+        assert json.loads(admitted[0])["web_execution"]["model"] == "rapido"
 
 
 def test_global_browser_settings_apply_to_chats_with_and_without_projects(tmp_path, monkeypatch):

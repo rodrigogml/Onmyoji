@@ -190,10 +190,10 @@ export function initializeChat(chat) {
             && (resource === '/api/conversations' || (/^\/api\/conversations\/[a-zA-Z0-9_-]{16,64}\/messages$/.test(resource)
                 && !/[?&](?:export|goal)=/.test(path)));
         if (!read) {
-            const admission = method === 'POST' && (resource === '/api/conversations'
-                || (/^\/api\/conversations\/[a-zA-Z0-9_-]{16,64}\/messages$/.test(resource) && !/[?&]goal=/.test(path)));
-            const admissionTimeout = resource === '/api/conversations' ? 9500 : 16500;
-            return requestOnce(path, body, method, admission ? { timeoutMs: admissionTimeout, ...options } : options);
+            const validatesModel = (method === 'POST' && (resource === '/api/conversations'
+                || /^\/api\/conversations\/[a-zA-Z0-9_-]{16,64}\/messages$/.test(resource)))
+                || (method === 'PATCH' && /^\/api\/conversations\/[a-zA-Z0-9_-]{16,64}$/.test(resource));
+            return requestOnce(path, body, method, validatesModel ? { timeoutMs: 75000, ...options } : options);
         }
         const readOptions = { timeoutMs: 9500, ...options };
         const started = performance.now();

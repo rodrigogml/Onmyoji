@@ -318,7 +318,7 @@ export function bindChatGoals(chat, { input, request, endpoint, consumeCommand, 
         state.error = '';
         render(state);
         try {
-            const submit = (conversation) => request(endpoint(conversation) + '?goal=1', payload, 'POST', { timeoutMs: 12000 });
+            const submit = (conversation) => request(endpoint(conversation) + '?goal=1', payload, 'POST');
             const result = owner.id ? await submit(owner) : await startConversation(owner, created => {
                 owner = created;
                 current.thread = created;

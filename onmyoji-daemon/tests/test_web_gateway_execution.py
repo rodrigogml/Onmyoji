@@ -1734,36 +1734,64 @@ def test_web_catalog_uses_all_visible_models_and_compatible_efforts(web_gateway)
     assert len(app.calls) == 2
 
 
-def test_web_catalogue_signals_loading_until_a_shared_refresh_finishes(web_gateway, monkeypatch):
+@pytest.mark.parametrize("cache", ["cold", "expired", "invalidated"])
+def test_web_submission_waits_for_a_shared_catalogue_refresh(web_gateway, monkeypatch, cache):
     gateway, _ = web_gateway
-    release = threading.Event()
-    started = threading.Event()
+    service = _ExecutionOptions(gateway)
+    owner = "b" * 64
+    conversation = gateway.store.web_create(owner)["id"]
+    service.resolve_for(lambda resolve: gateway.store.web_update_preferences(
+        owner, conversation, revision=1, model="alternate", resolve_options=resolve,
+    ))
+    if cache == "cold":
+        service = _ExecutionOptions(gateway)
+    elif cache == "expired":
+        service.catalogue = {"probe": (("medium",), "medium", [])}
+        service.expires = 0
+    else:
+        service.invalidate()
+    release, started, sent = threading.Event(), threading.Event(), threading.Event()
+    reads = []
+    receipts = []
 
-    def catalogue(**_kwargs):
+    def catalogue(*, timeout):
+        reads.append(timeout)
         started.set()
-        if not release.wait(5):
-            raise CodexProtocolError("O teste não liberou a consulta do catálogo.")
-        return {"probe": (("medium",), "medium", [])}
+        assert release.wait(5)
+        return {"alternate": (("high",), "high", [])}
+
+    def submit():
+        try:
+            receipts.append(service.resolve_for(lambda resolve: gateway.store.web_submit(
+                owner, conversation, "a" * 16, "Primeiro envio", resolve_options=resolve,
+            )))
+        except WebConversationError as error:
+            receipts.append(error.code)
+        finally:
+            sent.set()
 
     monkeypatch.setattr(gateway, "_execution_model_catalog", catalogue)
     monkeypatch.setattr("onmyoji_daemon.web_conversations.service._OPTIONS_WAIT", 0)
-    service = _ExecutionOptions(gateway)
+    first = service.public()
+    assert started.wait(2)
+    flag = "refreshing" if cache == "expired" else "loading"
+    assert first[flag] is True
+    pending = service.refresh
+    worker = threading.Thread(target=submit, daemon=True)
+    worker.start()
     try:
-        first = service.public()
-        assert started.wait(2)
-        pending = service.refresh
-        assert first["loading"] is True and first["available"] is False and first["models"] == []
         assert service.public() == first and service.refresh is pending
-        with pytest.raises(WebConversationError) as sending:
-            service.resolve_for(lambda resolve: resolve("probe", "medium"))
-        assert sending.value.code == "execution_options_loading"
+        assert not sent.wait(0.1), receipts
+        history = gateway.store.web_history(owner, conversation)["messages"]
+        assert not any(item["role"] == "user" for item in history)
     finally:
         release.set()
+        worker.join(3)
 
-    assert pending.wait(2)
-    ready = service.public()
-    assert ready["available"] is True and "loading" not in ready
-    assert ready["models"] == [{"id": "probe", "reasoning_efforts": ("medium",), "default_reasoning_effort": "medium", "service_tiers": []}]
+    assert not worker.is_alive()
+    assert len(reads) == 1 and len(receipts) == 1
+    assert receipts[0]["client_message_id"] == "a" * 16
+    assert [model["id"] for model in service.public()["models"]] == ["alternate"]
 
 
 def test_web_catalogue_refresh_reloads_and_validates_efforts_from_the_current_process(web_gateway, monkeypatch):
@@ -1856,8 +1884,6 @@ def test_web_catalogue_does_not_publish_partial_pages_after_refresh_failure(web_
     if failure == "invalid_page":
         assert result["available"] is True and result["stale"] is True
         assert result["models"] == original == service.public()["models"]
-        assert service.resolve_for(lambda resolve: resolve("probe", "medium")) == ("probe", "medium")
-        service.stale_until = 0
         with pytest.raises(WebConversationError) as unavailable:
             service.resolve_for(lambda resolve: resolve("probe", "medium"))
         assert unavailable.value.code == "execution_options_unavailable"
@@ -1866,28 +1892,12 @@ def test_web_catalogue_does_not_publish_partial_pages_after_refresh_failure(web_
         assert service.public()["available"] is True  # Uma nova consulta já usa o novo processo.
 
 
-def test_web_catalogue_refresh_serves_existing_choices_and_detects_removed_models(web_gateway, monkeypatch):
+def test_web_catalogue_refresh_rejects_a_model_removed_since_the_old_snapshot(web_gateway, monkeypatch):
     gateway, _ = web_gateway
     service = _ExecutionOptions(gateway)
-    release, started = threading.Event(), threading.Event()
-
-    def models(**_kwargs):
-        started.set()
-        if not release.wait(5):
-            raise CodexProtocolError("A consulta do teste não foi liberada.")
-        return {"replacement": ((), "", [])}
-
     assert service.public()["available"] is True
     service.expires = 0
-    monkeypatch.setattr(gateway, "_execution_model_catalog", models)
-    try:
-        assert service.resolve_for(lambda resolve: resolve("alternate", "high")) == ("alternate", "high")
-        assert started.wait(2)
-        pending = service.refresh
-        assert service.public()["refreshing"] is True
-    finally:
-        release.set()
-    assert pending.wait(2)
+    monkeypatch.setattr(gateway, "_execution_model_catalog", lambda **_: {"replacement": ((), "", [])})
     with pytest.raises(WebConversationError) as removed:
         service.resolve_for(lambda resolve: resolve("alternate", "high"))
     assert removed.value.code == "invalid_execution_preferences"
