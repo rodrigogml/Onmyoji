@@ -398,6 +398,11 @@ if ($chatLive ?? false) :
                         <button class="chat-icon-button" type="button" data-chat-attach aria-label="Anexar arquivos" title="Anexar arquivos" disabled><?= $chatIcon('paperclip') ?></button>
                         <input type="file" data-chat-audio-picker accept="audio/*" hidden>
                         <button class="chat-icon-button" type="button" data-chat-record aria-label="Gravar áudio" title="Gravar áudio" disabled><?= $chatIcon('microphone') ?></button>
+                        <button class="chat-icon-button" type="button" data-chat-call aria-label="Ligar" title="Ligar" hidden>
+                            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M4 3h4l2 5-3 2a16 16 0 0 0 7 7l2-3 5 2v4q0 2-3 1A20 20 0 0 1 3 6q-1-3 1-3Z"/>
+                            </svg>
+                        </button>
                         <button class="chat-send" type="button" data-chat-stop aria-label="Interromper execução e pausar fila"
                                 title="Interromper execução e pausar fila" hidden><?= $chatIcon('stop') ?></button>
                         <button class="chat-send" type="submit" data-chat-send aria-label="Enviar mensagem" title="Enviar mensagem"><?= $chatIcon('send') ?></button>

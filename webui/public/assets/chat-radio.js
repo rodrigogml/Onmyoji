@@ -14,6 +14,7 @@ export function bindChatRadio(chat, getThread, readMessage) {
         const thread = getThread();
         if (!thread || thread.replyMode !== 'radio' || thread.record.archived || thread.deleted
             || thread.voiceAvailable === false || document.hidden || !document.hasFocus()
+            || document.documentElement.hasAttribute('data-native-call')
             || messages.inert || !chat.getClientRects().length || view?.ariaBusy === 'true'
             || document.querySelector('dialog:modal, #settings-drawer[role="dialog"]')) return;
         return thread;

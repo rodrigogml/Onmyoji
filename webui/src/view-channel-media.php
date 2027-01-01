@@ -2,6 +2,54 @@
 
 declare(strict_types=1);
 
+if ($section === 'audio') : ?>
+    <form class="panel settings-form" data-native-voice hidden aria-labelledby="native-voice-title">
+        <header class="panel-header">
+            <?= $icon('microphone') ?>
+            <h2 id="native-voice-title">Conversação por voz</h2>
+        </header>
+        <div class="form-fields">
+            <p class="form-field-hint">Estas opções valem neste dispositivo a partir da próxima ligação.</p>
+            <label class="form-field">
+                <span>Comando de envio</span>
+                <input type="text" name="end_word" required maxlength="40" autocomplete="off">
+            </label>
+            <label class="switch-field">
+                <span>Também enviar após uma pausa na fala</span>
+                <input type="checkbox" name="silence_send" role="switch">
+            </label>
+            <label class="form-field">
+                <span>Silêncio para enviar (segundos)</span>
+                <input type="number" name="silence_seconds" min="1" max="30" required>
+            </label>
+            <label class="form-field">
+                <span>Comando de cancelamento</span>
+                <input type="text" name="cancel_phrase" required maxlength="40" autocomplete="off">
+            </label>
+            <label class="form-field">
+                <span>Silêncio para confirmar o cancelamento (segundos)</span>
+                <input type="number" name="cancel_seconds" min="1" max="10" required>
+            </label>
+            <label class="switch-field">
+                <span>Pausar a resposta quando eu começar a falar</span>
+                <input type="checkbox" name="interrupt_playback" role="switch">
+            </label>
+            <label class="switch-field">
+                <span>Retomar a resposta do mesmo ponto se eu cancelar minha fala</span>
+                <input type="checkbox" name="resume_on_cancel" role="switch">
+            </label>
+            <label class="form-field">
+                <span>Sensibilidade do microfone (0 a 100)</span>
+                <input type="number" name="sensitivity" min="0" max="100" required>
+            </label>
+            <p role="status" data-native-feedback></p>
+        </div>
+        <footer class="form-footer">
+            <button type="submit" class="primary-button">Salvar neste dispositivo</button>
+        </footer>
+    </form>
+<?php endif;
+
 if ($channelMediaError !== null) {
     renderPortalMessage('error', $channelMediaError);
     return;

@@ -24,6 +24,11 @@ declare(strict_types=1);
                     <button type="button" class="primary-button secondary-button" data-notice-retry hidden>Consultar novamente</button>
                 </div>
                 <p data-notice-status role="status"></p>
+                <div class="notice-actions" data-native-channels hidden>
+                    <button type="button" class="primary-button secondary-button" data-channel="conversations">Som de conversas</button>
+                    <button type="button" class="primary-button secondary-button" data-channel="events">Som de eventos</button>
+                    <button type="button" class="primary-button secondary-button" data-channel="calls">Som de ligações</button>
+                </div>
             </div>
         <?php }); ?>
         <?php $renderContentPanel('notice-events', 'mail', 'Eventos', static function (): void { ?>

@@ -1,0 +1,15 @@
+<resources>
+    <color name="panel_background">#0B101C</color>
+    <color name="panel_primary">#F5CF74</color>
+    <color name="panel_text">#F1F4FC</color>
+    <color name="panel_muted">#A7B2C9</color>
+    <string name="panel_brand">Onmyōji</string>
+    <string name="panel_description">Conecte-se ao seu Shikigami</string>
+    <string name="panel_address">Endereço do painel</string>
+    <string name="panel_hint">https://painel.exemplo.com</string>
+    <string name="panel_help">Use o endereço HTTPS de uma instância de confiança. Você entrará na sua conta no próprio painel.</string>
+    <string name="panel_connect">Conectar</string>
+    <string name="panel_retry">Reconectar</string>
+    <string name="panel_error">Confira a conexão, o endereço e o certificado HTTPS do painel.</string>
+    <string name="panel_invalid">Use HTTPS, sem usuário, senha, caminho ou parâmetros.</string>
+</resources>

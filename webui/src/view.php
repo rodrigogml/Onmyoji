@@ -284,6 +284,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <script src="<?= $escape($versionedAsset('codex-settings.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('execution-settings.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('web-notifications.js')) ?>" type="module"></script>
+    <script src="<?= $escape($versionedAsset('native-panel.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('python-maintenance.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('specialists-settings.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('cloudflare.js')) ?>" type="module"></script>

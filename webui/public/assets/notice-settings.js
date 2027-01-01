@@ -1,4 +1,7 @@
+import { nativeAvailable, nativeCall, nativeState, onNativeEvent } from './native-bridge.js';
+
 function deviceName() {
+    if (nativeAvailable('notifications')) return 'Onmyōji · Android';
     const ua = navigator.userAgent;
     const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox|FxiOS/.test(ua) ? 'Firefox'
         : /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'Navegador';
@@ -13,6 +16,7 @@ function applicationKey(key) {
 }
 
 function canPush() {
+    if (nativeAvailable('notifications')) return false;
     return window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 }
 
@@ -52,6 +56,7 @@ export function mountNoticeSettings(root, { read, save, request, schedule }) {
     const field = name => root.querySelector('[data-notice-' + name + ']');
     const state = field('state'), status = field('status'), permission = field('permission');
     const label = field('label'), email = field('email'), push = field('push'), portal = field('portal');
+    const channels = root.querySelector('[data-native-channels]');
     const test = field('test'), retry = field('retry'), list = field('devices'), confirm = field('confirm');
     let snapshot, registration, device, pending, closed, removing, testTimer, needsRenewal;
     const local = () => snapshot?.devices.find(item => item.id === snapshot.current);
@@ -71,7 +76,8 @@ export function mountNoticeSettings(root, { read, save, request, schedule }) {
             const name = document.createElement('strong');
             name.textContent = item.label + (item.id === snapshot.current ? ' (este dispositivo)' : '');
             const description = document.createElement('small');
-            description.textContent = (item.push ? 'Portal e sistema' : 'Só no portal') + ' · '
+            const app = item.id === snapshot.current && read()?.native && nativeAvailable('notifications');
+            description.textContent = (app ? 'Aplicativo e sistema' : item.push ? 'Portal e sistema' : 'Só no portal') + ' · '
                 + (item.email ? 'Conversas por e-mail' : 'Avisos de e-mail desativados');
             const remove = document.createElement('button');
             remove.type = 'button';
@@ -112,6 +118,19 @@ export function mountNoticeSettings(root, { read, save, request, schedule }) {
         portal.classList.toggle('secondary-button', !push.hidden || Boolean(current));
         test.hidden = !current;
         test.disabled = Boolean(current?.push && !activePush);
+        if (channels && nativeAvailable('notifications')) {
+            const enabled = current && read()?.native && nativeState().notices;
+            channels.hidden = false;
+            field('prepare').hidden = true;
+            permission.textContent = nativeState().notices ? 'Avisos permitidos no Android' : 'Sem permissão no Android';
+            field('hint').textContent = 'O Android pode exibir avisos enquanto o aplicativo estiver em uso ou durante uma ligação. Ajuste o som e a vibração por canal.';
+            state.textContent = !current ? 'Desativadas' : enabled ? 'Aplicativo e sistema' : 'Só no aplicativo';
+            push.hidden = Boolean(enabled);
+            push.textContent = 'Ativar no Android';
+            portal.hidden = Boolean(current && !read()?.native);
+            portal.textContent = 'Usar só no aplicativo';
+            test.disabled = false;
+        }
         email.checked = Boolean(current?.email);
         email.disabled = !current;
         retry.hidden = true;
@@ -168,7 +187,7 @@ export function mountNoticeSettings(root, { read, save, request, schedule }) {
         }
         if (!current && !label.value) label.value = deviceName();
         if (saved?.enabled !== Boolean(current) || saved?.push !== Boolean(current?.push)) {
-            save({ device, enabled: Boolean(current), push: Boolean(current?.push) });
+            save({ device, enabled: Boolean(current), push: Boolean(current?.push), native: Boolean(saved?.native && current) });
         }
     }
 
@@ -176,13 +195,18 @@ export function mountNoticeSettings(root, { read, save, request, schedule }) {
 
     async function activate(background) {
         if (!label.value.trim()) throw new Error('Informe um nome para este dispositivo.');
-        const subscription = background ? await subscribe(registration, snapshot.public_key, local()?.push_status === 'expired') : null;
+        const native = nativeAvailable('notifications');
+        if (native && background) {
+            const permission = await nativeCall('notice.permission');
+            if (!permission.notices) throw new Error('Libere as notificações para o Onmyōji nos ajustes do Android.');
+        }
+        const subscription = background && !native ? await subscribe(registration, snapshot.public_key, local()?.push_status === 'expired') : null;
         const result = await request({ action: 'register', device, label: label.value.trim(), subscription });
         Object.assign(snapshot, result);
         needsRenewal = false;
-        save({ device, enabled: true, push: background });
+        save({ device, enabled: true, push: background && !native, native: background && native });
         if (!background) await unsubscribe();
-        feedback(background ? 'Notificações ativadas neste dispositivo.' : 'Avisos ativados só no portal.');
+        feedback(background ? 'Notificações ativadas neste dispositivo.' : native ? 'Avisos só no aplicativo.' : 'Avisos ativados só no portal.');
     }
 
     async function unsubscribe() {
@@ -244,10 +268,16 @@ export function mountNoticeSettings(root, { read, save, request, schedule }) {
     }));
 
     const repaint = () => { if (!pending) render(); };
+    const detach = onNativeEvent('state', repaint);
+    channels?.addEventListener('click', event => {
+        const channel = event.target.closest('[data-channel]')?.dataset.channel;
+        if (channel) void run(() => nativeCall('notice.settings', { channel }));
+    });
     window.addEventListener('focus', repaint);
     void reload();
     return { root, reload, dispose() {
         closed = true;
+        detach();
         clearTimeout(testTimer);
         window.removeEventListener('focus', repaint);
     } };

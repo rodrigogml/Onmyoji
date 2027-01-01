@@ -18,6 +18,7 @@ import { bindChatNavigation } from './chat-navigation.js';
 import { bindChatAttachments, sameAttachments } from './chat-attachments.js';
 import { bindReplyAudio, narratedAttachment } from './chat-reply-audio.js';
 import { bindChatRadio } from './chat-radio.js';
+import { nativeAvailable, nativeCall, nativeReady, nativeState, onNativeEvent } from './native-bridge.js';
 import { bindChatSharePicker } from './chat-share-picker.js';
 import { createCommentPanel, mergeCommentWindow, prependCommentPage, visibleActivityKinds } from './chat-activity.js';
 import { bindChatTelemetry, sameTelemetry } from './chat-telemetry.js';
@@ -54,6 +55,7 @@ export function initializeChat(chat) {
     const form = chat.querySelector('[data-chat-composer]');
     const { input, refresh: refreshComposer } = bindChatComposer(form.querySelector('[data-chat-input]'), codeTemplate);
     const send = form.querySelector('[data-chat-send]');
+    const call = form.querySelector('[data-chat-call]');
     const cancelUpload = chat.querySelector('[data-chat-cancel-upload]');
     const fileClose = chat.querySelector('[data-chat-close-files]');
     const filesTitle = chat.querySelector('[data-chat-files-title]');
@@ -676,6 +678,7 @@ export function initializeChat(chat) {
         cancelUpload.disabled = Boolean(active?.uploadController?.signal.aborted);
         attachments.syncDraftControls();
         send.disabled = Boolean(openingHistory || draft.queueAction || preparingDraft);
+        if (call) call.disabled = Boolean(input.readOnly || openingHistory || preparingDraft || attachments.busy(draft));
         syncComposerState();
         syncRegions();
         markVisibleReplyRead();
@@ -2823,6 +2826,34 @@ export function initializeChat(chat) {
         },
         addShare: addShareToDraft,
     });
+    if (call) {
+        function syncCall() {
+            call.hidden = !nativeAvailable('voiceCall');
+            call.title = nativeState().call ? 'Voltar à ligação' : 'Ligar';
+            call.setAttribute('aria-label', call.title);
+        }
+        void nativeReady().then(syncCall);
+        const detach = onNativeEvent('state', syncCall);
+        chat.closest('[data-portal-chat]')?.addEventListener('portal:chat-discard', detach, { once: true });
+        call.addEventListener('click', async () => {
+            const thread = composerThread();
+            if (attachments.busy(thread) || call.disabled) return;
+            const draft = {
+                conversation_id: thread.id || '',
+                title: thread.title || 'Nova conversa',
+                project_id: thread.record.project_id || '',
+                ...thread.executionPreferences,
+                learning_mode: thread.shortcutLearningMode ?? thread.learningMode,
+                skill_ids: skills.selection(thread),
+                planning: planningSelected(thread),
+                ...specialistFields(thread),
+            };
+            call.disabled = true;
+            try { await nativeCall('voice.start', draft); }
+            catch (error) { showChatFeedback(composerFeedback, error.message, 'warning'); }
+            finally { if (chat.isConnected) syncControls(); }
+        });
+    }
     const openLifecycle = bindConversationLifecycle(chat, { apply: applyLifecycle, completed: finishLifecycle, failure: lifecycleFailure });
     function chooseLifecycle(action, thread = active) {
         if (!thread || thread.deleted || thread.mutating || thread.sending || thread.recoveringDraft) return;

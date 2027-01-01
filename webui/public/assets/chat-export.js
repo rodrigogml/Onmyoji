@@ -1,6 +1,7 @@
 import { notifyChat } from './chat-notifications.js';
 import { specialistLabel } from './chat-specialists.js';
 import { fieldValue, interactionLabels } from './chat-specialist-interactions.js';
+import { nativeAvailable, exportMarkdown } from './native-bridge.js';
 
 const turnFailures = new Map(Object.entries({
     credits_exhausted: ['Créditos do Codex esgotados',
@@ -248,10 +249,15 @@ export function bindConversationExport(chat, openConversation) {
             const showGlobal = messages.some(message => message.specialist?.specialist_project_id
                 || message.interaction?.specialist?.specialist_project_id || message.interaction?.caller?.specialist_project_id);
             const lines = [`# ${inline(title) || 'Conversa'}`, ...messages.map(message => formatMessage(message, chat.dataset.chatAgent || 'Agente', showGlobal))];
-            const documentUrl = URL.createObjectURL(new Blob([lines.join('\n\n') + '\n'], { type: 'text/markdown;charset=utf-8' }));
+            const documentBlob = new Blob([lines.join('\n\n') + '\n'], { type: 'text/markdown;charset=utf-8' });
             const download = document.createElement('a');
             const name = title.replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').trim().slice(0, 100).replace(/[. ]+$/g, '');
             download.download = name ? `Conversa - ${name}.md` : 'Conversa.md';
+            if (nativeAvailable('downloads')) {
+                await exportMarkdown(download.download, documentBlob);
+                return;
+            }
+            const documentUrl = URL.createObjectURL(documentBlob);
             download.href = documentUrl;
             document.body.append(download);
             download.click();

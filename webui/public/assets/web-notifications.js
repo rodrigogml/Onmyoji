@@ -1,6 +1,7 @@
 import { showPortalNotification } from './portal-notifications.js';
 import { noticeContent } from './notice-content.js';
 import { mountNoticeSettings } from './notice-settings.js';
+import { nativeAvailable, nativeCall, nativeReady, nativeState, onNativeEvent } from './native-bridge.js';
 
 const shell = document.querySelector('[data-notice-scope]');
 if (shell) start(shell);
@@ -22,7 +23,15 @@ function start(shell) {
     function save(value) {
         if (value) localStorage.setItem(storageKey, JSON.stringify(value));
         else localStorage.removeItem(storageKey);
+        syncNativeDevice();
         schedule();
+    }
+
+    function syncNativeDevice() {
+        if (!nativeAvailable('notifications')) return;
+        const current = read();
+        const device = current?.enabled && current.native ? current.device : '';
+        void nativeCall('notice.device', { device }).catch(() => {});
     }
 
     async function request(fields) {
@@ -48,6 +57,7 @@ function start(shell) {
     }
 
     function visible() {
+        if (read()?.native && nativeState().notices && nativeState().call) return false;
         return !stopped && !document.hidden && document.hasFocus()
             && !document.querySelector('dialog:modal, #settings-drawer[role="dialog"], #portal-view[aria-busy="true"]');
     }
@@ -82,6 +92,9 @@ function start(shell) {
             for (const item of page.items) {
                 const message = noticeContent(item);
                 if (!message) continue;
+                if (local.native && nativeAvailable('notifications')) {
+                    await nativeCall('notice.post', { id: item.id, conversation: item.conversation }).catch(() => {});
+                }
                 showPortalNotification({ kind: 'info', text: message.text }, {
                     key: 'notice-' + item.id, passive: true,
                     conversationLink: item.kind === 'email.received' ? message.href : null,
@@ -123,6 +136,11 @@ function start(shell) {
     for (const type of ['focus', 'blur', 'pageshow']) window.addEventListener(type, () => schedule());
     document.addEventListener('visibilitychange', () => schedule());
     window.addEventListener('pagehide', () => clearTimeout(timer));
+    void nativeReady().then(() => {
+        syncNativeDevice();
+        if (nativeAvailable('notifications')) settings?.reload();
+    });
+    onNativeEvent('state', () => schedule());
     mount();
     schedule();
 }
