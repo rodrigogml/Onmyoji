@@ -741,6 +741,8 @@ def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, por
         try:
             with ExitStack() as stack:
                 proxy = stack.enter_context(_TlsProxy((host, port), context, backend_port, proxy_token, hostname))
+                android_worker = None
+                check_at = time.monotonic() + 30
                 registration = None
                 if certificate:
                     _migrate_panel_hosts()
@@ -763,18 +765,16 @@ def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, por
                 scheme = "https" if context is not None else "http"
                 _launcher_message(f"Painel Onmyōji em {scheme}://{_authority(hostname or host, port)}/")
                 _launcher_message("Ctrl+C encerra o painel.")
-                android_worker = None
-                check_at = time.monotonic() + 30
                 try:
                     while process.poll() is None:
-                        if time.monotonic() >= check_at:
-                            android_worker = _check_android(php, android_worker)
-                            check_at = time.monotonic() + 300
                         if registration is not None:
                             try:
                                 registration.refresh()
                             except OSError:
                                 pass  # O painel continua acessível e o registro tenta novamente.
+                        if time.monotonic() >= check_at:
+                            android_worker = _check_android(php, android_worker)
+                            check_at = time.monotonic() + 300
                         proxy.handle_request()
                 finally:
                     if registration is not None:
