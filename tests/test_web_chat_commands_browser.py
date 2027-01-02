@@ -426,6 +426,13 @@ PLANNING_CHECK = COMMAND_ACTIONS + r"""
     const toggle = node('[data-chat-planning-toggle]');
     const goalButton = node('[data-chat-goal-open]');
     const questions = node('[data-chat-planning-questions]');
+    const status = node('[data-chat-composer-status-label]');
+    const timer = node('[data-chat-composer-status] [data-chat-elapsed]');
+    const questionMarker = node('[data-chat-thread="__CONVERSATION__"] .chat-thread-question');
+    const listStatus = node('[data-chat-thread="__CONVERSATION__"] .chat-live-message-state');
+    const waiting = `${status}.textContent === 'Interação' && !${status}.hasAttribute('data-chat-context-active')
+        && ${questionMarker}?.getAttribute('aria-label') === 'Pergunta pendente'
+        && ${listStatus}?.dataset.state === 'waiting_for_user' && !!${timer}`;
     const open = `${node('[data-chat-title]')}?.textContent === 'Revisão de juros' && ${toggle}.getAttribute('aria-disabled') === 'false'`;
     await command('Emulation.setDeviceMetricsOverride', {width: 320, height: 620, deviceScaleFactor: 1, mobile: false});
     await command('Page.navigate', {url: base + '/?section=conversas&conversation=__CONVERSATION__'});
@@ -489,13 +496,28 @@ PLANNING_CHECK = COMMAND_ACTIONS + r"""
     }
     await click(enter);
     await waitFor(`!${questions}.hidden && ${node(input)}.value === ''`, 'As perguntas do planejamento não apareceram.');
+    await waitFor(waiting, 'A pergunta deve mostrar Interação no chat e na lista, com o cronômetro ativo.');
+    const catalogue = await evaluate("fetch('/api/conversations?limit=7', {cache:'no-store', headers:{Accept:'application/json'}}).then(response => response.json())");
+    const catalogueItem = catalogue.conversations.find(item => item.id === '__CONVERSATION__');
+    if (!catalogueItem?.planning_question_pending) {
+        throw Error('O catálogo precisa indicar a pergunta antes de abrir o histórico. ' + JSON.stringify({
+            listed: Boolean(catalogueItem), state: catalogueItem?.last_message_state, clock: Boolean(catalogueItem?.execution_started_at),
+        }));
+    }
+    const clockOrigin = await evaluate(`${timer}.dataset.chatElapsed`);
+    const elapsed = await evaluate(`${timer}.textContent`);
+    await waitFor(`${timer}.textContent !== ${JSON.stringify(elapsed)}`, 'O cronômetro parou durante a interação.');
+    if (!await evaluate(`Math.abs(Number(${timer}.dataset.chatElapsed) - ${Number(clockOrigin)}) < 500`)) {
+        throw Error('A interação alterou a origem do cronômetro.');
+    }
     const normalMode = `${toggle}.getAttribute('aria-pressed') === 'false'`;
     if (!await evaluate(normalMode)) throw Error('O envio deve desligar Planejamento antes de responder às perguntas.');
 
     const loaded = await evaluate('performance.timeOrigin');
     await command('Page.reload');
-    await waitFor(`performance.timeOrigin !== ${loaded} && ${open} && !${questions}.hidden && ${normalMode}`,
+    await waitFor(`performance.timeOrigin !== ${loaded} && ${open} && !${questions}.hidden && ${normalMode} && ${waiting}`,
         'Recarregar deve restaurar a pergunta pendente sem reativar Planejamento.');
+    const restoredClockOrigin = await evaluate(`${timer}.dataset.chatElapsed`);
     await evaluate(`(() => {
         const panel = ${questions};
         panel.querySelector('input[type="radio"]').click();
@@ -505,6 +527,9 @@ PLANNING_CHECK = COMMAND_ACTIONS + r"""
         button.click();
     })()`);
     await waitFor(`${questions}.hidden`, 'O painel não fechou depois que o Codex aceitou as respostas.');
+    await waitFor(`${status}.textContent === 'Executando…' && !${questionMarker} && ${listStatus}?.dataset.state === 'running'
+        && Math.abs(Number(${timer}?.dataset.chatElapsed) - ${Number(restoredClockOrigin)}) < 500`,
+        'Responder deve remover o indicador e retomar a etiqueta de execução com o mesmo cronômetro.');
 
     await setText(input, 'Revise normalmente');
     await click(enter);
@@ -579,6 +604,11 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario
     monkeypatch.setattr(gateway, "web_goal_admit", admit)
     answers = []
     if scenario == 'planning':
+        def start_planning(address):
+            item = gateway.store.next_input(address, 0)
+            if item is not None:
+                gateway.store.reserve(address, 0, item["id"], 300)
+
         def questions(_owner, conversation_id):
             messages = gateway.store.web_history(_owner, conversation_id)["messages"]
             if answers or not any(message.get("planning") for message in messages):
@@ -594,6 +624,7 @@ def test_skill_picker_and_goal_popover_on_mobile(tmp_path, monkeypatch, scenario
             answers.append(values)
             return {"answered": True}
 
+        monkeypatch.setattr(gateway, "_wake_worker", start_planning)
         monkeypatch.setattr(gateway, "web_planning_questions", questions)
         monkeypatch.setattr(gateway, "answer_web_planning_questions", answer)
     browser, cookies = new_browser()

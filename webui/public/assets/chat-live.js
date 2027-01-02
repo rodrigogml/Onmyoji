@@ -92,6 +92,7 @@ export function initializeChat(chat) {
     const states = {
         accepted: 'Na fila', queued: 'Na fila', pending: 'Na fila',
         running: 'Executando…', active: 'Executando…',
+        waiting_for_user: 'Interação', stopping: 'Interrompendo…', verifying_stop: 'Verificando interrupção…',
         failed: 'Falhou', interrupted: 'Interrompida', cancelled: 'Cancelada',
         uncertain: 'Resultado incerto',
     };
@@ -427,7 +428,7 @@ export function initializeChat(chat) {
         element.textContent = clock.format(when);
     }
 
-    function register(record) {
+    function register(record, planningQuestionPending) {
         let thread = conversations.get(record.id);
         if (!thread) {
             const row = clone('[data-chat-thread-template]');
@@ -456,6 +457,9 @@ export function initializeChat(chat) {
             .some((key) => thread.record?.[key] !== record[key]);
         const archiveChanged = thread.record?.archived !== record.archived;
         const lifecycleChanged = archiveChanged || thread.record?.sync_pending !== record.sync_pending;
+        const questionChanged = thread.record?.question_pending !== record.question_pending
+            || (typeof planningQuestionPending === 'boolean' && Boolean(thread.planningQuestionPending) !== planningQuestionPending);
+        if (typeof planningQuestionPending === 'boolean') thread.planningQuestionPending = planningQuestionPending;
         thread.executionClock = record.archived ? null : executionClock(record, thread.executionClock);
         thread.record = record;
         if (activityChanged) {
@@ -480,7 +484,7 @@ export function initializeChat(chat) {
         thread.pin.setAttribute('aria-label', `Fixar conversa: ${thread.title}`);
         thread.pin.setAttribute('aria-pressed', String(record.pinned === true));
         importReadSequence(thread);
-        if (thread === active && (activityChanged || lifecycleChanged)) {
+        if (thread === active && (activityChanged || lifecycleChanged || questionChanged)) {
             if (lifecycleChanged && thread.sendFeedback?.source === 'lifecycle') setSendFeedback(thread);
             syncControls();
             if (activityChanged || archiveChanged) renderHistory(thread, 'preserve');
@@ -499,20 +503,23 @@ export function initializeChat(chat) {
         const snippet = preview.querySelector('[data-chat-thread-snippet]');
         // Uma mensagem na fila pode ser mais recente que o turno que está executando.
         const latest = thread.executionClock ? 'running' : thread.record.last_message_state;
-        const state = Object.hasOwn(states, latest) ? latest : '';
+        const planningPending = !thread.record.archived && thread.planningQuestionPending;
+        const questionPending = planningPending || thread.record.question_pending;
+        const state = planningPending || (questionPending && !['running', 'active', 'uncertain'].includes(latest))
+            ? 'waiting_for_user' : Object.hasOwn(states, latest) ? latest : '';
         const text = thread.record.preview ?? '';
         const eventLabel = thread.record.event_type === 'email.received' ? 'E-mail' : thread.record.notification ? 'Evento' : '';
         const excerpt = eventLabel ? [eventLabel, text].filter(Boolean).join(' · ') : text;
         if (snippet.textContent !== excerpt) snippet.textContent = excerpt;
         const manuallyUnread = thread.readState?.last_read_sequence === null;
         const unread = (!state || manuallyUnread) && isUnread(thread);
-        const unreadLabel = unread ? (manuallyUnread ? 'Conversa não lida' : 'Resposta não lida') : '';
-        if (thread.previewState === state && thread.previewUnread === unreadLabel) {
+        const indicatorLabel = questionPending ? 'Pergunta pendente' : unread ? (manuallyUnread ? 'Conversa não lida' : 'Resposta não lida') : '';
+        if (thread.previewState === state && thread.previewIndicatorLabel === indicatorLabel) {
             if (thread.previewBadge) showElapsed(thread.previewBadge, thread.executionClock);
             return;
         }
         thread.previewState = state;
-        thread.previewUnread = unreadLabel;
+        thread.previewIndicatorLabel = indicatorLabel;
         thread.previewBadge = null;
         preview.replaceChildren(snippet);
         if (state) {
@@ -527,13 +534,14 @@ export function initializeChat(chat) {
             showElapsed(badge, thread.executionClock);
             preview.prepend(badge);
         }
-        thread.control.querySelector('.chat-thread-unread')?.remove();
-        if (unreadLabel) {
-            const dot = document.createElement('span');
-            dot.className = 'chat-thread-unread';
-            dot.setAttribute('role', 'img');
-            dot.setAttribute('aria-label', unreadLabel);
-            preview.before(dot);
+        thread.control.querySelector('.chat-thread-indicator')?.remove();
+        if (indicatorLabel) {
+            const indicator = document.createElement('span');
+            indicator.className = 'chat-thread-indicator ' + (questionPending ? 'chat-thread-question' : 'chat-thread-unread');
+            if (questionPending) indicator.textContent = '?';
+            indicator.setAttribute('role', 'img');
+            indicator.setAttribute('aria-label', indicatorLabel);
+            preview.before(indicator);
         }
     }
 
@@ -692,7 +700,7 @@ export function initializeChat(chat) {
         const thread = active?.record.archived ? null : active;
         const keepEnd = !thread?.hasNewer && distanceFromEnd() <= 2;
         const viewportHeight = timeline.clientHeight;
-        const turnLabel = turnControls.render(thread);
+        const controlState = turnControls.render(thread);
         const queued = turnControls.selected(thread);
         if (shownQueue !== queued?.id && queuePopover.matches(':popover-open')) queuePopover.hidePopover();
         shownQueue = queued?.id;
@@ -720,11 +728,14 @@ export function initializeChat(chat) {
         redirectQueued.disabled = !canRedirect;
         redirectQueued.title = canRedirect ? '' : thread?.queuePaused ? 'A fila está pausada.'
             : !sameRecipient ? 'O turno atual tem outro destinatário ou trabalho.' : 'O turno atual está em outro modo.';
-        const state = thread?.executionClock ? 'running' : last?.failure_code === 'cancelled' ? 'cancelled' : last?.state;
+        const planningThread = ['stopping', 'uncertain', 'verifying_stop'].includes(controlState) ? null : thread;
+        const interaction = planningThread?.planningQuestionPending || (!controlState && !thread?.executionClock && thread?.record.question_pending);
+        const state = interaction ? 'waiting_for_user' : controlState || (thread?.executionClock ? 'running'
+            : last?.failure_code === 'cancelled' ? 'cancelled' : last?.state);
         const voice = thread?.composerVoiceState;
-        const label = turnLabel || (state === 'failed' && last.failure_code === 'input_not_sent' ? 'Não enviada'
+        const label = state === 'failed' && last?.failure_code === 'input_not_sent' ? 'Não enviada'
             : (queuedStates.has(state) ? '' : states[state]) || (voice === 'pending' ? 'Preparando áudio…'
-                : voice === 'unavailable' ? 'Áudio indisponível' : ''));
+                : voice === 'unavailable' ? 'Áudio indisponível' : '');
         composerStatus.hidden = !label;
         composerStatus.dataset.state = label ? (states[state] ? state : voice) : '';
         const executing = label === states.running;
@@ -732,8 +743,8 @@ export function initializeChat(chat) {
         composerStatus.toggleAttribute('data-specialist-running', Boolean(executing && currentRecipient));
         if (composerStatusLabel.textContent !== attributedLabel) composerStatusLabel.textContent = attributedLabel;
         composerStatusLabel.toggleAttribute('data-chat-context-active', executing);
-        showElapsed(composerStatus, executing ? thread?.executionClock : null);
-        syncPlanningQuestions(thread?.turnRequest === 'stop' || ['stopping', 'uncertain'].includes(thread?.turnControl?.state) ? null : thread);
+        showElapsed(composerStatus, executing || state === 'waiting_for_user' ? thread?.executionClock : null);
+        syncPlanningQuestions(planningThread);
         if (keepEnd && timeline.clientHeight !== viewportHeight) timeline.scrollTop = timeline.scrollHeight;
     }
 
@@ -1303,7 +1314,7 @@ export function initializeChat(chat) {
 
     function applyHistoryPage(thread, page, direction) {
         if (Object.hasOwn(page, 'context_usage')) thread.contextUsage = page.context_usage;
-        if (page.conversation?.id === thread.id) register(page.conversation);
+        if (page.conversation?.id === thread.id) register(page.conversation, Boolean(page.planning_questions));
         const replace = direction === 'latest' || direction === 'anchor';
         if (replace) {
             const incoming = new Set(page.messages.map((message) => message.id));
@@ -1400,7 +1411,7 @@ export function initializeChat(chat) {
             thread.reloadVisible = false;
             if (!opening && awayFromEnd()) {
                 if (Object.hasOwn(page, 'context_usage')) thread.contextUsage = page.context_usage;
-                if (page.conversation?.id === thread.id) register(page.conversation);
+                if (page.conversation?.id === thread.id) register(page.conversation, Boolean(page.planning_questions));
                 applyComposerSnapshot(thread, page);
                 // Ao voltar ao fim, a página será histórico, mesmo se a narração já estiver pronta.
                 for (const item of page.messages) {
@@ -1475,7 +1486,7 @@ export function initializeChat(chat) {
         while (!thread.deleted && thread.reloadVisible && cursor < last) {
             const page = await request(`${endpoint(thread)}?after=${cursor}`);
             if (!thread.reloadVisible || !current() || resetProtectedHistory(thread, page)) return;
-            if (page.conversation?.id === thread.id) register(page.conversation);
+            if (page.conversation?.id === thread.id) register(page.conversation, Boolean(page.planning_questions));
             let changed = false;
             for (const message of page.messages) {
                 if (thread.messages.has(message.id)) changed = mergeMessage(thread, message) || changed;
@@ -1738,7 +1749,7 @@ export function initializeChat(chat) {
             const defaultProject = projects.defaultProject();
             if (defaultProject) void attachments.restoreDraft(draftFor(defaultProject))?.then(syncControls);
             if (!append) catalogueIds = new Set();
-            for (const record of choices) register(record);
+            for (const record of choices) register(record, record.planning_question_pending === true);
             for (const record of choices) catalogueIds.add(record.id);
             catalogueQuery = query;
             catalogueCursor = cursor;

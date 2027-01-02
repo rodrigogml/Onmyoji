@@ -26,6 +26,9 @@ CHECK = r"""
     await resize(1280);
     await command('Page.navigate', {url: base + '/?section=conversas'});
     await waitFor(visible(block('image_edit')), 'Os blocos não apareceram.');
+    const questionMarker = visible('[data-chat-thread] .chat-thread-question[aria-label="Pergunta pendente"]');
+    const status = 'document.querySelector("[data-chat-composer-status-label]").textContent';
+    await waitFor(`${questionMarker} && ${status} === 'Interação'`, 'A pergunta da resposta final não marcou a conversa.');
     const composition = await evaluate(`(() => {
         const first = document.querySelector('[data-block-type="text"]');
         const blocks = [...first.parentElement.children];
@@ -53,6 +56,7 @@ CHECK = r"""
     })()`);
     await waitFor('document.querySelector("[data-block-type=question]").textContent.includes("Resposta enviada")',
         'A escolha não entrou na conversa.');
+    await waitFor(`!${questionMarker} && ${status} !== 'Interação'`, 'A escolha enviada deixou a conversa marcada.');
 
     await evaluate(`(() => {
         const form = document.querySelector('[data-block-type=grid] form');

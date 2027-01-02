@@ -125,13 +125,17 @@ def test_stopping_decision_closes_question_but_preserves_queue(tmp_path, monkeyp
     const resume = node('[data-chat-resume-queue]');
     const history = node('[data-chat-live-history]');
     const prompt = node('.chat-block-form textarea');
+    const status = node('[data-chat-composer-status-label]');
+    const marker = node('[data-chat-thread] .chat-thread-question[aria-label="Pergunta pendente"]');
     await waitFor(stop + '?.matches(":enabled:not([hidden])") && ' + resume + '.hidden && ' + prompt,
         'A pergunta não pausou a fila com possibilidade de cancelamento.');
+    await waitFor(`${marker} && ${status}.textContent === 'Interação'`, 'A decisão pendente não marcou a conversa.');
     if (!await evaluate(node('[data-chat-pause-status]') + '.innerText.includes("responder") && '
         + history + '.innerText.includes("Aprova a instalação?")')) throw Error('Faltou a orientação de resposta.');
     await evaluate(stop + '.click()');
     await waitFor(resume + '.matches(":enabled:not([hidden])") && ' + stop + '.hidden && !' + prompt
         + ' && ' + history + '.innerText.includes("Pedido cancelado.")', 'Parar deixou uma pergunta ativa.');
+    await waitFor(`!${marker} && ${status}.textContent !== 'Interação'`, 'A decisão cancelada deixou a conversa marcada.');
     await evaluate(resume + '.click()');
     await waitFor(node('[data-chat-paused]') + '.hidden', 'A fila permaneceu pausada.');
 """)

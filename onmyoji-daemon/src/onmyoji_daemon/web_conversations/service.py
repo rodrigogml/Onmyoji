@@ -876,12 +876,17 @@ class _Handler(BaseHTTPRequestHandler):
                 ):
                     raise ValueError
                 limit = _integer(query.get("limit", "50"), 1, MAX_CATALOG_PAGE)
-                catalog = store.web_catalog(owner, q=query.get("q", ""), cursor=query.get("cursor"), limit=limit,
-                                              archived=archived == "true", project=query.get("project"),
-                                              pinned=query.get("pinned") == "true", project_archived=query.get("project_archived") == "true",
-                                              event_type=query.get("event_type"), specialist_id=query.get("specialist_id"),
-                                              specialist_project_id=query.get("specialist_project_id"),
-                                              has_specialist=query["has_specialist"] == "true" if "has_specialist" in query else None)
+                with store.lock:
+                    catalog = store.web_catalog(owner, q=query.get("q", ""), cursor=query.get("cursor"), limit=limit,
+                                                archived=archived == "true", project=query.get("project"),
+                                                pinned=query.get("pinned") == "true", project_archived=query.get("project_archived") == "true",
+                                                event_type=query.get("event_type"), specialist_id=query.get("specialist_id"),
+                                                specialist_project_id=query.get("specialist_project_id"),
+                                                has_specialist=query["has_specialist"] == "true" if "has_specialist" in query else None)
+                    for conversation in catalog["conversations"]:
+                        if (not conversation["archived"] and "execution_started_at" in conversation
+                                and gateway.web_planning_questions(owner, conversation["id"])):
+                            conversation["planning_question_pending"] = True
                 if not catalog.get("participants") and not {"specialist_id", "has_specialist"}.intersection(query):
                     catalog.pop("participants", None)
                 # O compositor pode oferecer a busca antes de terminar a descoberta dos pacotes.

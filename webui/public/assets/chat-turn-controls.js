@@ -100,11 +100,9 @@ export function bindTurnControls(chat, { active, request, conversationEndpoint, 
         resume.disabled = Boolean(waiting || busy || stopping || uncertain || thread?.sending || thread?.queueAction || thread?.recoveringDraft);
         if (restoreFocus && document.activeElement === document.body && writable) input.focus({ preventScroll: true });
         renderItems(thread);
-        if (stopping) return 'Interrompendo…';
-        if (waiting) return 'Aguardando resposta';
-        if (uncertain) return control.interrupt_requested ? 'Verificando interrupção…' : 'Resultado incerto';
-        if (control?.state === 'running') return 'Executando…';
-        return '';
+        if (stopping) return 'stopping';
+        if (uncertain && control.interrupt_requested) return 'verifying_stop';
+        return control?.state;
     }
 
     async function change(action) {

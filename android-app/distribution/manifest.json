@@ -1,9 +1,9 @@
 {
-  "version": "1.1.0",
-  "setupVersion": "2027.01.02.0",
-  "file": "Onmyoji-1.1.0.apk",
-  "versionCode": 25580001,
+  "version": "1.1.1",
+  "setupVersion": "2027.01.02.1",
+  "file": "Onmyoji-1.1.1.apk",
+  "versionCode": 25580002,
   "bytes": 83371206,
-  "sha256": "fd60768e21c2cf17de6ebdb8afabe87be581a9d12687940e3e252cefdaf0e1f1",
+  "sha256": "4279080a96622fc59a1f5bf220506577e17d0d421ef467dd881b6b2fa9b28a16",
   "certificateSha256": "c057de4ff87b8ca0033572a2fbd567b98d68df280200a11f59459b31f78e230a"
 }

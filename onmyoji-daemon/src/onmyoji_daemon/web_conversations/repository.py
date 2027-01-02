@@ -645,6 +645,17 @@ class WebConversationRepository:
             result["last_reply_sequence"] = self.db.execute("""SELECT COALESCE(MAX(sequence),0)
                 FROM web_messages WHERE conversation_id=? AND role='assistant' AND log_only=0""",
                 (result["id"],)).fetchone()[0]
+            if not result["archived"] and self.db.execute("""SELECT 1
+                FROM web_messages m JOIN json_each(m.blocks) question
+                WHERE m.conversation_id=? AND m.role='assistant' AND m.state='completed'
+                    AND m.intermediate=0 AND m.log_only=0 AND m.blocks IS NOT NULL
+                    AND json_extract(question.value,'$.type')='question'
+                    AND NOT COALESCE(json_extract(question.value,'$.cancelled'),0)
+                    AND NOT EXISTS (SELECT 1 FROM web_messages reply
+                        WHERE reply.id=json_extract(question.value,'$.answered') AND reply.conversation_id=m.conversation_id
+                            AND reply.role='user' AND reply.state!='removed')
+                LIMIT 1""", (result["id"],)).fetchone():
+                result["question_pending"] = True
             # A reserva pertence ao turno, mesmo quando outra mensagem está na fila ou foi redirecionada.
             # O JOIN segue o índice parcial execution_conversation_active, com uma única reserva por conversa.
             execution = self.db.execute("""SELECT c.initial_model,c.initial_effort,COALESCE(c.initial_service_tier,''),
