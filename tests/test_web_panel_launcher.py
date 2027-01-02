@@ -21,6 +21,7 @@ import pytest
 
 from onmyoji_daemon.cloudflare_tunnel.management.catalog import CloudflareManagementCatalog
 from onmyoji_daemon.cloudflare_tunnel.management.health import check_http
+from onmyoji_daemon.supervisor import Supervisor
 from onmyoji_daemon.web_panel_hosts import panel_hosts_path
 from onmyoji_daemon.web_panel_origin import PanelOriginError, read_panel_oauth_origin, read_panel_origin
 from tests.web_admin_http import create_admin, csrf_from, new_browser, open_panel, sign_in, tls_certificate
@@ -117,6 +118,50 @@ def test_https_probe_reports_a_name_mismatch_and_accepts_the_verified_local_iden
         finally:
             origin.shutdown()
             worker.join(timeout=2)
+
+
+def test_supervisor_recovers_the_https_panel_after_an_abrupt_exit(panel_root):
+    """A nova geração atende HTTPS antes de expirar o registro da anterior."""
+    if start.find_php(panel_root) is None:
+        pytest.skip("PHP CLI indisponível.")
+    for name in ("service.py", "start.py", "start_setup.py", "php_linux.py", "php_windows.py"):
+        shutil.copyfile(ROOT / "webui" / name, panel_root / "webui" / name)
+    port = start.available_port()
+    directory = panel_root / "configs/daemon/services/web-ui"
+    directory.mkdir(parents=True)
+    (directory / "config.toml").write_text(f"port = {port}\n", encoding="utf-8")
+    (directory.parents[1] / "services.json").write_text('{"web-ui": {"enabled": true}}', encoding="utf-8")
+
+    supervisor = Supervisor(panel_root)
+    try:
+        assert port in supervisor._http_ports()
+        assert supervisor.services["web-ui"].enabled
+        initial = supervisor.start("web-ui")
+        assert initial["state"] == "running", initial
+        origin = read_panel_origin(panel_root, verify_identity=True)
+        assert origin["url"] == f"https://127.0.0.1:{port}"
+        tls = {"ca_file": origin["ca_file"], "server_name": origin["server_name"]}
+        assert check_http(origin["url"], "Origem", **tls)["http_status"] == 200
+
+        process = supervisor.services["web-ui"].process
+        process.kill()
+        process.wait(timeout=5)
+        assert read_panel_origin(panel_root, verify_identity=True) == origin
+        supervisor._recover_enabled_services_once()
+
+        recovered = supervisor.status("web-ui")
+        assert recovered["state"] == "running", recovered
+        assert recovered["pid"] != initial["pid"]
+        assert read_panel_origin(panel_root, verify_identity=True) == origin
+        assert check_http(origin["url"], "Origem", **tls)["http_status"] == 200
+        assert supervisor.stop("web-ui")["state"] == "stopped"
+        supervisor._recover_enabled_services_once()
+        assert supervisor.status("web-ui")["pid"] is None
+        with pytest.raises(PanelOriginError, match="Inicie o painel web"):
+            read_panel_origin(panel_root)
+    finally:
+        supervisor.stop("web-ui")
+        supervisor.rpc.close()
 
 
 def _request(port, path="/", *, method="GET", context=None, headers=None, body=None):
@@ -373,8 +418,8 @@ def test_tls_launcher_publishes_loopback_with_legacy_stdout(panel_root, monkeypa
         php_processes.append(process)
         return process
 
-    def register_origin(*args):
-        registration = register(*args)
+    def register_origin(*args, **kwargs):
+        registration = register(*args, **kwargs)
         ready.set()
         return registration
 

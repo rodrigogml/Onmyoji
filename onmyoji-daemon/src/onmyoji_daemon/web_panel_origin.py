@@ -19,6 +19,7 @@ from .web_panel_hosts import DNS_LABEL, read_panel_hosts
 LEASE_SECONDS = 75
 HEARTBEAT_SECONDS = 20
 LOOPBACK = frozenset(("127.0.0.1", "::1"))
+MANAGED_LEASE = "managed.json"
 NETWORKS = tuple(ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 PEM_CERTIFICATE = re.compile(rb"-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----")
 
@@ -42,10 +43,12 @@ class PanelOriginRegistration:
     """Mantém a escuta HTTPS e a cadeia pública do processo disponíveis ao daemon."""
 
     def __init__(self, root: Path, host: str, port: int, certificate: Path, hostname: str | None,
-                 loopback: str | None):
+                 loopback: str | None, *, managed: bool = False):
         self.root = root.resolve()
         directory = _directory(self.root)
-        self.path = directory / f"{uuid4().hex}.json"
+        # A supervisão garante uma única geração. Substituir seu registro
+        # evita que uma queda abrupta deixe duas origens válidas até expirar.
+        self.path = directory / (MANAGED_LEASE if managed else f"{uuid4().hex}.json")
         with certificate.open("rb") as source:
             raw = source.read(2 * 1024 * 1024 + 1)
         chain = "\n".join(block.decode("ascii").replace("\r\n", "\n") for block in PEM_CERTIFICATE.findall(raw))
@@ -73,7 +76,7 @@ class PanelOriginRegistration:
 
 
 def _read_lease(directory: Path, lease: Path, now: float) -> dict[str, str | int | None] | None:
-    if lease.is_symlink() or not re.fullmatch(r"[a-f0-9]{32}", lease.stem):
+    if lease.is_symlink() or (lease.name != MANAGED_LEASE and not re.fullmatch(r"[a-f0-9]{32}", lease.stem)):
         return None
     try:
         with lease.open("rb") as source:

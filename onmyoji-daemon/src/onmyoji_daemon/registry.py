@@ -22,6 +22,8 @@ class ServiceSpec:
     contain_process_tree: bool = False
     additional_namespaces: tuple[str, ...] = ()
     enabled_by_default: bool = False
+    restart_on_exit: bool = False
+    allow_process_breakaway: bool = False
 
     @property
     def namespaces(self) -> tuple[str, ...]:
@@ -62,6 +64,10 @@ def cloudflare_management_command(data_dir: Path) -> list[str]:
     return [runtime_python(data_dir), "-m", "onmyoji_daemon.cloudflare_tunnel.management", "--data-dir", str(data_dir)]
 
 
+def web_panel_command(data_dir: Path) -> list[str]:
+    return [runtime_python(data_dir), "-X", "utf8", "webui/service.py"]
+
+
 def task_scheduler_command(data_dir: Path) -> list[str]:
     return [runtime_python(data_dir), "-m", "onmyoji_daemon.task_scheduler.service", "--data-dir", str(data_dir)]
 
@@ -72,6 +78,8 @@ SERVICES: dict[str, ServiceSpec] = {
     "callbacks": ServiceSpec("callbacks", "callbacks.", callbacks_command, "Callbacks das integrações da instância", True, CALLBACKS_HTTPS_PORT, ("oauth",)),
     "btg-payments-monitor": ServiceSpec("btg-payments-monitor", "btg-monitor.", btg_monitor_command, "Acompanhamento de pagamentos BTG por consultas"),
     "gateway": ServiceSpec("gateway", "gateway.", gateway_command, "Gateway HTTP compartilhado da instância"),
+    "web-ui": ServiceSpec("web-ui", "web-ui.", web_panel_command, "Painel administrativo HTTPS da instância",
+                          contain_process_tree=True, restart_on_exit=True, allow_process_breakaway=True),
     "cloudflare-management": ServiceSpec("cloudflare-management", "cloudflare-management.", cloudflare_management_command, "Gestão de contas, rotas e conectores Cloudflare", contain_process_tree=True),
     "task-scheduler": ServiceSpec("task-scheduler", "task.", task_scheduler_command, "Agendador local de ações",
                                   contain_process_tree=True, enabled_by_default=True),

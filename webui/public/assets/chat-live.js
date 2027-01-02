@@ -356,13 +356,18 @@ export function initializeChat(chat) {
         profilesChanged() {
             if (!active) return;
             for (const entry of active.messageNodes.values()) {
-                if (entry.item?.interaction) specialists.avatar(entry.node, participants(entry.item.interaction)[0]);
+                if (entry.item?.interaction) updateInteractionAvatars(entry.node, entry.item.interaction);
                 if (!entry.item?.specialist) continue;
                 specialists.author(entry, entry.item);
                 if (entry.comments) specialists.activity(entry.comments.node, entry.item.specialist);
             }
         },
     });
+    function updateInteractionAvatars(node, interaction) {
+        const [sender, recipient] = participants(interaction);
+        specialists.avatar(node, sender);
+        specialists.avatar(node.querySelector('.specialist-message-recipient'), recipient);
+    }
     const skills = bindChatSkills(chat, {
         input, activeThread: composerThread, specialists, projects, selectDraft,
         async loadCatalogue() {
@@ -1022,7 +1027,7 @@ export function initializeChat(chat) {
                     node.dataset.chatMessage = item.id;
                     setTime(node.querySelector('[data-chat-message-time]'), item.created_at);
                     renderInteraction(node, item.interaction, chat.dataset.chatAgent, Boolean(thread.record.project_id));
-                    specialists.avatar(node, participants(item.interaction)[0]);
+                    updateInteractionAvatars(node, item.interaction);
                     entry = { node, turn: node, item };
                     thread.messageNodes.set(item.id, entry);
                 } else if (!entry) {

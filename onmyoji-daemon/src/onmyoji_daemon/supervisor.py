@@ -24,6 +24,7 @@ from .rpc import RpcError, RpcServer, call, disconnected
 from .supervision.component.process_group import ServiceProcessGroup
 from .supervision.publication import PublicationCoordinator
 from .state_layout import MINIAPPS_STATE, MINIAPPS_TMP, SETUP_VERSION, daemon_runtime_path
+from .web_panel_config import PanelServiceConfig
 
 
 def free_port() -> int:
@@ -92,6 +93,10 @@ class Supervisor:
                 pass
         if notification_port is not None:
             reserved.add(notification_port)
+        try:
+            reserved.add(PanelServiceConfig.load(self.onmyoji_root).port)
+        except (OSError, ValueError):
+            pass  # O serviço registra o erro de configuração ao tentar iniciar.
         try:
             configuration = tomllib.loads((self.root / "services" / "gateway" / "config.toml").read_text(encoding="utf-8"))
             gateway_port = configuration.get("http_port")
@@ -164,7 +169,7 @@ class Supervisor:
         if service.process and service.process.poll() is not None:
             if service.intentional_stop:
                 service.state = "stopped"
-            elif service.process.returncode:
+            elif service.process.returncode or service.spec.restart_on_exit:
                 service.state = "failed"
                 if not service.last_error: service.last_error = service.output_tail or f"process exited with {service.process.returncode}"
             else: service.state = "stopped"
@@ -238,15 +243,22 @@ class Supervisor:
                                                start_new_session=service.spec.contain_process_tree and os.name != "nt",
                                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
             if service.spec.contain_process_tree:
-                service.process_group = ServiceProcessGroup(service.process)
+                service.process_group = ServiceProcessGroup(service.process, allow_breakaway=service.spec.allow_process_breakaway)
             threading.Thread(target=self._capture_output, args=(service, service.process, service.generation, service.log_path), daemon=True).start()
             deadline = time.monotonic() + 12
-            while time.monotonic() < deadline:
+            web_panel_activated = False
+            while time.monotonic() < deadline and not self.stop_event.is_set():
                 if service.process.poll() is not None:
                     detail = service.output_tail or f"process exited with {service.process.returncode}"
                     raise RuntimeError(detail)
                 try:
-                    call(self.host, service.port, service.token, "ping", timeout=0.4)
+                    ping = call(self.host, service.port, service.token, "ping", timeout=0.4)
+                    if name == "web-ui" and not ping["ready"]:
+                        if not web_panel_activated:
+                            call(self.host, service.port, service.token, "web-ui.activate", timeout=2)
+                            web_panel_activated = True
+                        self.stop_event.wait(0.05)
+                        continue
                     if name == "task-scheduler":
                         call(self.host, service.port, service.token, "task.activate", timeout=5)
                     if name == "cloudflare-management":
@@ -278,11 +290,12 @@ class Supervisor:
         for name, service in self.services.items():
             if self.stop_event.is_set():
                 return
-            state = self.status(name)
-            if not service.enabled or state["state"] != "failed" or now < self.next_recovery_at.get(name, 0):
-                continue
-            self.next_recovery_at[name] = now + self.recovery_delay_seconds
-            self.start(name)
+            with service.lifecycle_lock:
+                state = self.status(name)
+                if not service.enabled or state["state"] != "failed" or now < self.next_recovery_at.get(name, 0):
+                    continue
+                self.next_recovery_at[name] = now + self.recovery_delay_seconds
+                self.start(name)
 
     def _recover_enabled_services(self) -> None:
         while not self.stop_event.wait(1):
@@ -403,7 +416,7 @@ class Supervisor:
             if params:
                 raise RpcError("A consulta de versão do executável não recebe parâmetros.", "invalid_arguments")
             return self._cloudflared_executable_version()
-        if method.startswith("gateway.publication.") or method in {"notification.transport-rejected", "task.activate", "cloudflare-management.activate", "mini-apps.publication.update", "callbacks.publication.update"}:
+        if method.startswith("gateway.publication.") or method in {"notification.transport-rejected", "task.activate", "web-ui.activate", "cloudflare-management.activate", "mini-apps.publication.update", "callbacks.publication.update"}:
             raise RpcError("Operação interna reservada ao Supervisor.", "internal_operation")
         if method in {"start", "stop", "restart", "enable", "disable", "status"}:
             name = str(params.get("service") or "telegram")

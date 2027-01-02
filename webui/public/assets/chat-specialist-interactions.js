@@ -25,7 +25,8 @@ export function participants(interaction) {
 export function interactionLabels(interaction, agent, showGlobal) {
     const [sender, recipient] = participants(interaction).map(person => person ? specialistName(person, showGlobal) : agent);
     return {
-        author: sender + ' → ' + recipient,
+        sender,
+        recipient,
         work: interaction.work_name || interaction.work_id,
         state: states.get(interaction.status) || interaction.status,
     };
@@ -101,15 +102,17 @@ function renderData(container, data, titles) {
 
 export function renderInteraction(node, interaction, agent, showGlobal) {
     const { phase, status, payload, titles } = interaction;
-    const { author, work, state } = interactionLabels(interaction, agent, showGlobal);
+    const { sender, recipient, work, state } = interactionLabels(interaction, agent, showGlobal);
     node.dataset.interaction = phase;
-    node.querySelector('.chat-message-meta strong').textContent = author;
+    node.querySelector('.chat-message-meta strong').textContent = sender;
+    node.querySelector('[data-interaction-recipient]').textContent = recipient;
     const body = node.querySelector('.chat-message-body');
-    const heading = element('div', undefined, 'specialist-work-heading');
-    heading.append(element('strong', work), element('span', state));
+    const heading = body.querySelector('.specialist-work-heading');
+    heading.textContent = work;
     heading.title = interaction.work_id;
-    heading.dataset.status = status;
-    body.append(heading);
+    const badge = body.querySelector('.specialist-work-status');
+    badge.textContent = state;
+    badge.dataset.status = status;
     if (phase === 'request') {
         renderData(body, payload, titles);
         return;

@@ -2,13 +2,19 @@
 import json
 from uuid import uuid4
 
+from onmyoji_daemon.specialists import SpecialistCatalog
 from tests.test_web_execution_controls import execution_panel
+from tests.test_web_specialists_browser import _catalog
 from tests.web_chromium import run_browser_check
 
 
 def test_specialist_exchange_uses_live_protection_and_exports_collapsed_result(tmp_path, monkeypatch):
     with execution_panel(tmp_path, monkeypatch, chat=True) as (gateway, url, _, cookies, _):
         store = gateway.store
+        source = _catalog(tmp_path, "architect", "Architect")
+        _catalog(tmp_path, "designer", "Profile Designer")
+        catalog = SpecialistCatalog(tmp_path)
+        catalog.save({"roots": [str(source)], "enabled": True, "revision": catalog.settings()["revision"]})
         owner = json.loads((tmp_path / "configs/web-ui/admin-auth.json").read_text(encoding="utf-8"))["id"]
         chat = store.web_create(owner, "Delegação", show_execution=False)["id"]
         store.web_submit(owner, chat, uuid4().hex, "Crie a imagem", resolve_options=lambda *_: ("fixture", "medium"))
@@ -33,7 +39,8 @@ def test_specialist_exchange_uses_live_protection_and_exports_collapsed_result(t
                 "result": {"status": "completed", "outputs": {"path": "profile.png", "info": deep}}}, **people)
         store.save_terminal_output(execution, "completed", "Tudo pronto", "final", "text", False)
         run_browser_check(tmp_path, url, cookies, r"""
-    await command('Emulation.setDeviceMetricsOverride', {width: 370, height: 740, deviceScaleFactor: 1, mobile: false});
+    const resize = width => command('Emulation.setDeviceMetricsOverride', {width, height: 740, deviceScaleFactor: 1, mobile: false});
+    await resize(1280);
     await command('Page.navigate', {url: base + '/?section=conversas'});
     const node = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
     const history = node('[data-chat-live-history]');
@@ -42,13 +49,62 @@ def test_specialist_exchange_uses_live_protection_and_exports_collapsed_result(t
     const result = node('.specialist-result');
     await waitFor(node('[data-chat-thread]'), 'A conversa não apareceu.');
     await evaluate(node('[data-chat-thread]') + '.click()');
-    await waitFor(response + '?.getClientRects().length', 'A fala da especialista não apareceu.');
+    const headerFits = `(() => {
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        const near = (a, b) => Math.abs(a - b) < 1;
+        const checks = [
+            [${request}, 'Architect', 'architect', 'Profile Designer', 'designer', 'Pedido'],
+            [${response}, 'Profile Designer', 'designer', 'Architect', 'architect', 'Concluído'],
+        ];
+        return checks.every(([message, sender, senderId, recipient, recipientId, state]) => {
+            const header = message?.querySelector('.chat-message-body > header');
+            if (!header) return false;
+            const byline = message.querySelector('.chat-message-meta strong');
+            const senderImage = message.querySelector(':scope > .chat-message-avatar img');
+            const firstLine = header.querySelector('.specialist-message-recipient');
+            const recipientName = firstLine.querySelector('[data-interaction-recipient]');
+            const recipientImage = firstLine.querySelector('.chat-message-avatar img');
+            const title = header.querySelector('.specialist-work-heading');
+            const status = firstLine.querySelector('.specialist-work-status');
+            const style = getComputedStyle(status);
+            const statusBox = status.getBoundingClientRect();
+            const firstLineBox = firstLine.getBoundingClientRect();
+            const titleBox = title.getBoundingClientRect();
+            const headerBox = header.getBoundingClientRect();
+            const bodyBox = header.parentElement.getBoundingClientRect();
+            const bodyStyle = getComputedStyle(header.parentElement);
+            const divider = parseFloat(getComputedStyle(header).borderBottomWidth);
+            return byline.textContent === sender && recipientName.textContent === recipient
+                && ['fontFamily', 'fontSize', 'fontWeight', 'color'].every(property =>
+                    getComputedStyle(byline)[property] === getComputedStyle(recipientName)[property])
+                && [[senderImage, senderId], [recipientImage, recipientId]].every(([img, id]) =>
+                    img?.naturalWidth === 300 && new URL(img.src).pathname === '/api/specialists/' + id + '/profile')
+                && title.textContent === 'Criar retrato' && status.textContent === state
+                && recipientName.getBoundingClientRect().right <= statusBox.left && near(statusBox.right, firstLineBox.right)
+                && near(statusBox.top + statusBox.height / 2, firstLineBox.top + firstLineBox.height / 2)
+                && parseFloat(style.borderTopWidth) > 0 && parseFloat(style.borderTopLeftRadius) >= statusBox.height / 2
+                && style.backgroundColor === 'rgba(0, 0, 0, 0)' && divider > 0
+                && near(headerBox.left, bodyBox.left + parseFloat(bodyStyle.borderLeftWidth))
+                && near(headerBox.right, bodyBox.right - parseFloat(bodyStyle.borderRightWidth))
+                && near(titleBox.top - firstLineBox.bottom, .275 * rem)
+                && near(headerBox.bottom - divider - titleBox.bottom, .325 * rem)
+                && near(header.nextElementSibling.getBoundingClientRect().top - headerBox.bottom, .75 * rem);
+        });
+    })()`;
+    await waitFor(headerFits, 'O pedido e a resposta devem identificar remetente e destinatário e alinhar o status no desktop.');
+    await resize(370);
+    await waitFor('innerWidth === 370 && ' + headerFits, 'O cabeçalho deve manter a disposição no celular.');
     const before = await evaluate(history + '.innerText');
-    const ordered = ['Crie a imagem', 'Architect → Profile Designer', 'Criar retrato', 'Mudanças',
+    const ordered = ['Crie a imagem', 'Architect', 'Profile Designer', 'Pedido', 'Criar retrato', 'Mudanças',
         '<img src=x>', 'overwrite: false', 'Segundo item', 'zero: 0', 'vazio: ""', 'ausente: null',
-        'lista: []', 'objeto: {}', 'xyz-teste', 'Profile Designer → Architect', 'Gerei a imagem.', 'Ver resultado', 'Tudo pronto'];
-    if (!ordered.every((word, index) => before.includes(word) && (!index || before.indexOf(word) > before.indexOf(ordered[index - 1])))
-        || before.includes('profile.png') || await evaluate(request + '.querySelector(".chat-message-body img") !== null')
+        'lista: []', 'objeto: {}', 'xyz-teste', 'Profile Designer', 'Architect', 'Concluído', 'Criar retrato',
+        'Gerei a imagem.', 'Ver resultado', 'Tudo pronto'];
+    let offset = 0;
+    if (!ordered.every(word => {
+        const index = before.indexOf(word, offset);
+        offset = index + word.length;
+        return index >= 0;
+    }) || before.includes('profile.png') || await evaluate(request + '.querySelector(".specialist-values img") !== null')
         || await evaluate(history + '.scrollWidth > ' + history + '.clientWidth + 1')) {
         throw Error('Ordenação, rótulos, largura, escape ou valores incorretos. ' + before);
     }
@@ -129,6 +185,15 @@ def test_stopping_decision_closes_question_but_preserves_queue(tmp_path, monkeyp
     const marker = node('[data-chat-thread] .chat-thread-question[aria-label="Pergunta pendente"]');
     await waitFor(stop + '?.matches(":enabled:not([hidden])") && ' + resume + '.hidden && ' + prompt,
         'A pergunta não pausou a fila com possibilidade de cancelamento.');
+    if (!await evaluate(`(() => {
+        const agent = document.querySelector('[data-chat]').dataset.chatAgent;
+        const request = document.querySelector('[data-interaction=request]');
+        const response = document.querySelector('[data-interaction=response]');
+        return request.querySelector('.chat-message-meta strong').textContent === agent
+            && response.querySelector('[data-interaction-recipient]').textContent === agent
+            && response.querySelector('.specialist-message-recipient .specialist-work-status').textContent === 'Aguardando decisão'
+            && new URL(response.querySelector('.specialist-message-recipient img').src).searchParams.get('asset') === 'logo';
+    })()`)) throw Error('O agente deve aparecer como remetente no pedido e destinatário na resposta.');
     if (!await evaluate(node('[data-chat-pause-status]') + '.innerText.includes("responder") && '
         + history + '.innerText.includes("Aprova a instalação?")')) throw Error('Faltou a orientação de resposta.');
     await waitFor(`${marker} && ${status}.textContent === 'Interação'`, 'A decisão pendente não marcou a conversa.');

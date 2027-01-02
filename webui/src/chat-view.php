@@ -675,7 +675,16 @@ if ($chatLive ?? false) :
                     <strong></strong>
                     <time data-chat-message-time></time>
                 </div>
-                <div class="chat-message-body"></div>
+                <div class="chat-message-body">
+                    <header class="specialist-message-header">
+                        <div class="specialist-message-recipient">
+                            <span class="chat-message-avatar" aria-hidden="true"><img src="?asset=logo" alt="" width="34" height="34"></span>
+                            <strong data-interaction-recipient></strong>
+                            <span class="specialist-work-status"></span>
+                        </div>
+                        <strong class="specialist-work-heading"></strong>
+                    </header>
+                </div>
             </div>
         </article>
     </template>

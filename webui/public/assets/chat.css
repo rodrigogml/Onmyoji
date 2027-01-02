@@ -1077,7 +1077,7 @@
     font-size: 0.8125rem;
 }
 
-.chat-message-meta strong {
+.chat-message-meta strong, .specialist-message-recipient strong {
     color: var(--text);
     font-size: 0.9rem;
 }
@@ -1087,10 +1087,11 @@
 }
 
 .chat-message-body {
+    --chat-message-padding-inline: 1rem;
     display: grid;
     gap: 0.75rem;
     min-width: 0;
-    padding: 0.875rem 1rem;
+    padding: 0.875rem var(--chat-message-padding-inline);
     border: 1px solid var(--border);
     border-radius: 0.3rem 0.85rem 0.85rem 0.85rem;
     background: var(--surface);
@@ -2603,7 +2604,8 @@ a.chat-file-card {
     }
 
     .chat-message-body {
-        padding: 0.65rem 0.75rem;
+        --chat-message-padding-inline: 0.75rem;
+        padding-block: 0.65rem;
     }
 }
 

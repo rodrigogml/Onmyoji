@@ -8,6 +8,10 @@ import subprocess
 import time
 
 
+JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+
+
 class ServiceProcessGroup:
     """Mantém um Job Object Windows ou uma sessão POSIX sob um único proprietário.
 
@@ -16,13 +20,13 @@ class ServiceProcessGroup:
     ``close`` encerra os descendentes antes de permitir uma nova geração.
     """
 
-    def __init__(self, process: subprocess.Popen):
+    def __init__(self, process: subprocess.Popen, *, allow_breakaway: bool = False):
         self.process = process
         self.handle = None
         if os.name == "nt":
-            self._attach_windows()
+            self._attach_windows(allow_breakaway)
 
-    def _attach_windows(self) -> None:
+    def _attach_windows(self, allow_breakaway: bool) -> None:
         import ctypes
         from ctypes import wintypes
 
@@ -56,7 +60,11 @@ class ServiceProcessGroup:
         if not handle:
             raise OSError("Não foi possível criar a contenção do serviço.")
         limits = Limits()
-        limits.BasicLimitInformation.LimitFlags = 0x2000
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if allow_breakaway:
+            # O painel possui lançadores explícitos de atualização e controle
+            # que precisam sobreviver à parada. O PHP continua no Job.
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_BREAKAWAY_OK
         if not self.kernel.SetInformationJobObject(handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)) or not self.kernel.AssignProcessToJobObject(handle, int(self.process._handle)):
             self.kernel.CloseHandle(handle)
             raise OSError("Não foi possível conter os descendentes do serviço.")

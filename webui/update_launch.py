@@ -21,8 +21,11 @@ def main() -> int:
                  | subprocess.CREATE_BREAKAWAY_FROM_JOB)
     else:
         kwargs["start_new_session"] = True
+    environment = dict(os.environ)
+    environment.pop("ONMYOJI_SUPERVISOR_PID", None)
     with open(os.devnull, "rb") as stdin, open(os.devnull, "ab") as output:
         subprocess.Popen([sys.argv[1], str(worker), sys.argv[2]], cwd=ROOT,
+                         env=environment,
                          stdin=stdin, stdout=output, stderr=output,
                          close_fds=True, creationflags=flags, **kwargs)
     return 0

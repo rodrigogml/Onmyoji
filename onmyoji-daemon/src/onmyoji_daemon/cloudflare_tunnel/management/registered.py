@@ -592,7 +592,9 @@ class RegisteredTunnels:
             except (TunnelError, OSError) as failure:
                 error = failure if isinstance(failure, TunnelError) else TunnelError("tunnel_reconcile_failed", "Não foi possível reconciliar o túnel Cloudflare.")
                 if error.code not in {"stale_config", "stale_repair"}:
-                    self._record(key, error=error, origin=origin.get("url", ""), interval=interval, failed_step=failed_step)
+                    self._record(key, error=error, origin=origin.get("url", ""), interval=interval,
+                                 retry_limit=10 if error.code == "panel_origin_unavailable" else 300,
+                                 failed_step=failed_step)
                 if error.code in OWNERSHIP_ERRORS:
                     self.connectors.set_registered_ready(key)
                 raise error

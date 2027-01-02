@@ -23,7 +23,7 @@ from onmyoji_daemon.management import default_service_description, default_servi
 def test_supervisor_exposes_registered_services(tmp_path):
     supervisor = Supervisor(tmp_path)
     assert [item["name"] for item in supervisor.handle("list-services", {})] == [
-        "telegram", "mini-apps", "callbacks", "btg-payments-monitor", "gateway", "cloudflare-management", "task-scheduler",
+        "telegram", "mini-apps", "callbacks", "btg-payments-monitor", "gateway", "web-ui", "cloudflare-management", "task-scheduler",
     ]
     assert supervisor.handle("status", {"service": "telegram"})["enabled"] is False
     assert supervisor.handle("status", {"service": "mini-apps"})["enabled"] is False

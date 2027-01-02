@@ -681,10 +681,13 @@ def _launcher_message(message: str, *, error: bool = False) -> None:
     print(message, file=stream, flush=True)
 
 
-def _register_panel_origin(host: str, port: int, certificate: Path, hostname: str | None, loopback: str | None):
+def _register_panel_origin(host: str, port: int, certificate: Path, hostname: str | None, loopback: str | None,
+                           *, managed: bool = False):
     try:
-        return PanelOriginRegistration(ROOT, host, port, certificate, hostname, loopback)
-    except (OSError, ValueError):
+        return PanelOriginRegistration(ROOT, host, port, certificate, hostname, loopback, managed=managed)
+    except (OSError, ValueError) as error:
+        if managed:
+            raise PanelLaunchError("A origem HTTPS da Web UI não pôde ser registrada.") from error
         _launcher_message("A origem HTTPS da Web UI não pôde ser registrada.", error=True)
         return None
 
@@ -722,7 +725,9 @@ def _check_android(php: Path, worker: subprocess.Popen | None) -> subprocess.Pop
 
 
 def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, port: int, context: ssl.SSLContext | None,
-           hostname: str | None, certificate: Path | None = None) -> None:
+           hostname: str | None, certificate: Path | None = None, *,
+           stopped: threading.Event | None = None, online: threading.Event | None = None) -> None:
+    """Mantém o proxy e o PHP ativos até a parada ou a perda do backend."""
     host = str(listen)
     ready = secrets.token_urlsafe(32)
     process = None
@@ -761,12 +766,17 @@ def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, por
                             worker.start()
                             stack.callback(worker.join)
                             stack.callback(local_proxy.shutdown)
-                    registration = _register_panel_origin(host, port, certificate, hostname, loopback)
+                    registration = _register_panel_origin(host, port, certificate, hostname, loopback, managed=online is not None)
                 scheme = "https" if context is not None else "http"
                 _launcher_message(f"Painel Onmyōji em {scheme}://{_authority(hostname or host, port)}/")
-                _launcher_message("Ctrl+C encerra o painel.")
+                if online is not None:
+                    online.set()
+                else:
+                    _launcher_message("Ctrl+C encerra o painel.")
                 try:
                     while process.poll() is None:
+                        if stopped is not None and stopped.is_set():
+                            return
                         if registration is not None:
                             try:
                                 registration.refresh()
@@ -777,6 +787,8 @@ def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, por
                             check_at = time.monotonic() + 300
                         proxy.handle_request()
                 finally:
+                    if online is not None:
+                        online.clear()
                     if registration is not None:
                         try:
                             registration.close()
@@ -784,7 +796,8 @@ def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, por
                             pass  # O daemon descarta registros sem heartbeat.
         except OSError as error:
             raise PanelLaunchError("Não foi possível abrir o endereço informado para o painel.") from error
-        raise PanelLaunchError("O servidor PHP encerrou durante a execução do painel.")
+        if stopped is None or not stopped.is_set():
+            raise PanelLaunchError("O servidor PHP encerrou durante a execução do painel.")
     finally:
         if process is not None:
             stop_server(process)

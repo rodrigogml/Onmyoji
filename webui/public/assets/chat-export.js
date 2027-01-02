@@ -174,8 +174,8 @@ function formatMessage(message, agent, showGlobal) {
     const { role, created_at: created, attachments = [], blocks = [], activity = [], turn_details: details } = message;
     const time = timestamp(created);
     if (role === 'specialist_interaction') {
-        const {author, work, state} = interactionLabels(message.interaction, agent, showGlobal);
-        const sections = ['## ' + inline(author) + (time ? ' · ' + time : ''),
+        const {sender, recipient, work, state} = interactionLabels(message.interaction, agent, showGlobal);
+        const sections = ['## ' + inline(sender + ' → ' + recipient) + (time ? ' · ' + time : ''),
             '### ' + inline(work) + ' · ' + inline(state), interactionFields(message.interaction.payload)];
         if (message.unanswered) sections.push('**Sem resposta registrada.**');
         return sections.join('\n\n');

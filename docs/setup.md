@@ -57,11 +57,14 @@ python -B webui/start.py --listen 192.168.1.10 --cert caminho/do/certificado.pem
 
 Se o certificado usar um nome DNS que já aponte para esse IP privado, acrescente `--lan-hostname nome.local` e abra o painel com esse nome.
 
-Para publicar o painel sem abrir uma escuta na rede local, use o mesmo comando com `--listen 127.0.0.1` e um certificado que cubra `127.0.0.1` ou o nome indicado em `--lan-hostname`. Em **Túneis › Incluir túnel**, selecione a interface web da instância. O túnel usa automaticamente o HTTPS de loopback na porta do painel, inclusive quando o lançador também serve a rede local. Use **Editar**, **Testar**, o seletor de ativação e **Excluir** para administrar o túnel.
+No Windows, habilite `web-ui` em `configs/daemon/services.json` e reinicie o serviço da instância para publicar o painel com recuperação automática. O daemon inicia o painel HTTPS em loopback e recupera o processo se ele ou o PHP encerrar. A porta padrão é `39394`. Em `configs/daemon/services/web-ui/config.toml`, é possível definir `port` e indicar o par PEM com `certificate` e `key`, usando caminhos absolutos ou relativos à raiz da instância. Sem o par configurado, o daemon cria material TLS local para `localhost` em `state/daemon/services/web-ui/tls/`. As mensagens de partida e encerramento ficam em `state/daemon/runtime/logs/web-ui.log`.
+
+Em **Túneis › Incluir túnel**, selecione a interface web da instância. A publicação usa a origem HTTPS registrada pelo painel. Quando a origem volta a responder, o daemon retoma a publicação na próxima tentativa. Use **Editar**, **Testar**, o seletor de ativação e **Excluir** para administrar o túnel.
 
 Em **Configurações › Geral › Hosts da aplicação**, vincule as origens HTTPS diretas à Web UI. Inclua a porta quando for diferente de 443. Os túneis destinados à interface aparecem automaticamente. Em **OAuth e Callbacks**, escolha e valide o host de retorno compartilhado pelos MCPs. O lançador continua lendo as origens antigas de `configs/web-ui/hosts.json`. [Escolha do host e compatibilidade do OAuth](integrations/mcp-oauth.md#endereços-e-requisitos)
 
-Em uma instalação existente, reinicie o lançador HTTPS para registrar a escuta de loopback. O daemon passa a usá-la na próxima revalidação do túnel.
+> [!IMPORTANT]
+> Ao migrar um painel HTTPS iniciado manualmente, encerre o lançador anterior antes de habilitar `web-ui`. Preserve a porta e o par PEM existentes na configuração do serviço para reaproveitar a publicação. Use uma porta livre de outros serviços locais, incluindo Callbacks se estiver habilitado.
 
 Marque **Manter conectado neste dispositivo** para recuperar o login por até 30 dias no mesmo navegador. Cada dispositivo guarda seu próprio acesso. **Sair deste dispositivo** encerra apenas o acesso no navegador atual.
 

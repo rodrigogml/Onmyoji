@@ -5,6 +5,8 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 from onmyoji_daemon.supervision.component.process_group import ServiceProcessGroup
 
 
@@ -32,21 +34,38 @@ def alive(pid):
         return False
 
 
-def test_containment_removes_child_after_wrapper_crash(tmp_path):
-    """Um wrapper morto nunca deixa um conector vivo para a próxima geração."""
+@pytest.mark.parametrize("allow_breakaway", [False, pytest.param(True, marks=pytest.mark.skipif(
+    os.name != "nt", reason="O destacamento explícito do Job é específico do Windows.",
+))])
+def test_containment_removes_child_after_wrapper_crash(tmp_path, allow_breakaway):
+    """A queda encerra os filhos comuns e preserva a operação destacada do painel."""
     script = tmp_path / "wrapper.py"
     activate, child_pid = tmp_path / "activate", tmp_path / "child.pid"
+    release, completed = tmp_path / "release", tmp_path / "completed"
     script.write_text('''import pathlib,subprocess,sys,time
-activate,pidfile=map(pathlib.Path,sys.argv[1:])
+activate,pidfile,release,completed=map(pathlib.Path,sys.argv[1:5])
 while not activate.exists(): time.sleep(0.01)
 child=subprocess.Popen([sys.executable,"-B","-c","import time;time.sleep(60)"])
+if sys.argv[5] == "True":
+    worker = """
+import pathlib,sys,time
+release,completed=map(pathlib.Path,sys.argv[1:])
+deadline=time.monotonic()+10
+while not release.exists() and time.monotonic() < deadline: time.sleep(0.01)
+if release.exists(): completed.touch()
+"""
+    subprocess.Popen([sys.executable,"-B","-c",worker,str(release),str(completed)],
+                     creationflags=subprocess.CREATE_BREAKAWAY_FROM_JOB)
 pidfile.write_text(str(child.pid))
 time.sleep(60)
 ''', encoding="utf-8")
-    process = subprocess.Popen([sys.executable, "-B", str(script), str(activate), str(child_pid)], start_new_session=os.name != "nt", creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+    process = subprocess.Popen(
+        [sys.executable, "-B", str(script), str(activate), str(child_pid), str(release), str(completed), str(allow_breakaway)],
+        start_new_session=os.name != "nt", creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+    )
     group = None
     try:
-        group = ServiceProcessGroup(process)
+        group = ServiceProcessGroup(process, allow_breakaway=allow_breakaway)
         activate.touch()
         deadline = time.monotonic() + 5
         while not child_pid.exists() and time.monotonic() < deadline:
@@ -59,6 +78,12 @@ time.sleep(60)
         group.close()
         group = None
         assert not alive(pid)
+        if allow_breakaway:
+            release.touch()
+            deadline = time.monotonic() + 5
+            while not completed.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert completed.exists()
     finally:
         if group:
             group.close()
