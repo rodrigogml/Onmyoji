@@ -628,6 +628,8 @@ class WebConversationRepository:
             yield
 
     def _conversation(self, row: tuple[Any, ...]) -> dict[str, Any]:
+        from ..specialists.delegation import waiting_control
+
         result = dict(zip(_CATALOG_FIELDS, row))
         result["read_state"] = {"revision": result.pop("read_revision"), "last_read_sequence": result.pop("last_read_sequence")}
         for flag in ("pinned", "show_activity", "show_execution", "archived", "sync_pending"):
@@ -645,31 +647,25 @@ class WebConversationRepository:
             result["last_reply_sequence"] = self.db.execute("""SELECT COALESCE(MAX(sequence),0)
                 FROM web_messages WHERE conversation_id=? AND role='assistant' AND log_only=0""",
                 (result["id"],)).fetchone()[0]
-            if not result["archived"] and self.db.execute("""SELECT 1
-                FROM web_messages m JOIN json_each(m.blocks) question
-                WHERE m.conversation_id=? AND m.role='assistant' AND m.state='completed'
-                    AND m.intermediate=0 AND m.log_only=0 AND m.blocks IS NOT NULL
-                    AND json_extract(question.value,'$.type')='question'
-                    AND NOT COALESCE(json_extract(question.value,'$.cancelled'),0)
-                    AND NOT EXISTS (SELECT 1 FROM web_messages reply
-                        WHERE reply.id=json_extract(question.value,'$.answered') AND reply.conversation_id=m.conversation_id
-                            AND reply.role='user' AND reply.state!='removed')
-                LIMIT 1""", (result["id"],)).fetchone():
-                result["question_pending"] = True
             # A reserva pertence ao turno, mesmo quando outra mensagem está na fila ou foi redirecionada.
             # O JOIN segue o índice parcial execution_conversation_active, com uma única reserva por conversa.
             execution = self.db.execute("""SELECT c.initial_model,c.initial_effort,COALESCE(c.initial_service_tier,''),
                     CASE WHEN e.state IN ('starting','active') AND e.user_cancelled=0
-                        AND e.web_stop_requested=0 AND e.web_interrupt_code IS NULL THEN e.created_at END
+                        AND e.web_stop_requested=0 AND e.web_interrupt_code IS NULL THEN e.created_at END,
+                    c.chat_id,c.generation
                 FROM web_conversations w JOIN conversations c ON c.chat_id=w.gateway_id
                 LEFT JOIN execution_turns e ON e.conversation_id=c.chat_id AND e.generation=c.generation
                     AND e.state IN ('starting','active','interrupting','reconciling','uncertain')
                 WHERE w.id=?""", (result["id"],)).fetchone()
-            if execution and execution[0] is not None:
-                result["execution_defaults"] = dict(zip(("model", "reasoning_effort", "service_tier"), execution[:3]))
-            if execution and execution[3] is not None:
-                result["execution_started_at"] = execution[3]
-                result["execution_observed_at"] = time.time()
+            if execution:
+                model, effort, tier, started_at, gateway_id, generation = execution
+                if model is not None:
+                    result["execution_defaults"] = {"model": model, "reasoning_effort": effort, "service_tier": tier}
+                if started_at is not None:
+                    result["execution_started_at"] = started_at
+                    result["execution_observed_at"] = time.time()
+                if not result["archived"] and waiting_control(self.db, gateway_id, generation):
+                    result["waiting_for_user"] = True
         return result
 
     def _project_snapshot(self, owner, conversation):

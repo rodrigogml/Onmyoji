@@ -28,7 +28,10 @@ CHECK = r"""
     await waitFor(visible(block('image_edit')), 'Os blocos não apareceram.');
     const questionMarker = visible('[data-chat-thread] .chat-thread-question[aria-label="Pergunta pendente"]');
     const status = 'document.querySelector("[data-chat-composer-status-label]").textContent';
-    await waitFor(`${questionMarker} && ${status} === 'Interação'`, 'A pergunta da resposta final não marcou a conversa.');
+    const waitingBadge = visible('[data-chat-thread] .chat-live-message-state[data-state="waiting_for_user"]');
+    if (!await evaluate(`${visible(block('question') + ' form')} && !${questionMarker} && !${waitingBadge} && ${status} !== 'Interação'`)) {
+        throw Error('Uma pergunta na resposta final, com a fila livre, não deve sinalizar Interação.');
+    }
     const composition = await evaluate(`(() => {
         const first = document.querySelector('[data-block-type="text"]');
         const blocks = [...first.parentElement.children];

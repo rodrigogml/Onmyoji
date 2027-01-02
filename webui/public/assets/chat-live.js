@@ -462,8 +462,8 @@ export function initializeChat(chat) {
             .some((key) => thread.record?.[key] !== record[key]);
         const archiveChanged = thread.record?.archived !== record.archived;
         const lifecycleChanged = archiveChanged || thread.record?.sync_pending !== record.sync_pending;
-        const questionChanged = thread.record?.question_pending !== record.question_pending
-            || (typeof planningQuestionPending === 'boolean' && Boolean(thread.planningQuestionPending) !== planningQuestionPending);
+        const planningChanged = typeof planningQuestionPending === 'boolean'
+            && Boolean(thread.planningQuestionPending) !== planningQuestionPending;
         if (typeof planningQuestionPending === 'boolean') thread.planningQuestionPending = planningQuestionPending;
         thread.executionClock = record.archived ? null : executionClock(record, thread.executionClock);
         thread.record = record;
@@ -489,7 +489,7 @@ export function initializeChat(chat) {
         thread.pin.setAttribute('aria-label', `Fixar conversa: ${thread.title}`);
         thread.pin.setAttribute('aria-pressed', String(record.pinned === true));
         importReadSequence(thread);
-        if (thread === active && (activityChanged || lifecycleChanged || questionChanged)) {
+        if (thread === active && (activityChanged || lifecycleChanged || planningChanged)) {
             if (lifecycleChanged && thread.sendFeedback?.source === 'lifecycle') setSendFeedback(thread);
             syncControls();
             if (activityChanged || archiveChanged) renderHistory(thread, 'preserve');
@@ -508,17 +508,15 @@ export function initializeChat(chat) {
         const snippet = preview.querySelector('[data-chat-thread-snippet]');
         // Uma mensagem na fila pode ser mais recente que o turno que está executando.
         const latest = thread.executionClock ? 'running' : thread.record.last_message_state;
-        const planningPending = !thread.record.archived && thread.planningQuestionPending;
-        const questionPending = planningPending || thread.record.question_pending;
-        const state = planningPending || (questionPending && !['running', 'active', 'uncertain'].includes(latest))
-            ? 'waiting_for_user' : Object.hasOwn(states, latest) ? latest : '';
+        const waiting = !thread.record.archived && (thread.planningQuestionPending || thread.record.waiting_for_user);
+        const state = waiting ? 'waiting_for_user' : Object.hasOwn(states, latest) ? latest : '';
         const text = thread.record.preview ?? '';
         const eventLabel = thread.record.event_type === 'email.received' ? 'E-mail' : thread.record.notification ? 'Evento' : '';
         const excerpt = eventLabel ? [eventLabel, text].filter(Boolean).join(' · ') : text;
         if (snippet.textContent !== excerpt) snippet.textContent = excerpt;
         const manuallyUnread = thread.readState?.last_read_sequence === null;
         const unread = (!state || manuallyUnread) && isUnread(thread);
-        const indicatorLabel = questionPending ? 'Pergunta pendente' : unread ? (manuallyUnread ? 'Conversa não lida' : 'Resposta não lida') : '';
+        const indicatorLabel = waiting ? 'Pergunta pendente' : unread ? (manuallyUnread ? 'Conversa não lida' : 'Resposta não lida') : '';
         if (thread.previewState === state && thread.previewIndicatorLabel === indicatorLabel) {
             if (thread.previewBadge) showElapsed(thread.previewBadge, thread.executionClock);
             return;
@@ -542,8 +540,8 @@ export function initializeChat(chat) {
         thread.control.querySelector('.chat-thread-indicator')?.remove();
         if (indicatorLabel) {
             const indicator = document.createElement('span');
-            indicator.className = 'chat-thread-indicator ' + (questionPending ? 'chat-thread-question' : 'chat-thread-unread');
-            if (questionPending) indicator.textContent = '?';
+            indicator.className = 'chat-thread-indicator ' + (waiting ? 'chat-thread-question' : 'chat-thread-unread');
+            if (waiting) indicator.textContent = '?';
             indicator.setAttribute('role', 'img');
             indicator.setAttribute('aria-label', indicatorLabel);
             preview.before(indicator);
@@ -734,8 +732,7 @@ export function initializeChat(chat) {
         redirectQueued.title = canRedirect ? '' : thread?.queuePaused ? 'A fila está pausada.'
             : !sameRecipient ? 'O turno atual tem outro destinatário ou trabalho.' : 'O turno atual está em outro modo.';
         const planningThread = ['stopping', 'uncertain', 'verifying_stop'].includes(controlState) ? null : thread;
-        const interaction = planningThread?.planningQuestionPending || (!controlState && !thread?.executionClock && thread?.record.question_pending);
-        const state = interaction ? 'waiting_for_user' : controlState || (thread?.executionClock ? 'running'
+        const state = planningThread?.planningQuestionPending ? 'waiting_for_user' : controlState || (thread?.executionClock ? 'running'
             : last?.failure_code === 'cancelled' ? 'cancelled' : last?.state);
         const voice = thread?.composerVoiceState;
         const label = state === 'failed' && last?.failure_code === 'input_not_sent' ? 'Não enviada'
