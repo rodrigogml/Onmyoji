@@ -48,10 +48,10 @@ function webOperationPython(string $root, array $instance): string
 function webPythonOperation(
     string $root, array $instance, string $module, string $label, string $action,
     int $timeout, #[SensitiveParameter] array $input, array $sensitiveFields = [], int $maxInputBytes = 8192,
-    int $maxOutputBytes = 262144, ?string $controller = null
+    int $maxOutputBytes = 262144, ?string $controller = null, bool $script = false
 ): array
 {
-    $source = resolveOnmyojiPath($root, 'onmyoji-daemon/src');
+    $source = resolveOnmyojiPath($root, $script ? $module : 'onmyoji-daemon/src');
     $directory = resolveOnmyojiPath($root, 'tmp/web-ui');
     $unavailable = "Não foi possível executar a operação {$label}. Verifique o runtime Python da instância.";
     if ($source === null || $directory === null || !function_exists('proc_open')) {
@@ -65,7 +65,9 @@ function webPythonOperation(
 
     // O caminho de importação vem do checkout, e os valores do formulário seguem apenas por stdin.
     $loader = 'import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module(sys.argv.pop(1), run_name="__main__")';
-    $arguments = [$python, '-B', '-I', '-X', 'utf8', '-c', $loader, $source, $module, '--home', $root, $action];
+    $arguments = $script
+        ? [$python, '-B', '-X', 'utf8', $source, '--php', PHP_BINARY]
+        : [$python, '-B', '-I', '-X', 'utf8', '-c', $loader, $source, $module, '--home', $root, $action];
     $file = $directory . DIRECTORY_SEPARATOR . 'python-operation-' . bin2hex(random_bytes(16));
     $output = @fopen($file, 'x+b');
     if ($output === false) {
@@ -103,6 +105,11 @@ function webPythonOperation(
         rewind($output);
         $raw = stream_get_contents($output, $maxOutputBytes + 1);
         $response = is_string($raw) && strlen($raw) <= $maxOutputBytes ? json_decode($raw, true, 32) : null;
+        // Scripts autônomos recebem a ação por stdin e devolvem o resultado sem o envelope dos módulos do daemon.
+        if ($script && is_bool($response['ok'] ?? null)) {
+            $response = $response['ok'] ? ['ok' => true, 'data' => $response]
+                : ['ok' => false, 'error' => ['message' => $response['error'] ?? null]];
+        }
         if (($response['ok'] ?? null) === false) {
             $error = $response['error']['message'] ?? null;
             if (is_string($error)) {

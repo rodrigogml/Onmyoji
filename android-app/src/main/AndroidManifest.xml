@@ -9,8 +9,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
-    <application android:label="Onmyōji" android:icon="@mipmap/ic_launcher"
-        android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false"
+    <application android:label="@string/panel_brand" android:icon="@mipmap/ic_launcher"
+        android:theme="@style/PanelTheme" android:usesCleartextTraffic="false"
         android:allowBackup="false">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">

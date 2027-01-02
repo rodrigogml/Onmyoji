@@ -40,6 +40,7 @@ from onmyoji_daemon.public_hosts.callbacks import callback_connection
 from onmyoji_daemon.public_hosts.catalog import PublicHostCatalog
 from onmyoji_daemon.public_hosts.exception import PublicHostError
 from onmyoji_daemon.registry import CALLBACKS_HTTPS_PORT, SERVICES
+from onmyoji_daemon.runtime import python as instance_python
 from onmyoji_daemon.state_layout import service_tls_path, state_path
 from onmyoji_daemon.tasks.web import MAX_DICTATION, TASK_PATH
 from onmyoji_daemon.web_panel_hosts import https_origin, read_panel_hosts
@@ -331,7 +332,9 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         brand = BRAND_PATTERN.fullmatch(path)
         panel_path = path in {"/", "/index.php"}
-        android_package = path == "/api/applications/android"
+        android_package = path in {
+            "/api/applications/android", "/api/applications/instance/apk", "/api/applications/instance/manifest",
+        }
         gateway_path = (path == "/api/browser/settings" or CODEX_API_PATTERN.fullmatch(path) or CONVERSATION_PATTERN.fullmatch(path)
                         or SPECIALIST_PATTERN.fullmatch(path) or PROJECT_PATTERN.fullmatch(path) or TASK_PATH.fullmatch(path))
         dictation = self.command == "POST" and path == "/api/tasks/dictation"
@@ -697,6 +700,27 @@ def _migrate_panel_hosts() -> None:
         _launcher_message("Não foi possível migrar os hosts HTTPS para configs/web-ui/hosts.json.", error=True)
 
 
+def _check_android(php: Path, worker: subprocess.Popen | None) -> subprocess.Popen | None:
+    """Só agenda em instâncias que optaram por acompanhar as entradas nativas."""
+    if worker is not None and worker.poll() is None:
+        return worker
+    try:
+        settings = ROOT / "configs/android-instance/settings.json"
+        if not settings.is_file() or settings.resolve() != settings:
+            return None
+        data = json.loads(settings.read_bytes())
+        if not isinstance(data, dict) or data.get("policy") not in ("prepare", "publish"):
+            return None
+        python = instance_python(ROOT)
+        return subprocess.Popen(
+            [str(python if python.is_file() else sys.executable), "-B", "-X", "utf8",
+             str(ROOT / "android-app/instance.py"), "--auto", "--php", str(php)],
+            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            close_fds=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, ValueError, RuntimeError):
+        return None  # O painel permanece acessível mesmo com o compilador indisponível.
+
+
 def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, port: int, context: ssl.SSLContext | None,
            hostname: str | None, certificate: Path | None = None) -> None:
     host = str(listen)
@@ -739,8 +763,13 @@ def _serve(php: Path, listen: ipaddress.IPv4Address | ipaddress.IPv6Address, por
                 scheme = "https" if context is not None else "http"
                 _launcher_message(f"Painel Onmyōji em {scheme}://{_authority(hostname or host, port)}/")
                 _launcher_message("Ctrl+C encerra o painel.")
+                android_worker = None
+                check_at = time.monotonic() + 30
                 try:
                     while process.poll() is None:
+                        if time.monotonic() >= check_at:
+                            android_worker = _check_android(php, android_worker)
+                            check_at = time.monotonic() + 300
                         if registration is not None:
                             try:
                                 registration.refresh()

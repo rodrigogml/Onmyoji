@@ -73,7 +73,7 @@ export async function nativeCall(method, params = {}) {
 }
 
 let exporting = false;
-export async function exportMarkdown(name, blob) {
+export async function exportBlob(name, blob, mime) {
     if (exporting) throw new Error('Uma exportação já está em andamento.');
     exporting = true;
     let detach;
@@ -82,7 +82,7 @@ export async function exportMarkdown(name, blob) {
         await new Promise((resolve, reject) => {
             timeout = setTimeout(() => reject(new Error('Tempo de salvamento esgotado.')), 180000);
             detach = onNativeEvent('download', data => resolve(data));
-            nativeCall('download.blob', { name }).catch(reject);
+            nativeCall('download.blob', { name, mime }).catch(reject);
         }).then(async result => {
             if (result?.cancelled) return;
             if (result?.failed) throw new Error('Falha ao salvar o arquivo.');
@@ -99,3 +99,5 @@ export async function exportMarkdown(name, blob) {
         exporting = false;
     }
 }
+
+export { exportBlob as exportMarkdown };

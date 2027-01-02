@@ -125,10 +125,13 @@ def test_mobile_pwa_download_and_menu(tmp_path, server):
         await command('Emulation.setDeviceMetricsOverride', {width:390,height:844,mobile:true,deviceScaleFactor:1});
         await command('Page.navigate', {url: base + '/?section=visao-geral'});
         await waitFor("document.querySelector('[data-settings-toggle]:enabled')", "Menu ausente.");
+        await evaluate("window.originalPanel = document.querySelector('[data-settings-shell]')");
         await evaluate("document.querySelector('[data-settings-toggle]').click()");
         await waitFor("document.querySelector('#settings-drawer[role=dialog]')", 'A gaveta não abriu.');
         await evaluate("document.querySelector('a[href=\"?section=aplicativos\"]').click()");
         await waitFor("document.querySelector('[data-portal-view=aplicativos] a[download]')", "Falha ao abrir Aplicativos.");
+        if (!await evaluate("window.originalPanel === document.querySelector('[data-settings-shell]')"))
+            throw Error("A navegação pelo menu recarregou o painel.");
         await evaluate("navigator.serviceWorker.ready.then(() => true)");
         await waitFor("navigator.serviceWorker.controller", "O service worker não assumiu a página.");
         if (!await evaluate("(async () => { const link = document.querySelector('[data-portal-view] a[download]'); " +

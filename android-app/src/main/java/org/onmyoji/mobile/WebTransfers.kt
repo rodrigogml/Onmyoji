@@ -86,7 +86,7 @@ internal class WebTransfers(
             require(text.isNotEmpty() || files.isNotEmpty())
             Share(text, files)
         }.getOrNull() ?: return activity.message("Compartilhamento vazio, sem acesso ou acima do limite.")
-        AlertDialog.Builder(activity).setTitle("Importar para o Onmyōji?")
+        AlertDialog.Builder(activity).setTitle("Importar para ${activity.getString(R.string.panel_brand)}?")
             .setMessage("Abra o conteúdo compartilhado em $origin para escolher o rascunho. O envio será manual.")
             .setNegativeButton("Cancelar", null).setPositiveButton("Importar") { _, _ ->
                 share = incoming
@@ -149,7 +149,8 @@ internal class WebTransfers(
 
     fun attachment(url: String, disposition: String?, mime: String?) {
         runCatching {
-            if (url == origin + INSTALLER) download(url, installerName(disposition), APK_MIME)
+            if (isInstaller(url, origin)) download(url, installerName(disposition, url == origin + INSTANCE_APK), APK_MIME)
+            else if (url == origin + BUNDLE) download(url, bundleName(disposition), "application/octet-stream")
             else download(url, URLUtil.guessFileName(url, disposition, mime), mime)
         }
             .onFailure { activity.message("Não foi possível salvar o anexo.") }
@@ -190,9 +191,13 @@ internal class WebTransfers(
                         client.newCall(request).execute().use { response ->
                             if (response.code != 200 || response.header("Content-Disposition")
                                     ?.startsWith("attachment", ignoreCase = true) != true) throw IOException()
-                            if (link == origin + INSTALLER &&
-                                response.header("Content-Type")?.substringBefore(';')?.trim() != APK_MIME)
-                                throw IOException()
+                            if (isInstaller(link, origin)) {
+                                val filename = installerName(response.header("Content-Disposition"), link == origin + INSTANCE_APK)
+                                if (response.header("Content-Type")?.substringBefore(';')?.trim() != APK_MIME ||
+                                    file.name != filename) throw IOException()
+                            }
+                            if (link == origin + BUNDLE &&
+                                bundleName(response.header("Content-Disposition")) != file.name) throw IOException()
                             checkNotNull(resolver.openOutputStream(target, "wt")).use { out ->
                                 checkNotNull(response.body).byteStream().copyTo(out)
                             }
@@ -243,16 +248,27 @@ internal class WebTransfers(
 
     companion object {
         private const val INSTALLER = "/api/applications/android"
-        private const val APK_MIME = "application/vnd.android.package-archive"
+        internal const val INSTANCE_APK = "/api/applications/instance/apk"
+        private const val BUNDLE = "/?section=android&api=android&view=bundle"
+        internal const val APK_MIME = "application/vnd.android.package-archive"
+        private fun isInstaller(url: String, origin: String) =
+            url == origin + INSTALLER || url == origin + INSTANCE_APK
         // A versão oferecida pelo painel pode ser mais recente que a instalada.
         private val installerHeader = Regex(
-            """(?i:attachment;[ \t]*filename=)"(Onmyoji-(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\.apk)"[ \t]*"""
+            """(?i:attachment;[ \t]*filename=)"([a-zA-Z0-9_-]+-(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\.(?:apk|aab))"[ \t]*"""
         )
-        internal fun installerName(disposition: String?): String =
+        internal fun bundleName(disposition: String?): String =
             installerHeader.matchEntire(disposition.orEmpty())?.groupValues?.get(1)
+                ?.takeIf { it.length <= 150 && it.endsWith(".aab") }
+                ?: throw IOException("Nome de pacote inválido.")
+        internal fun installerName(disposition: String?, instance: Boolean = false): String =
+            installerHeader.matchEntire(disposition.orEmpty())?.groupValues?.get(1)
+                ?.takeIf { it.length <= 150 && it.endsWith(".apk") && (instance || it.substringBeforeLast('-') == "Onmyoji") }
                 ?: throw IOException("Nome de instalador inválido.")
         internal fun allowedDownload(url: String, origin: String): Boolean =
-            Panel.trusted(url, origin) && (url == origin + INSTALLER || ATTACHMENT.matches(url.toHttpUrl().encodedPath))
+            Panel.trusted(url, origin) && if (isInstaller(url, origin) || url == origin + BUNDLE) {
+                BuildConfig.DIRECT_UPDATE || !Panel.fixed
+            } else ATTACHMENT.matches(url.toHttpUrl().encodedPath)
 
         private const val PICK = 11
         private const val SAVE = 12

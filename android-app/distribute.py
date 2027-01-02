@@ -123,7 +123,8 @@ def initialize(jdk: Path) -> None:
     print("Identidade de assinatura criada. Faça backup privado do diretório do publicador.")
 
 
-def inspect(apk: Path, version: str, setup: str, code: int, jdk: Path, sdk: Path) -> dict:
+def inspect(apk: Path, version: str, setup: str, code: int, jdk: Path, sdk: Path,
+            package_id: str = "org.onmyoji.mobile") -> dict:
     signer = [str(jdk / "java"), "-jar", str(sdk / "lib/apksigner.jar")]
     proof = subprocess.check_output([*signer, "verify", "--print-certs", str(apk)], encoding="utf-8")
     fingerprint = re.findall(r"certificate SHA-256 digest: ([0-9a-f]{64})", proof)
@@ -132,7 +133,7 @@ def inspect(apk: Path, version: str, setup: str, code: int, jdk: Path, sdk: Path
     aapt = str(sdk / "aapt")
     package = subprocess.check_output([aapt, "dump", "badging", str(apk)], encoding="utf-8")
     manifest = subprocess.check_output([aapt, "dump", "xmltree", str(apk), "AndroidManifest.xml"], encoding="utf-8")
-    expected = f"package: name='org.onmyoji.mobile' versionCode='{code}' versionName='{version}'"
+    expected = f"package: name='{package_id}' versionCode='{code}' versionName='{version}'"
     if not package.startswith(expected) or "application-debuggable" in package or "sdkVersion:'29'" not in package:
         raise ValueError("Identidade, versão ou variante inesperada no APK.")
     if not all(field in manifest for field in ("RadioCarService", "VoiceService", "androidx.car.app.category.CALLING")):

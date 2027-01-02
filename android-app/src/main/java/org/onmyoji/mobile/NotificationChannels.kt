@@ -62,7 +62,7 @@ internal object NotificationChannels {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, kind)
             .setSmallIcon(R.drawable.ic_radio)
-            .setContentTitle("Onmyōji")
+            .setContentTitle(context.getString(R.string.panel_brand))
             .setContentText(if (conversation != null) "Uma nova conversa está disponível." else "Você recebeu um aviso.")
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setLocalOnly(true)

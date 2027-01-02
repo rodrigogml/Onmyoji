@@ -17,7 +17,8 @@ class WebOriginTest {
     @Test fun onlyThePanelInstallerOrConversationFilesCanBeSaved() {
         val origin = "https://painel.local:8443"
         val route = "/api/applications/android"
-        assertTrue(WebTransfers.allowedDownload(origin + route, origin))
+        assertEquals(BuildConfig.DIRECT_UPDATE || BuildConfig.PANEL_ORIGIN.isEmpty(),
+            WebTransfers.allowedDownload(origin + route, origin))
         assertTrue(WebTransfers.allowedDownload(
             "$origin/api/conversations/0123456789abcdef/attachments/0123456789abcdef?download=1", origin))
         for (url in listOf("https://outro.local$route", "https://painel.local$route", "$origin$route?file=test",

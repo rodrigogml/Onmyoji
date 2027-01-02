@@ -16,13 +16,13 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 
 $path = explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0];
-if ($path === '/api/applications/android') {
+if (in_array($path, ['/api/applications/android', '/api/applications/instance/apk', '/api/applications/instance/manifest'], true)) {
     require __DIR__ . '/../src/auth.php';
     requireWebAdministrator($root, $secure, $_SERVER['REQUEST_METHOD'], true);
     session_write_close();
     require_once __DIR__ . '/../src/instance.php';
     require __DIR__ . '/../src/applications.php';
-    downloadAndroidPackage($root);
+    downloadAndroidPackage($root, $path);
 }
 require __DIR__ . '/../src/conversations.php';
 require __DIR__ . '/../src/miniapps-catalog.php';
@@ -36,6 +36,7 @@ $skillsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'skills' && array_
 $notesApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'notas' && array_key_exists('api', $_GET);
 $daemonApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'daemon' && ($_GET['api'] ?? null) === 'daemon';
 $pythonApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'python' && ($_GET['api'] ?? null) === 'python';
+$androidApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'android' && ($_GET['api'] ?? null) === 'android';
 $memoryApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-memory' && ($_GET['api'] ?? null) === 'memory';
 $instructionsApi = !$opensMiniApp && ($_GET['section'] ?? null) === 'developer-instructions' && array_key_exists('api', $_GET);
 $signaturePrepare = !$opensMiniApp && ($_GET['section'] ?? null) === 'mcp-email' && ($_GET['signature_prepare'] ?? null) === '1';
@@ -59,7 +60,7 @@ if (!$conversationApi && !$skillsApi && !$notesApi && !$memoryApi && !$instructi
 
 require __DIR__ . '/../src/auth.php';
 requireWebAdministrator(
-    $root, $secure, $method, $conversationApi || $skillsApi || $notesApi || $daemonApi || $pythonApi || $memoryApi || $instructionsApi || $signaturePrepare || $emailMonitorEditor,
+    $root, $secure, $method, $conversationApi || $skillsApi || $notesApi || $daemonApi || $pythonApi || $androidApi || $memoryApi || $instructionsApi || $signaturePrepare || $emailMonitorEditor,
     $opensMiniApp ? '/apps/' . $miniAppLaunch[1] : null,
 );
 
@@ -103,6 +104,10 @@ if ($notesApi) {
 }
 require __DIR__ . '/../src/update.php';
 require_once __DIR__ . '/../src/daemon-control.php';
+if ($androidApi) {
+    require __DIR__ . '/../src/android.php';
+    handleAndroidApi($root, $method, $secure);
+}
 if ($pythonApi) {
     require __DIR__ . '/../src/python-maintenance.php';
     handlePythonMaintenance($root, $method, $secure);
@@ -146,6 +151,7 @@ $sections = [
     'mini-apps' => ['label' => 'Publicação de Mini Apps', 'group' => 'Serviços', 'icon' => 'globe', 'hidden' => true],
     'agendamentos' => ['label' => 'Eventos e agendamentos', 'group' => 'Serviços', 'icon' => 'schedule'],
     'skin' => ['label' => 'Skin', 'group' => 'Geral', 'icon' => 'palette', 'menu' => 'settings'],
+    'android' => ['label' => 'Aplicativo Android', 'group' => 'Geral', 'icon' => 'phone', 'menu' => 'settings'],
     'anexos' => ['label' => 'Anexos', 'group' => 'Geral', 'icon' => 'paperclip', 'menu' => 'settings'],
     'audio' => ['label' => 'Áudio', 'group' => 'Geral', 'icon' => 'microphone', 'menu' => 'settings'],
     'keepass' => ['label' => 'Cofres KeePass', 'group' => 'Geral', 'icon' => 'safe', 'menu' => 'settings'],
@@ -828,6 +834,7 @@ switch ($section) {
         require __DIR__ . '/../src/applications.php';
         $enabled = true;
         $androidPackage = androidPackageDetails($root, $version);
+        $instancePackage = androidPackageDetails($root, '', true);
         break;
     case 'developer-instructions':
         $instructionSource = $_GET['file'] ?? '';
@@ -836,6 +843,7 @@ switch ($section) {
         }
         break;
     case 'execucao':
+    case 'android':
     case 'python':
     case 'notificacoes':
     case 'especialistas':

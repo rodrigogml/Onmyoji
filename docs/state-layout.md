@@ -22,6 +22,9 @@ Se o PHP legado estiver em execução no Windows e bloquear a mudança da pasta,
 | --- | --- |
 | Navegador e dependências instaladas | `state/mcp/browser-runtime/` |
 | PHP instalado pela Web UI no Windows | `state/web-runtime/php/` |
+| Ferramentas, dependências Gradle e modelo de voz persistentes do Android | `state/android/toolchain/`, `state/android/gradle-home/` e `state/android/models/` |
+| Compilação, candidata, publicação ativa e versões do Shikigami | `state/android/`, com arquivos imutáveis de cada versão em `releases/<versionCode>/` |
+| Preferências e identidade privada de assinatura da instância | `configs/android-instance/settings.json` e `configs/android-instance/identity.json` |
 | CSS e imagens públicas da Skin, gerados por conteúdo | `state/web-ui/public-skin/` |
 | Bancos de memória, tabelas e BTG | `state/mcp/memory/`, `state/mcp/data-tables/` e `state/mcp/btg-empresas/` |
 | Modelo e pacotes da busca híbrida local | `state/mcp/memory/encoder/` |

@@ -8,7 +8,6 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -43,8 +42,11 @@ object Panel {
     private const val NAME = "panel"
     private const val KEY = "origin"
     private fun prefs(context: Context) = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
-    fun origin(context: Context): String? = prefs(context).getString(KEY, null)?.let(::canonical)
+    val fixed get() = BuildConfig.PANEL_ORIGIN.isNotEmpty()
+    fun origin(context: Context): String? = if (fixed) canonical(BuildConfig.PANEL_ORIGIN)
+        else prefs(context).getString(KEY, null)?.let(::canonical)
     fun configure(context: Context, value: String) {
+        check(!fixed)
         prefs(context).edit().putString(KEY, requireNotNull(canonical(value))).apply()
     }
 
@@ -69,6 +71,13 @@ object Panel {
         trusted(link, origin) && link.toHttpUrlOrNull()?.encodedPath in setOf("/", "/index.php")
 }
 
+/** A distribuição universal não inclui o instalador nem suas permissões. */
+internal interface PanelUpdates {
+    fun authenticated(context: Context)
+    fun logout(context: Context)
+    fun settings(context: Context)
+}
+
 class MainActivity : ComponentActivity() {
     private val scope = MainScope()
     private lateinit var origin: String
@@ -78,6 +87,10 @@ class MainActivity : ComponentActivity() {
     private var permission: ((Boolean) -> Unit)? = null
     private var page = 0
     private var failed = false
+    private val updates by lazy {
+        if (!BuildConfig.DIRECT_UPDATE || !Panel.fixed) null else Class.forName("org.onmyoji.mobile.InstanceUpdates")
+            .getDeclaredConstructor().newInstance() as PanelUpdates
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -112,6 +125,10 @@ class MainActivity : ComponentActivity() {
             field.setSelection(it.length)
             action.setText(R.string.panel_retry)
         }
+        if (Panel.fixed) {
+            field.isEnabled = false
+            action.isEnabled = Panel.origin(this) != null
+        }
         if (failed) {
             error.setText(R.string.panel_error)
             error.visibility = View.VISIBLE
@@ -120,7 +137,7 @@ class MainActivity : ComponentActivity() {
             code == EditorInfo.IME_ACTION_GO && action.performClick()
         }
         action.setOnClickListener {
-            val url = Panel.canonical(field.text.toString())
+            val url = if (Panel.fixed) Panel.origin(this) else Panel.canonical(field.text.toString())
             if (url == null) {
                 error.setText(R.string.panel_invalid)
                 error.visibility = View.VISIBLE
@@ -146,7 +163,7 @@ class MainActivity : ComponentActivity() {
         origin = url
         transfers = WebTransfers(this, scope, origin)
         browser = WebView(this).apply {
-            setBackgroundColor(Color.rgb(11, 16, 28))
+            setBackgroundColor(getColor(R.color.panel_background))
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -278,9 +295,16 @@ class MainActivity : ComponentActivity() {
                     "hello" -> {
                         bridge = reply
                         val available = JSONObject().put("androidAuto", BuildConfig.CAR)
+                            .put("instanceUpdates", updates != null)
                         for (cap in listOf("audioRecorder", "audioPlayer", "voiceCall",
                             "notifications", "downloads", "sharing")) available.put(cap, true)
                         result(state().put("version", 1).put("capabilities", available))
+                        updates?.authenticated(this@MainActivity)
+                    }
+                    "updates.settings" -> {
+                        if (updates == null || !hasWindowFocus()) return@launch result(null, "Abra o aplicativo para ajustar as atualizações.")
+                        updates?.settings(this@MainActivity)
+                        result()
                     }
                     "voice.get" -> result(VoiceConfig.load(this@MainActivity).toJson())
                     "voice.save" -> result(VoiceConfig.save(this@MainActivity, data).toJson())
@@ -321,9 +345,14 @@ class MainActivity : ComponentActivity() {
                     }
                     "share.read" -> result(transfers.readShare())
                     "share.done" -> { transfers.discard(); result() }
-                    "download.blob" -> { transfers.download(null, data.getString("name"), "text/markdown"); result() }
+                    "download.blob" -> {
+                        val mime = data.optString("mime").takeIf { it == "application/octet-stream" } ?: "text/markdown"
+                        transfers.download(null, data.getString("name"), mime)
+                        result()
+                    }
                     "download.write" -> { transfers.writeBlob(data.getString("data"), data.getBoolean("last")); result() }
                     "logout" -> {
+                        updates?.logout(applicationContext)
                         if (VoiceService.state.value.isNotEmpty()) VoiceService.end(this@MainActivity)
                         NotificationChannels.register(this@MainActivity, "")
                         transfers.discard()

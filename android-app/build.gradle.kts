@@ -19,6 +19,12 @@ val revision = productVersion.substringAfterLast('.').toInt()
 require(revision in 0..9999)
 val productCode = (versionDate.toEpochDay() - LocalDate.of(2020, 1, 1).toEpochDay()) * 10000 + revision + 1
 require(productCode in 1L..2100000000L)
+val instanceId = providers.gradleProperty("instanceId").orNull
+val instanceOrigin = providers.gradleProperty("instanceOrigin").orNull
+if (instanceId != null) {
+    require(Regex("org[.]onmyoji[.]shikigami[.]s[a-f0-9]{32}").matches(instanceId))
+    require(Regex("https://[a-z0-9.\\[\\]:-]+").matches(requireNotNull(instanceOrigin)))
+}
 val panelIcon by tasks.registering(Sync::class) {
     from("../webui/public/assets/pwa-icon-512.png") {
         into("drawable-nodpi")
@@ -31,11 +37,15 @@ android {
     namespace = "org.onmyoji.mobile"
     compileSdk = 36
     defaultConfig {
-        applicationId = "org.onmyoji.mobile"
+        applicationId = instanceId ?: "org.onmyoji.mobile"
         minSdk = 29
         targetSdk = 36
-        versionCode = productCode.toInt()
+        versionCode = if (instanceId != null) providers.gradleProperty("instanceCode").get().toInt()
+            else productCode.toInt()
         versionName = appVersion
+        buildConfigField("String", "PANEL_ORIGIN", "\"${instanceOrigin.orEmpty()}\"")
+        buildConfigField("boolean", "DIRECT_UPDATE", "false")
+        buildConfigField("boolean", "CAR", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk.abiFilters += setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
     }
@@ -62,6 +72,21 @@ android {
         manifest.srcFile("src/debug/AndroidManifest.xml")
     }
     configurations["pilotImplementation"].extendsFrom(configurations["debugImplementation"])
+    if (instanceId != null) {
+        for (channel in listOf("instance", "store")) {
+            buildTypes.create(channel) {
+                initWith(buildTypes.getByName("pilot"))
+                if (channel == "store") applicationIdSuffix = ".play"
+                buildConfigField("boolean", "DIRECT_UPDATE", (channel == "instance").toString())
+            }
+            sourceSets[channel].apply {
+                java.srcDir("src/debug/java")
+                res.srcDirs("src/debug/res", "src/brand/res")
+                if (channel == "store") manifest.srcFile("src/debug/AndroidManifest.xml")
+            }
+            configurations["${channel}Implementation"].extendsFrom(configurations["debugImplementation"])
+        }
+    }
 }
 kotlin {
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)

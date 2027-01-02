@@ -247,10 +247,10 @@ private class RadioMenu(private val car: CarContext) {
                 else "Esta central não suporta as listas de chamadas."
             return object : Screen(car) {
                 override fun onGetTemplate() = MessageTemplate.Builder(message)
-                    .setHeader(Header.Builder().setTitle("Onmyōji").setStartHeaderAction(Action.APP_ICON).build()).build()
+                    .setHeader(Header.Builder().setTitle(car.getString(R.string.panel_brand)).setStartHeaderAction(Action.APP_ICON).build()).build()
             }
         }
-        return Menu("Onmyōji · Ligações", 1, rows = listOf(
+        return Menu(car.getString(R.string.panel_brand).take(35) + " · Ligações", 1, rows = listOf(
             Choice("Continuar", { "Última conversa ativa" }) { chats("Continuar", latest = true) },
             Choice("Favoritas", { "Conversas fixadas" }) { chats("Favoritas", pinned = true) },
             Choice("Recentes") { chats("Recentes") },

@@ -62,7 +62,7 @@ class VoiceService : Service() {
             .setAction(END), PendingIntent.FLAG_IMMUTABLE)
         val open = PendingIntent.getActivity(this, 2, Intent(this, VoiceActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE)
-        val person = Person.Builder().setName("Onmyōji").setImportant(true).build()
+        val person = Person.Builder().setName(getString(R.string.panel_brand)).setImportant(true).build()
         val notice = NotificationCompat.Builder(this, NotificationChannels.CALLS)
             .setStyle(NotificationCompat.CallStyle.forOngoingCall(person, end))
             .setSmallIcon(R.drawable.ic_radio).setContentIntent(open).setOngoing(true)
@@ -78,7 +78,7 @@ class VoiceService : Service() {
             try {
                 val telecom = CallsManager(this@VoiceService)
                 telecom.registerAppWithTelecom(CallsManager.CAPABILITY_BASELINE)
-                val attributes = CallAttributesCompat("Onmyōji", Uri.fromParts("sip", "radio@onmyoji.invalid", null),
+                val attributes = CallAttributesCompat(getString(R.string.panel_brand), Uri.fromParts("sip", "radio@onmyoji.invalid", null),
                     CallAttributesCompat.DIRECTION_OUTGOING, CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
                     CallAttributesCompat.SUPPORTS_SET_INACTIVE)
                 telecom.addCall(attributes, {}, {

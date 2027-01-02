@@ -1,0 +1,73 @@
+.android-admin, .android-applications, .android-summary,
+.android-admin [data-android="setup"], .android-admin [data-android="review"],
+.android-validation, .android-admin [data-android="proof"] {
+    display: grid;
+    gap: 1rem;
+    align-items: start;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.android-admin [hidden], .android-applications [hidden] { display: none; }
+.android-cards, .android-vault {
+    display: grid;
+    width: 100%;
+    gap: 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
+}
+.android-cards { max-width: 69rem; }
+.android-cards article { grid-template-rows: auto auto auto 1fr; align-self: stretch; }
+.android-cards article footer { align-self: end; }
+.android-cards header div, .android-actions > div { min-width: 0; }
+.android-cards img { object-fit: contain; }
+.android-cards details p, .android-admin [data-android="changes"] { white-space: pre-wrap; }
+
+.android-admin fieldset {
+    border: 0;
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+    gap: 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+}
+.android-signing { grid-column: 1 / -1; }
+.android-admin :is(p, h2, h3, ul, pre) { margin: 0; }
+.android-admin :is(p, li, details, small), .android-cards details { line-height: 1.55; }
+.android-admin p, .android-admin li { color: var(--muted); font-size: .94rem; }
+.android-admin h3 { font-size: 1rem; }
+.android-admin :is(input:not([type="checkbox"]), select, textarea) { min-width: 0; width: 100%; max-width: 100%; }
+.android-admin .form-fields > *, .android-vault > * { min-width: 0; max-width: 100%; }
+.android-admin button { justify-self: start; }
+.android-admin a, .android-applications a:not(.primary-button) { color: var(--gold); text-underline-offset: .2em; }
+.android-admin summary, .android-cards summary { color: var(--gold); cursor: pointer; padding-block: .55rem; }
+.android-summary { padding: clamp(1rem, 2vw, 1.5rem); }
+.android-summary h2 { font-size: 1.2rem; }
+.android-summary .android-actions > div { flex: 1 1 12rem; }
+.android-actions, .android-list li, .android-job {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .85rem;
+    align-items: center;
+}
+.android-list { list-style: none; padding: 0; width: 100%; }
+.android-list li { justify-content: space-between; padding-block: .55rem; gap: .55rem; }
+.android-list li + li { border-block-start: 1px solid var(--border); }
+.android-list strong { color: var(--text); }
+.android-list small { display: block; }
+.android-admin [data-state="error"] { color: var(--error); }
+.android-admin [data-state="ready"], .android-admin [data-android="ready"] { color: var(--success); }
+.android-admin [data-android="outdated"], .android-admin [data-android="migration"] { color: var(--gold); }
+.android-admin [data-android="identity"] { white-space: pre-line; }
+.android-admin progress { max-width: 100%; accent-color: var(--gold); }
+.android-admin pre { max-height: 14rem; overflow: auto; white-space: pre-wrap; color: var(--muted); }
+.android-vault details { border-top: 1px solid var(--border); }
+.android-vault label { margin-block: .8rem; }
+.android-admin dialog { max-width: min(94vw, 30rem); color: var(--text); padding: 1.3rem; }
+.android-admin dialog h2 { font-size: 1.1rem; }
+.android-admin dialog p { margin-block: 1rem; }
+.android-admin dialog::backdrop { background: rgb(0 0 0 / .6); }
+
+@media (max-width: 32rem) {
+    .android-admin button:not([hidden]) { width: 100%; }
+    .android-admin :is(input, textarea, select) { font-size: 1rem; }
+}

@@ -46,6 +46,9 @@ if ($message !== null && $message['kind'] !== 'pending') {
 <?php elseif ($section === 'python') : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
     <?php require __DIR__ . '/view-python.php'; ?>
+<?php elseif ($section === 'android') : ?>
+    <?php $renderPageHeader($current['icon'], $current['label']); ?>
+    <?php require __DIR__ . '/view-android.php'; ?>
 <?php elseif ($section === 'aplicativos') : ?>
     <?php $renderPageHeader($current['icon'], $current['label']); ?>
     <?php require __DIR__ . '/view-applications.php'; ?>

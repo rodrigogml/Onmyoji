@@ -19,6 +19,7 @@ $versionedAsset = static function (string $name): string {
 
 $icon = static function (string $name): string {
     $path = match ($name) {
+        'phone' => '<rect x="5.5" y="2" width="13" height="20" rx="2.5"/><path d="M10 5h4m-3 14h2"/>',
         'applications' => '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2" transform="rotate(45 17.5 6.5)"/>',
         'download' => '<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
         'overview' => '<rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/>',
@@ -228,7 +229,6 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <link rel="stylesheet" href="<?= $escape($versionedAsset('app.css')) ?>">
     <link rel="stylesheet" href="<?= $escape('/' . $versionedAsset('skills-diff.css')) ?>" data-skills-diff-style>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('miniapps-catalog.css')) ?>">
-    <script src="<?= $escape($versionedAsset('settings-drawer.js')) ?>" defer></script>
     <link rel="stylesheet" href="<?= $escape($versionedAsset('mcp-email.css')) ?>">
     <script src="<?= $escape($versionedAsset('mcp-email.js')) ?>" defer></script>
     <script src="<?= $escape($versionedAsset('keepass-entry-path.js')) ?>" defer></script>
@@ -261,6 +261,7 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <link rel="stylesheet" href="<?= $escape($versionedAsset('portal-notifications.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('web-notifications.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('python-maintenance.css')) ?>">
+    <link rel="stylesheet" href="<?= $escape($versionedAsset('android.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('codex-settings.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('execution-settings.css')) ?>">
     <link rel="stylesheet" href="<?= $escape($versionedAsset('specialists.css')) ?>">
@@ -288,6 +289,9 @@ foreach (glob(__DIR__ . '/../public/assets/*.js') ?: [] as $file) {
     <script src="<?= $escape($versionedAsset('web-notifications.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('native-panel.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('python-maintenance.js')) ?>" type="module"></script>
+    <script src="<?= $escape($versionedAsset('android.js')) ?>" type="module"></script>
+    <?php // Ative os links somente após o portal registrar a navegação parcial e os módulos da página. ?>
+    <script src="<?= $escape($versionedAsset('settings-drawer.js')) ?>" defer></script>
     <script src="<?= $escape($versionedAsset('specialists-settings.js')) ?>" type="module"></script>
     <script src="<?= $escape($versionedAsset('cloudflare.js')) ?>" type="module"></script>
 </head>

@@ -23,7 +23,7 @@ MAIN_SECTIONS = (
     "aplicativos", "daemon", "agendamentos",
 )
 SETTINGS_SECTIONS = (
-    "skin", "anexos", "audio", "keepass", "codex", "execucao", "notificacoes", "especialistas",
+    "skin", "android", "anexos", "audio", "keepass", "codex", "execucao", "notificacoes", "especialistas",
     "developer-instructions", "cloudflare", "hosts", "skills", "python", "git", "telegram", "mcp-email", "mcp-ssh",
     "mcp-browser", "mcp-memory", "mcp-pdf", "mcp-ocr", "mcp-excel", "mcp-data-tables", "mcp-todoist",
     "mcp-forward-email", "mcp-omie", "mcp-notion", "eccovox", "mcp-mysql", "mcp-aws", "mcp-bis2cmd",

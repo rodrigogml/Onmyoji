@@ -1,8 +1,17 @@
 <resources>
+    <style name="PanelTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/panel_background</item>
+        <item name="android:colorAccent">@color/panel_primary</item>
+    </style>
+    <color name="voice_action">#1658A2</color>
+    <color name="voice_surface">#27374F</color>
     <color name="panel_background">#0B101C</color>
     <color name="panel_primary">#F5CF74</color>
     <color name="panel_text">#F1F4FC</color>
     <color name="panel_muted">#A7B2C9</color>
+    <color name="panel_button_text">#17130C</color>
+    <color name="panel_field_background">#0D1523</color>
+    <color name="panel_error_text">#FF929C</color>
     <string name="panel_brand">Onmyōji</string>
     <string name="panel_description">Conecte-se ao seu Shikigami</string>
     <string name="panel_address">Endereço do painel</string>

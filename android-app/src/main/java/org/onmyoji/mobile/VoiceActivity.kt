@@ -21,7 +21,7 @@ class VoiceActivity : Activity() {
     private fun label(value: String, size: Float) = TextView(this).apply {
         text = value
         textSize = size
-        setTextColor(Color.WHITE)
+        setTextColor(getColor(R.color.panel_text))
         gravity = Gravity.CENTER
         setPadding(0, dp(8), 0, dp(8))
     }
@@ -31,7 +31,7 @@ class VoiceActivity : Activity() {
         textSize = 16f
         typeface = Typeface.DEFAULT_BOLD
         minHeight = dp(60)
-        setTextColor(Color.WHITE)
+        setTextColor(if (Color.luminance(color) > 0.179) Color.BLACK else Color.WHITE)
         backgroundTintList = android.content.res.ColorStateList.valueOf(color)
         setOnClickListener { click() }
     }
@@ -39,15 +39,15 @@ class VoiceActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = column()
-        root.setBackgroundColor(0xff0b101c.toInt())
+        root.setBackgroundColor(getColor(R.color.panel_background))
         root.setOnApplyWindowInsetsListener { v, w ->
             @Suppress("DEPRECATION")
             v.setPadding(dp(14) + w.systemWindowInsetLeft, dp(8) + w.systemWindowInsetTop,
                 dp(14) + w.systemWindowInsetRight, dp(8) + w.systemWindowInsetBottom)
             w
         }
-        val muted = 0xff27374f.toInt()
-        val blue = 0xff1658a2.toInt()
+        val muted = getColor(R.color.voice_surface)
+        val blue = getColor(R.color.voice_action)
         val red = 0xffa3293b.toInt()
         val status = label("", 21f)
         val actions = LinearLayout(this)
