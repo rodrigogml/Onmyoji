@@ -26,6 +26,18 @@ Antes de cada commit, incremente `SETUP_VERSION` em `onmyoji-daemon/src/onmyoji_
 
 Arquivos `.proposed` fazem parte do fluxo versionado: não devem ser ignorados nem excluídos do commit enquanto aguardam avaliação. Ao criar ou atualizar uma proposta, faça o commit e o push do arquivo `.proposed` para o `origin`. A proposta só deve ser incorporada ao arquivo original após a aprovação do usuário. Depois da incorporação aprovada, exclua o arquivo `.proposed` e inclua no mesmo commit tanto a alteração do arquivo original quanto a exclusão da proposta; em seguida, faça o push desse commit.
 
+## Versão e distribuição do aplicativo Android
+
+A versão pública do aplicativo Android é independente de `SETUP_VERSION`. A cada recompilação destinada à distribuição, incremente a versão do aplicativo em `android-app/version.txt` no formato `MAJOR.MINOR.PATCH`. Escolha o incremento conforme o impacto para quem usa o aplicativo.
+
+- **Revisão (PATCH)** para correções, ajustes internos e recompilações sem recurso novo. Este é o incremento automático quando a versão anterior é mantida no arquivo.
+- **Menor (MINOR)** para novas funcionalidades compatíveis. Incremente o segundo número e zere a revisão.
+- **Maior (MAJOR)** para mudanças incompatíveis ou que exijam migração. Incremente o primeiro número e zere os demais.
+
+Para uma versão menor ou maior, prepare o valor escolhido em `android-app/version.txt` antes do commit. Cada publicação da base leva um APK atualizado. Validações e tentativas da mesma publicação usam a mesma versão. Preserve o identificador do pacote, o certificado de assinatura e a progressão do `versionCode`.
+
+Use o fluxo local de publicação descrito em [Aplicativo Android](docs/android.md). Confira que o nome `Onmyoji-MAJOR.MINOR.PATCH.apk`, a versão interna do aplicativo, o manifesto da distribuição, a página **Ferramentas → Aplicativos** e o download correspondem à mesma versão. Inclua no commit o arquivo de versão, o manifesto e o único APK atual, com a remoção do pacote anterior. Preserve o histórico no Git e nunca versione material de assinatura. Ao publicar, informe as versões do Onmyōji e do Android.
+
 ## Interface dos scripts de setup
 
 Consulte `docs/setup-interface.md` antes de criar ou alterar uma interação dos scripts de setup. A moldura `screen()` é exclusiva de menus navegáveis com opção explícita de voltar. Assistentes, perguntas internas, diagnósticos, listagens e resultados usam apresentação em fluxo, sem uma nova moldura.
